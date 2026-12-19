@@ -1,0 +1,13 @@
+{
+  "name": "lambda-pdf-aws-bench",
+  "version": "0.7.1",
+  "private": true,
+  "type": "module",
+  "description": "Deployable AWS Lambda arm64 benchmark harness for @pdfs/lambda-pdf",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@pdfs/lambda-pdf": "^0.7.1"
+  }
+}

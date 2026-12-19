@@ -1,0 +1,14 @@
+# Ready-to-deploy Cloudflare Workers benchmark harness for `@pdfs/lambda-pdf`.
+# Zero `nodejs_compat` required. Fits within the 3.000 MiB Free Plan upload cap
+# with both full (`@pdfs/lambda-pdf/wasm`, ~2.91 MiB gzip) and lite
+# (`@pdfs/lambda-pdf/wasm-lite`, ~2.51 MiB gzip) static `.wasm` modules.
+
+name = "lambda-pdf-bench"
+main = "src/index.ts"
+compatibility_date = "2025-07-01"
+compatibility_flags = []
+
+[[rules]]
+type = "CompiledWasm"
+globs = ["**/*.wasm"]
+fallthrough = true

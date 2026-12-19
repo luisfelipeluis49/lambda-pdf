@@ -1,6 +1,6 @@
 {
   "name": "@pdfs/lambda-pdf",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "license": "MIT",
   "exports": {
     ".": "./mod.ts",
@@ -47,7 +47,7 @@
     "test:rust": "cargo test --manifest-path rs_lib/Cargo.toml",
     "bench": "deno run -A ./benchmarks/mod.ts",
     "verify:docs": "deno run -A ./tools/verify_docs_data.ts",
-    "check": "deno fmt --check mod.ts workers.ts src/ tests/ tools/build_wasm.ts tools/build_npm.ts tools/test_npm_workers.ts && deno lint mod.ts workers.ts src/ tests/ tools/build_wasm.ts tools/build_npm.ts tools/test_npm_workers.ts && deno check mod.ts workers.ts",
+    "check": "deno fmt --check mod.ts workers.ts src/ tests/ benchmarks/cloud/ tools/build_wasm.ts tools/build_npm.ts tools/test_npm_workers.ts && deno lint mod.ts workers.ts src/ tests/ benchmarks/cloud/ tools/build_wasm.ts tools/build_npm.ts tools/test_npm_workers.ts && deno check mod.ts workers.ts",
     "publish:check": "deno publish --dry-run --allow-dirty"
   }
 }

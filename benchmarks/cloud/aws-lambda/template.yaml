@@ -1,0 +1,70 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  @pdfs/lambda-pdf real AWS Lambda arm64 (Graviton2) benchmark harness
+  deploying 128 MB, 256 MB, and 512 MB Node.js 20.x functions in your
+  project's selected AWS Region.
+
+Globals:
+  Function:
+    CodeUri: .
+    Handler: handler.handler
+    Runtime: nodejs20.x
+    Timeout: 30
+    Architectures:
+      - arm64
+    Tracing: PassThrough
+
+Resources:
+  LambdaPdfBench128:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: "@pdfs/lambda-pdf arm64 benchmark function (128 MB)"
+      MemorySize: 128
+      Environment:
+        Variables:
+          LAMBDA_MEMORY_MB: "128"
+
+  LambdaPdfBench256:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: "@pdfs/lambda-pdf arm64 benchmark function (256 MB)"
+      MemorySize: 256
+      Environment:
+        Variables:
+          LAMBDA_MEMORY_MB: "256"
+
+  LambdaPdfBench512:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: "@pdfs/lambda-pdf arm64 benchmark function (512 MB)"
+      MemorySize: 512
+      Environment:
+        Variables:
+          LAMBDA_MEMORY_MB: "512"
+
+Outputs:
+  DeployedRegion:
+    Description: Selected AWS Region where the benchmark stack is deployed
+    Value: !Ref AWS::Region
+
+  Bench128FunctionName:
+    Description: 128 MB arm64 benchmark Lambda function name
+    Value: !Ref LambdaPdfBench128
+  Bench128FunctionArn:
+    Description: 128 MB arm64 benchmark Lambda function ARN
+    Value: !GetAtt LambdaPdfBench128.Arn
+
+  Bench256FunctionName:
+    Description: 256 MB arm64 benchmark Lambda function name
+    Value: !Ref LambdaPdfBench256
+  Bench256FunctionArn:
+    Description: 256 MB arm64 benchmark Lambda function ARN
+    Value: !GetAtt LambdaPdfBench256.Arn
+
+  Bench512FunctionName:
+    Description: 512 MB arm64 benchmark Lambda function name
+    Value: !Ref LambdaPdfBench512
+  Bench512FunctionArn:
+    Description: 512 MB arm64 benchmark Lambda function ARN
+    Value: !GetAtt LambdaPdfBench512.Arn
