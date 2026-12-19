@@ -155,9 +155,38 @@ function parseFontWeight(raw: string | undefined): number {
 }
 
 function extractCssDeclaration(block: string, propName: string): string | null {
-  const re = new RegExp(`(?:^|;)\\s*${propName}\\s*:\\s*([^;]+)`, "i");
-  const match = re.exec(block);
-  return match ? match[1].trim() : null;
+  const target = propName.toLowerCase();
+  let start = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let parenDepth = 0;
+  for (let i = 0; i <= block.length; i++) {
+    const ch = i < block.length ? block[i] : ";";
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      continue;
+    }
+    if (!inSingle && !inDouble) {
+      if (ch === "(") parenDepth++;
+      else if (ch === ")" && parenDepth > 0) parenDepth--;
+    }
+    if (ch === ";" && !inSingle && !inDouble && parenDepth === 0) {
+      const decl = block.slice(start, i).trim();
+      start = i + 1;
+      const colonIdx = decl.indexOf(":");
+      if (colonIdx > 0) {
+        const name = decl.slice(0, colonIdx).trim().toLowerCase();
+        if (name === target) {
+          return decl.slice(colonIdx + 1).trim();
+        }
+      }
+    }
+  }
+  return null;
 }
 
 function stripCssQuotes(value: string): string {
@@ -199,25 +228,34 @@ function extractFontFaceSpecs(
     const italic = styleRaw.includes("italic") || styleRaw.includes("oblique");
 
     const candidateUrls: string[] = [];
+    let inlineDataBase64: string | null = null;
     CSS_URL_RE.lastIndex = 0;
     let urlMatch: RegExpExecArray | null;
     while ((urlMatch = CSS_URL_RE.exec(srcRaw)) !== null) {
       const rawUrl = (urlMatch[1] ?? urlMatch[2] ?? urlMatch[3] ?? "").trim();
+      if (/^data:[^,]*;base64,/i.test(rawUrl)) {
+        const commaIdx = rawUrl.indexOf(",");
+        if (commaIdx !== -1 && inlineDataBase64 === null) {
+          inlineDataBase64 = rawUrl.slice(commaIdx + 1).trim();
+        }
+        continue;
+      }
       const resolved = resolveAssetUrl(rawUrl, cssBaseUrl);
       if (resolved !== null) {
         candidateUrls.push(resolved);
       }
     }
 
-    if (candidateUrls.length === 0) {
+    if (candidateUrls.length === 0 && inlineDataBase64 === null) {
       continue;
     }
 
-    // Prefer TTF/OTF over WOFF/WOFF2 since Skia parses TrueType/OpenType natively.
-    const preferred = candidateUrls.find((u) =>
-      /\.(ttf|otf)(?:[?#]|$)/i.test(u)
-    ) ??
-      candidateUrls[0];
+    // Prefer TTF/OTF/WOFF2/WOFF (all natively supported in Rust/Skia via wuff).
+    const preferred = candidateUrls.length > 0
+      ? (candidateUrls.find((u) =>
+        /\.(ttf|otf|woff2|woff)(?:[?#]|$)/i.test(u)
+      ) ?? candidateUrls[0])
+      : `data:inline;base64,${inlineDataBase64}`;
 
     specs.push({
       family,
@@ -370,9 +408,19 @@ export async function collectRemoteAssets(
     }
 
     if (fontSpecs.length > 0) {
-      const uniqueFontUrls = Array.from(
-        new Set(fontSpecs.map((spec) => spec.resolvedUrl)),
-      );
+      const fontBytesByUrl = new Map<string, string>();
+      const remoteFontUrls: string[] = [];
+      for (const spec of fontSpecs) {
+        if (spec.resolvedUrl.startsWith("data:inline;base64,")) {
+          fontBytesByUrl.set(
+            spec.resolvedUrl,
+            spec.resolvedUrl.slice("data:inline;base64,".length),
+          );
+        } else if (!fontBytesByUrl.has(spec.resolvedUrl)) {
+          remoteFontUrls.push(spec.resolvedUrl);
+        }
+      }
+      const uniqueFontUrls = Array.from(new Set(remoteFontUrls));
       const fontResults = await Promise.allSettled(
         uniqueFontUrls.map(async (url) => ({
           url,
@@ -382,7 +430,6 @@ export async function collectRemoteAssets(
 
       throwIfAborted(signal);
 
-      const fontBytesByUrl = new Map<string, string>();
       for (const res of fontResults) {
         if (res.status === "fulfilled") {
           fontBytesByUrl.set(res.value.url, res.value.base64);

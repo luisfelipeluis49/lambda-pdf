@@ -211,7 +211,30 @@ impl FontRegistry {
     }
 
     pub fn register_bytes(&mut self, family: &str, weight: u16, italic: bool, bytes: &[u8]) {
-        let tf = FONT_MGR.with(|mgr| mgr.new_from_data(bytes, None));
+        // Automatically decompress WOFF2 ("wOF2") and WOFF1 ("wOFf") web fonts
+        // into standard TrueType/OpenType bytes before loading into Skia.
+        let decoded_owned: Vec<u8>;
+        let font_bytes: &[u8] = if bytes.len() >= 4 && &bytes[0..4] == b"wOF2" {
+            match wuff::decompress_woff2(bytes) {
+                Ok(ttf) => {
+                    decoded_owned = ttf;
+                    &decoded_owned
+                }
+                Err(_) => return,
+            }
+        } else if bytes.len() >= 4 && &bytes[0..4] == b"wOFf" {
+            match wuff::decompress_woff1(bytes) {
+                Ok(ttf) => {
+                    decoded_owned = ttf;
+                    &decoded_owned
+                }
+                Err(_) => return,
+            }
+        } else {
+            bytes
+        };
+
+        let tf = FONT_MGR.with(|mgr| mgr.new_from_data(font_bytes, None));
         if let Some(tf) = tf {
             self.custom.push(CustomFontEntry {
                 family_lower: normalize_family_name(family),

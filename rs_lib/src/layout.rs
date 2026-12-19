@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use base64::Engine;
-use skia_safe::{Data, Image};
+use skia_safe::{AlphaType, ColorType, Data, Image, ImageInfo};
 use taffy::prelude::*;
 
 use crate::css::{
@@ -227,21 +227,67 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
 }
 
 fn decode_image_bytes(bytes: &[u8]) -> Option<DecodedImage> {
-    // Use Skia's built-in encoded image decoders (PNG, JPEG, GIF, WebP) directly:
-    // avoids duplicating image codecs in Wasm and preserves compressed streams in PDF.
+    // 1. Try Skia's built-in encoded image decoders (PNG, JPEG, GIF) first:
+    //    preserves compressed streams directly in PDF output.
     let data = Data::new_copy(bytes);
-    let img = Image::from_encoded(data)?;
-    let w = img.width() as f32;
-    let h = img.height() as f32;
-    if w > 0.0 && h > 0.0 {
-        Some(DecodedImage {
-            image: img,
-            natural_width: w,
-            natural_height: h,
-        })
-    } else {
-        None
+    if let Some(img) = Image::from_encoded(data) {
+        let w = img.width() as f32;
+        let h = img.height() as f32;
+        if w > 0.0 && h > 0.0 {
+            return Some(DecodedImage {
+                image: img,
+                natural_width: w,
+                natural_height: h,
+            });
+        }
     }
+
+    // 2. Pure-Rust WebP decoder (`RIFF....WEBP`, VP8/VP8L/alpha) -> Skia RGBA raster.
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        if let Ok(mut decoder) = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)) {
+            let (w, h) = decoder.dimensions();
+            let has_alpha = decoder.has_alpha();
+            if w > 0 && h > 0 {
+                if let Some(buf_size) = decoder.output_buffer_size() {
+                    let mut raw = vec![0u8; buf_size];
+                    if decoder.read_image(&mut raw).is_ok() {
+                        let rgba: Vec<u8> = if has_alpha {
+                            raw
+                        } else {
+                            let mut out = Vec::with_capacity((w as usize) * (h as usize) * 4);
+                            for px in raw.chunks_exact(3) {
+                                out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                            }
+                            out
+                        };
+                        let alpha_type = if has_alpha {
+                            AlphaType::Unpremul
+                        } else {
+                            AlphaType::Opaque
+                        };
+                        let info = ImageInfo::new(
+                            (w as i32, h as i32),
+                            ColorType::RGBA8888,
+                            alpha_type,
+                            None,
+                        );
+                        let pixels = Data::new_copy(&rgba);
+                        let row_bytes = (w as usize) * 4;
+                        if let Some(img) =
+                            skia_safe::images::raster_from_data(&info, pixels, row_bytes)
+                        {
+                            return Some(DecodedImage {
+                                image: img,
+                                natural_width: w as f32,
+                                natural_height: h as f32,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Computes the full document layout in CSS pixels for `available_width`.
