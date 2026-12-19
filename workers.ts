@@ -53,6 +53,7 @@ export type {
   MediaFeature,
   PaperFormat,
   PDFMargin,
+  PDFMetadata,
   PDFOptions,
   PdfOptions,
   PuppeteerLifeCycleEvent,

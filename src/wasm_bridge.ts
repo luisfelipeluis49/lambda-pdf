@@ -20,12 +20,23 @@ export type WasmModuleLoader = (
   forceFresh: boolean,
 ) => Promise<LambdaPdfWasmModule>;
 
+/**
+ * Optional native PDF renderer callback (for example, backed by a Node.js
+ * N-API or FFI addon compiled from `native/`).
+ *
+ * Receives the JSON-serialized render request and returns complete PDF bytes.
+ */
+export type NativePdfRenderer = (
+  requestJson: string,
+) => Uint8Array | Promise<Uint8Array>;
+
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: false });
 
 let activeLoader: WasmModuleLoader | null = null;
 let cachedModulePromise: Promise<LambdaPdfWasmModule> | null = null;
 let needsFreshInstance = false;
+let activeNativeRenderer: NativePdfRenderer | null = null;
 
 /**
  * Registers the active Wasm module loader and resets any cached instance.
@@ -41,6 +52,43 @@ export function registerWasmLoader(loader: WasmModuleLoader): void {
  */
 export function hasWasmLoader(): boolean {
   return activeLoader !== null;
+}
+
+/**
+ * Registers an optional native PDF renderer that bypasses the WebAssembly
+ * boundary when invoked from `pdf()` or `Page.pdf()`.
+ *
+ * Pass `null` to unregister the native renderer and revert to the WebAssembly
+ * engine.
+ */
+export function registerNativeRenderer(
+  renderer: NativePdfRenderer | null,
+): void {
+  activeNativeRenderer = renderer;
+}
+
+/**
+ * Returns whether an optional native PDF renderer is currently registered.
+ */
+export function hasNativeRenderer(): boolean {
+  return activeNativeRenderer !== null;
+}
+
+function isNativeLoadOrInitError(err: unknown): boolean {
+  if (!(err instanceof Error)) {
+    return false;
+  }
+  const code = (err as { code?: unknown }).code;
+  if (
+    code === "ERR_DLOPEN_FAILED" ||
+    code === "MODULE_NOT_FOUND" ||
+    code === "ERR_MODULE_NOT_FOUND" ||
+    code === "ENOENT"
+  ) {
+    return true;
+  }
+  return /\b(?:dlopen|load|init|initialize|initialise|unavailable|not found|not supported|unsupported)\b/i
+    .test(err.message);
 }
 
 function getWasmModule(): Promise<LambdaPdfWasmModule> {
@@ -75,8 +123,26 @@ function getWasmModule(): Promise<LambdaPdfWasmModule> {
 export async function renderPdfWasm(
   request: NormalizedRenderRequest,
 ): Promise<Uint8Array> {
+  const requestJson = JSON.stringify(request);
+
+  if (activeNativeRenderer !== null) {
+    const nativeRenderer = activeNativeRenderer;
+    try {
+      const result = await nativeRenderer(requestJson);
+      if (!(result instanceof Uint8Array)) {
+        throw new TypeError("Native PDF renderer must return a Uint8Array.");
+      }
+      return result;
+    } catch (err: unknown) {
+      if (!(isNativeLoadOrInitError(err) && activeLoader !== null)) {
+        throw err;
+      }
+      // Native addon failed to load/initialize; seamlessly fall back to Wasm.
+    }
+  }
+
   const mod = await getWasmModule();
-  const reqBytes = textEncoder.encode(JSON.stringify(request));
+  const reqBytes = textEncoder.encode(requestJson);
   const reqLen = reqBytes.byteLength;
   let reqPtr = 0;
 

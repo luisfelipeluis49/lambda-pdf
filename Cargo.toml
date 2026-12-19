@@ -3,6 +3,9 @@ resolver = "2"
 members = [
   "rs_lib",
 ]
+exclude = [
+  "native",
+]
 
 [profile.release]
 codegen-units = 1

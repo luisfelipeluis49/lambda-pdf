@@ -1,6 +1,6 @@
 {
   "name": "@pdfs/lambda-pdf",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "license": "MIT",
   "exports": {
     ".": "./mod.ts",
@@ -21,6 +21,7 @@
     ],
     "exclude": [
       "rs_lib/**",
+      "native/**",
       "target/**",
       "assets/**",
       "tests/**",

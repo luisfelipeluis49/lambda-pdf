@@ -1,0 +1,15 @@
+[package]
+name = "lambda_pdf_native"
+version = "0.8.0"
+edition = "2021"
+license = "MIT"
+description = "Optional native cdylib (C ABI & N-API-ready wrapper) for @pdfs/lambda-pdf"
+
+[workspace]
+
+[lib]
+name = "lambda_pdf_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+lambda_pdf_rs = { path = "../rs_lib" }

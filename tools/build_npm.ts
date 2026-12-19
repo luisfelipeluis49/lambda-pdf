@@ -109,7 +109,33 @@ function buildEntrypointDts(
  */
 export declare function init(wasmModule: WebAssembly.Module): void;
 `
-    : "";
+    : `
+/**
+ * Optional native PDF renderer callback (for example, backed by a Node.js
+ * N-API or FFI addon compiled from \`native/\`).
+ *
+ * Receives the JSON-serialized render request and returns complete PDF bytes.
+ */
+export type NativePdfRenderer = (
+  requestJson: string,
+) => Uint8Array | Promise<Uint8Array>;
+
+/**
+ * Registers an optional native PDF renderer that bypasses the WebAssembly
+ * boundary when invoked from \`pdf()\` or \`Page.pdf()\`.
+ *
+ * Pass \`null\` to unregister the native renderer and revert to the WebAssembly
+ * engine.
+ */
+export declare function registerNativeRenderer(
+  renderer: NativePdfRenderer | null,
+): void;
+
+/**
+ * Returns whether an optional native PDF renderer is currently registered.
+ */
+export declare function hasNativeRenderer(): boolean;
+`;
 
   const defaultExportType = isWorkers
     ? `declare const puppeteer: {

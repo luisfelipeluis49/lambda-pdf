@@ -2,10 +2,10 @@
 
 Lightweight, Puppeteer-compatible HTML/CSS-to-PDF engine powered by **Rust + Google Skia** compiled to WebAssembly — built for **AWS Lambda**, **Cloudflare Workers**, **Deno**, **Node.js 18+**, and **Bun** without headless Chromium or system fonts.
 
-- **~3.68 MB single-file ESM** for AWS Lambda / Deno / Node / Bun, PLUS a dedicated **`@pdfs/lambda-pdf/workers`** entrypoint (**2.75 MiB total gzipped** — fits Cloudflare Workers Free Plan's 3 MiB cap with zero `nodejs_compat` required!)
-- **Zero system font dependencies** — embeds Open Sans (Regular/Bold/Italic/BoldItalic), Liberation Serif (Regular/Bold), and Liberation Mono (Regular), plus custom `@font-face` & `page.addFont()` support
-- **Drop-in Puppeteer PDF API** — exports `launch()`, `Browser`, `Page`, `pdf()`, `createPDFStream()`, and all 18 Puppeteer `PDFOptions` properties with matching types and defaults
-- **Real Skia PDF vector output** — selectable/subsetted text, **native vector inline `<svg>` & `data:image/svg+xml`** (paths, shapes, text, transforms, linear/radial gradients), Flexbox & CSS Grid (`taffy`), multi-page pagination with repeating `<thead>`, headers/footers (`.pageNumber`, `.totalPages`, `.title`, `.date`, `.url`), clickable links, images, gradients, shadows, Tagged PDF (`tagged`), and PDF outlines (`outline`)
+- **~3.89 MB single-file ESM** for AWS Lambda / Deno / Node / Bun, PLUS a dedicated **`@pdfs/lambda-pdf/workers`** entrypoint (**2.91 MiB total gzipped** full, or **2.51 MiB** with `wasm-lite` = **502 KB headroom** under Cloudflare Workers' 3 MiB Free Plan cap with zero `nodejs_compat` required!)
+- **Zero system font dependencies** — embeds Brotli-compressed Open Sans (Regular/Bold/Italic/BoldItalic), Liberation Serif (Regular), and Liberation Mono (Regular), plus custom `@font-face` (**WOFF2, WOFF1, TTF, OTF**, remote URLs & inline `data:` URIs) and `page.addFont()` support
+- **Drop-in Puppeteer PDF API** — exports `launch()`, `Browser`, `Page`, `pdf()`, `createPDFStream()`, all 18 Puppeteer `PDFOptions` properties plus optional `metadata` (`author`, `subject`, `keywords`, `creator`, `pdfa`) and `registerNativeRenderer()` hook
+- **Real Skia PDF vector output** — selectable/subsetted text with **pure-Rust HarfBuzz shaping & UAX #9 BiDi RTL** (Arabic, Hebrew, Devanagari/Indic, Thai, combining marks, kerning, ligatures), **native vector `<svg>` & `data:image/svg+xml`**, **WebP/PNG/JPEG/GIF images**, Flexbox & CSS Grid (`taffy`), `::before`/`::after`, table `rowspan` + repeating `<thead>` (`Picture` Form XObject reuse), `position: fixed` per-page repetition, `break-after: avoid`, `linear-gradient()` & `radial-gradient()`, `background-size`/`position`/`repeat`, headers/footers (`.pageNumber`, `.totalPages`, `.title`, `.date`, `.url`), clickable links, Tagged PDF (`tagged`), and PDF outlines (`outline`)
 
 ## Installation
 
@@ -94,7 +94,7 @@ await browser.close();
 
 ### 3. Cloudflare Workers (`@pdfs/lambda-pdf/workers`)
 
-Cloudflare Workers disallows dynamic `WebAssembly.compile(bytes)` at runtime. Use the lightweight `@pdfs/lambda-pdf/workers` entrypoint (only **10.9 KB gzipped JS** + **2.88 MiB gzipped `.wasm`** = **2.89 MiB total**, fitting the **3 MiB Free Plan** cap with **zero `nodejs_compat` flag required**):
+Cloudflare Workers disallows dynamic `WebAssembly.compile(bytes)` at runtime. Use the lightweight `@pdfs/lambda-pdf/workers` entrypoint (only **11.4 KB gzipped JS** + **2.90 MiB gzipped `.wasm`** = **2.91 MiB total**, or **2.51 MiB total** with the `wasm-lite` variant from `deno task build:npm`, fitting the **3 MiB Free Plan** cap with **zero `nodejs_compat` flag required**):
 
 ```ts
 import wasm from "../node_modules/@pdfs/lambda-pdf/_wasm/lambda_pdf_wasm.wasm";

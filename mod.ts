@@ -41,6 +41,12 @@ ensureDefaultWasmLoader();
 export { Browser, launch, Page };
 
 export {
+  hasNativeRenderer,
+  type NativePdfRenderer,
+  registerNativeRenderer,
+} from "./src/wasm_bridge.ts";
+
+export {
   PAPER_FORMATS_INCHES,
   PAPER_FORMATS_PT,
   PAPER_FORMATS_PX,
@@ -55,6 +61,7 @@ export type {
   MediaFeature,
   PaperFormat,
   PDFMargin,
+  PDFMetadata,
   PDFOptions,
   PdfOptions,
   PuppeteerLifeCycleEvent,

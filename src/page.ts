@@ -504,6 +504,30 @@ export class Page {
         extraCss: [...this._extraCss, ...assets.extraCss],
         images: assets.images,
         customFonts: [...this._customFonts, ...assets.customFonts],
+        ...(options.metadata !== undefined
+          ? {
+            metadata: {
+              ...(options.metadata.title !== undefined
+                ? { title: options.metadata.title }
+                : {}),
+              ...(options.metadata.author !== undefined
+                ? { author: options.metadata.author }
+                : {}),
+              ...(options.metadata.subject !== undefined
+                ? { subject: options.metadata.subject }
+                : {}),
+              ...(options.metadata.keywords !== undefined
+                ? { keywords: options.metadata.keywords }
+                : {}),
+              ...(options.metadata.creator !== undefined
+                ? { creator: options.metadata.creator }
+                : {}),
+              ...(options.metadata.pdfa !== undefined
+                ? { pdfa: options.metadata.pdfa }
+                : {}),
+            },
+          }
+          : {}),
       };
 
       const bytes = await renderPdfWasm(request);

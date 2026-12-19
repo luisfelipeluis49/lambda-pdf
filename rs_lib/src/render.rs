@@ -3,7 +3,8 @@ use std::collections::HashMap;
 
 use skia_safe::{
     pdf, BlurStyle, Canvas, ClipOp, Color, Data, MaskFilter, Matrix, Paint, PaintStyle, PathEffect,
-    Point, RRect, Rect, SamplingOptions, Shader, TextBlobBuilder, TileMode, Vector,
+    Picture, PictureRecorder, Point, RRect, Rect, SamplingOptions, Shader, TextBlobBuilder,
+    TileMode, Vector,
 };
 
 use crate::css::{
@@ -111,13 +112,37 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
 
     // 7. Build Skia PDF metadata (including Tagged PDF structure tree & Document Outline).
     let mut metadata = pdf::Metadata::default();
-    if !parsed.title.is_empty() {
-        metadata.title = parsed.title.clone();
+    let effective_title = req
+        .metadata
+        .as_ref()
+        .and_then(|m| m.title.as_deref())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&parsed.title);
+    if !effective_title.is_empty() {
+        metadata.title = effective_title.to_string();
+    }
+    if let Some(meta) = &req.metadata {
+        if let Some(author) = meta.author.as_deref().filter(|s| !s.is_empty()) {
+            metadata.author = author.to_string();
+        }
+        if let Some(subject) = meta.subject.as_deref().filter(|s| !s.is_empty()) {
+            metadata.subject = subject.to_string();
+        }
+        if let Some(keywords) = meta.keywords.as_deref().filter(|s| !s.is_empty()) {
+            metadata.keywords = keywords.to_string();
+        }
     }
     if !parsed.lang.is_empty() {
         metadata.lang = parsed.lang.clone();
     }
-    metadata.creator = "lambda-pdf".to_string();
+    metadata.creator = req
+        .metadata
+        .as_ref()
+        .and_then(|m| m.creator.as_deref())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("@pdfs/lambda-pdf")
+        .to_string();
+    metadata.pdf_a = req.metadata.as_ref().and_then(|m| m.pdfa).unwrap_or(false);
     metadata.raster_dpi = Some(150.0);
     metadata.compression_level = if selected_indices.len() <= 4 {
         pdf::CompressionLevel::Default
@@ -133,6 +158,79 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         metadata.outline = pdf::Outline::StructureElements;
     }
 
+    let multi_page = selected_indices.len() > 1;
+
+    // Pre-record repeatable `<thead>` headers ONCE per unique table_id into `Picture`s for multi-page documents.
+    let mut thead_pictures: HashMap<usize, (f32, Picture)> = HashMap::new();
+    if multi_page && !thead_map.is_empty() {
+        for &page_idx in &selected_indices {
+            if let Some(rh) = &slices[page_idx].repeat_header {
+                if !thead_pictures.contains_key(&rh.table_id) {
+                    if let Some(&thead_box) = thead_map.get(&rh.table_id) {
+                        let bounds = Rect::from_xywh(
+                            0.0,
+                            0.0,
+                            thead_box.width.max(1.0),
+                            rh.thead_height.max(1.0),
+                        );
+                        let mut recorder = PictureRecorder::new();
+                        let rec_canvas = recorder.begin_recording(bounds, false);
+                        rec_canvas.translate((-thead_box.x, -rh.thead_top));
+                        let paint_ctx = PaintContext {
+                            fonts: &fonts,
+                            print_background: req.print_background,
+                            tagged: false,
+                            slice_top: rh.thead_top,
+                            slice_bottom: rh.thead_top + rh.thead_height,
+                            active_node_id: Cell::new(None),
+                        };
+                        paint_box(
+                            rec_canvas,
+                            thead_box,
+                            &paint_ctx,
+                            false,
+                            pdf::node_id::PAGINATION_HEADER_ARTIFACT,
+                            false,
+                            true,
+                        );
+                        if let Some(pic) = recorder.finish_recording_as_picture(None) {
+                            thead_pictures.insert(rh.table_id, (thead_box.x, pic));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Pre-record static `position: fixed` overlays ONCE into a `Picture` for multi-page documents.
+    let fixed_picture: Option<Picture> = if multi_page && !layout_out.fixed_boxes.is_empty() {
+        let bounds = Rect::from_xywh(0.0, 0.0, layout_w_px.max(1.0), page_doc_h_px.max(1.0));
+        let mut recorder = PictureRecorder::new();
+        let rec_canvas = recorder.begin_recording(bounds, false);
+        let fixed_ctx = PaintContext {
+            fonts: &fonts,
+            print_background: req.print_background,
+            tagged: false,
+            slice_top: 0.0,
+            slice_bottom: page_doc_h_px,
+            active_node_id: Cell::new(None),
+        };
+        for fb in &layout_out.fixed_boxes {
+            paint_box(
+                rec_canvas,
+                fb,
+                &fixed_ctx,
+                false,
+                pdf::node_id::NOTHING,
+                false,
+                true,
+            );
+        }
+        recorder.finish_recording_as_picture(None)
+    } else {
+        None
+    };
+
     // Pre-build header & footer margin templates ONCE before the page loop.
     let total_pages_str = total_pages.to_string();
     let header_band_h = margin_top.max(24.0);
@@ -142,7 +240,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
     let (mut prepared_header, mut prepared_footer) = if req.display_header_footer {
         let static_vars = StaticHeaderFooterVars {
             date: &req.date_str,
-            title: &parsed.title,
+            title: effective_title,
             url: &req.url,
             total_pages: &total_pages_str,
         };
@@ -165,6 +263,8 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
                 &fonts,
                 &req.images,
                 &mut image_cache,
+                req.print_background,
+                multi_page,
             )),
             Some(prepare_margin_template(
                 footer_html,
@@ -174,6 +274,8 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
                 &fonts,
                 &req.images,
                 &mut image_cache,
+                req.print_background,
+                multi_page,
             )),
         )
     } else {
@@ -240,7 +342,24 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
 
         // If this is a table continuation page with a repeatable `<thead>`, render it at top!
         if let Some(rh) = &slice.repeat_header {
-            if let Some(&thead_box) = thead_map.get(&rh.table_id) {
+            if let Some((thead_x, pic)) = thead_pictures.get(&rh.table_id) {
+                canvas.save();
+                canvas.clip_rect(
+                    Rect::from_xywh(0.0, 0.0, layout_w_px, rh.thead_height),
+                    ClipOp::Intersect,
+                    false,
+                );
+                if want_structure
+                    && active_page_node != Some(pdf::node_id::PAGINATION_HEADER_ARTIFACT)
+                {
+                    pdf::set_node_id(canvas, pdf::node_id::PAGINATION_HEADER_ARTIFACT);
+                    active_page_node = Some(pdf::node_id::PAGINATION_HEADER_ARTIFACT);
+                }
+                let mat = Matrix::translate((*thead_x, 0.0));
+                canvas.draw_picture(pic, Some(&mat), None);
+                canvas.restore();
+                content_y_offset = rh.thead_height;
+            } else if let Some(&thead_box) = thead_map.get(&rh.table_id) {
                 canvas.save();
                 canvas.clip_rect(
                     Rect::from_xywh(0.0, 0.0, layout_w_px, rh.thead_height),
@@ -303,7 +422,14 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
 
         // Paint `position: fixed` boxes on EVERY paginated page in page coordinates
         // (inside the page clip & scale, unaffected by `-slice.doc_y_start`).
-        if !layout_out.fixed_boxes.is_empty() {
+        if let Some(ref fixed_pic) = fixed_picture {
+            if want_structure && active_page_node != Some(pdf::node_id::PAGINATION_HEADER_ARTIFACT)
+            {
+                pdf::set_node_id(canvas, pdf::node_id::PAGINATION_HEADER_ARTIFACT);
+                active_page_node = Some(pdf::node_id::PAGINATION_HEADER_ARTIFACT);
+            }
+            canvas.draw_picture(fixed_pic, None, None);
+        } else if !layout_out.fixed_boxes.is_empty() {
             let fixed_ctx = PaintContext {
                 fonts: &fonts,
                 print_background: req.print_background,
@@ -1458,22 +1584,27 @@ struct StaticHeaderFooterVars<'a> {
 
 enum PreparedMarginTemplate {
     Static(LaidOutBox, f32),
+    StaticPicture(Picture),
     Dynamic(StyledNode),
 }
 
 /// Injects static template variables (`date`, `title`, `url`, `totalPages`) into the parsed DOM
-/// and inserts placeholder text nodes for any `.pageNumber` elements. Returns `true` if any
-/// `.pageNumber` element was found.
-fn inject_static_template_vars(node: &mut DomNode, vars: &StaticHeaderFooterVars<'_>) -> bool {
+/// and inserts placeholder text nodes for any `.pageNumber` elements.
+/// Returns `(has_page_num, has_total_pages)`.
+fn inject_static_template_vars(
+    node: &mut DomNode,
+    vars: &StaticHeaderFooterVars<'_>,
+) -> (bool, bool) {
     if let DomNodeKind::Element(el) = &node.kind {
         if el.has_class("pageNumber") {
             node.children = vec![DomNode {
                 kind: DomNodeKind::Text(String::new()),
                 children: Vec::new(),
             }];
-            return true;
+            return (true, false);
         }
-        let replacement = if el.has_class("totalPages") {
+        let is_total_pages = el.has_class("totalPages");
+        let replacement = if is_total_pages {
             Some(vars.total_pages)
         } else if el.has_class("title") {
             Some(vars.title)
@@ -1489,16 +1620,17 @@ fn inject_static_template_vars(node: &mut DomNode, vars: &StaticHeaderFooterVars
                 kind: DomNodeKind::Text(val.to_string()),
                 children: Vec::new(),
             }];
-            return false;
+            return (false, is_total_pages);
         }
     }
     let mut has_page_num = false;
+    let mut has_total_pages = false;
     for ch in &mut node.children {
-        if inject_static_template_vars(ch, vars) {
-            has_page_num = true;
-        }
+        let (pn, tp) = inject_static_template_vars(ch, vars);
+        has_page_num |= pn;
+        has_total_pages |= tp;
     }
-    has_page_num
+    (has_page_num, has_total_pages)
 }
 
 fn update_page_number_in_styled(sn: &mut StyledNode, page_num: &str) {
@@ -1518,6 +1650,7 @@ fn update_page_number_in_styled(sn: &mut StyledNode, page_num: &str) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare_margin_template(
     template_html: &str,
     vars: &StaticHeaderFooterVars<'_>,
@@ -1526,9 +1659,11 @@ fn prepare_margin_template(
     fonts: &FontRegistry,
     images: &HashMap<String, String>,
     image_cache: &mut ImageCache,
+    print_background: bool,
+    multi_page: bool,
 ) -> PreparedMarginTemplate {
     let mut parsed = parse_html(template_html);
-    let has_page_num = inject_static_template_vars(&mut parsed.body, vars);
+    let (has_page_num, has_total_pages) = inject_static_template_vars(&mut parsed.body, vars);
 
     // Chromium print header/footer templates default to ~10px sans-serif and border-box sizing.
     let mut sheets = vec![
@@ -1559,6 +1694,33 @@ fn prepare_margin_template(
             image_cache,
         );
         finalize_paint_tree(&mut layout_out.root);
+        if multi_page && !has_total_pages {
+            let v_offset = ((height - layout_out.total_height) * 0.5).max(0.0);
+            let bounds = Rect::from_xywh(0.0, 0.0, width.max(1.0), height.max(1.0));
+            let mut recorder = PictureRecorder::new();
+            let rec_canvas = recorder.begin_recording(bounds, false);
+            rec_canvas.translate((0.0, v_offset));
+            let paint_ctx = PaintContext {
+                fonts,
+                print_background,
+                tagged: false,
+                slice_top: 0.0,
+                slice_bottom: height,
+                active_node_id: Cell::new(None),
+            };
+            paint_box(
+                rec_canvas,
+                &layout_out.root,
+                &paint_ctx,
+                true,
+                pdf::node_id::NOTHING,
+                false,
+                false,
+            );
+            if let Some(pic) = recorder.finish_recording_as_picture(None) {
+                return PreparedMarginTemplate::StaticPicture(pic);
+            }
+        }
         PreparedMarginTemplate::Static(layout_out.root, layout_out.total_height)
     }
 }
@@ -1577,25 +1739,36 @@ fn paint_prepared_margin_template(
     image_cache: &mut ImageCache,
     print_background: bool,
 ) {
-    let paint_ctx = PaintContext {
-        fonts,
-        print_background,
-        tagged: false,
-        slice_top: 0.0,
-        slice_bottom: height,
-        active_node_id: Cell::new(None),
-    };
-
     canvas.save();
     canvas.clip_rect(Rect::from_xywh(x, y, width, height), ClipOp::Intersect, false);
 
     match prepared {
+        PreparedMarginTemplate::StaticPicture(pic) => {
+            let mat = Matrix::translate((x, y));
+            canvas.draw_picture(pic, Some(&mat), None);
+        }
         PreparedMarginTemplate::Static(root, total_height) => {
+            let paint_ctx = PaintContext {
+                fonts,
+                print_background,
+                tagged: false,
+                slice_top: 0.0,
+                slice_bottom: height,
+                active_node_id: Cell::new(None),
+            };
             let v_offset = ((height - *total_height) * 0.5).max(0.0);
             canvas.translate((x, y + v_offset));
             paint_box(canvas, root, &paint_ctx, true, pdf::node_id::NOTHING, false, false);
         }
         PreparedMarginTemplate::Dynamic(styled_root) => {
+            let paint_ctx = PaintContext {
+                fonts,
+                print_background,
+                tagged: false,
+                slice_top: 0.0,
+                slice_bottom: height,
+                active_node_id: Cell::new(None),
+            };
             update_page_number_in_styled(styled_root, page_num);
             let mut layout_out = compute_layout_with_cache(
                 styled_root,
@@ -1623,4 +1796,123 @@ fn paint_prepared_margin_template(
     }
 
     canvas.restore();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::request::PdfMetadataInput;
+
+    #[test]
+    fn extended_metadata_populates_pdf_info_fields() {
+        let req = RenderRequest {
+            html: "<html><head><title>HTML Fallback Title</title></head><body><h1>Doc</h1></body></html>"
+                .to_string(),
+            metadata: Some(PdfMetadataInput {
+                title: Some("Quarterly Financial Report".to_string()),
+                author: Some("Jane Doe".to_string()),
+                subject: Some("Q4 Earnings Summary".to_string()),
+                keywords: Some("finance, earnings, q4".to_string()),
+                creator: Some("Acme Billing Engine".to_string()),
+                pdfa: Some(false),
+            }),
+            ..RenderRequest::default()
+        };
+        let bytes = render_document(&req).expect("render should succeed");
+        assert!(bytes.starts_with(b"%PDF-"));
+        let raw = String::from_utf8_lossy(&bytes);
+        assert!(raw.contains("Quarterly Financial Report"), "missing custom title");
+        assert!(raw.contains("Jane Doe"), "missing author");
+        assert!(raw.contains("Q4 Earnings Summary"), "missing subject");
+        assert!(raw.contains("finance, earnings, q4"), "missing keywords");
+        assert!(raw.contains("Acme Billing Engine"), "missing custom creator");
+    }
+
+    #[test]
+    fn metadata_defaults_creator_and_falls_back_to_html_title() {
+        let req = RenderRequest {
+            html: "<html><head><title>Fallback HTML Title</title></head><body><p>Hello</p></body></html>"
+                .to_string(),
+            ..RenderRequest::default()
+        };
+        let bytes = render_document(&req).expect("render should succeed");
+        assert!(bytes.starts_with(b"%PDF-"));
+        let raw = String::from_utf8_lossy(&bytes);
+        assert!(raw.contains("Fallback HTML Title"), "missing HTML fallback title");
+        assert!(raw.contains("@pdfs/lambda-pdf"), "missing default creator");
+    }
+
+    #[test]
+    fn pdfa_flag_emits_xmp_pdfa_metadata() {
+        let req = RenderRequest {
+            html: "<html><head><title>Archival Invoice</title></head><body><p>PDF/A-2b test</p></body></html>"
+                .to_string(),
+            metadata: Some(PdfMetadataInput {
+                title: Some("Archival Invoice".to_string()),
+                author: Some("Archive Bot".to_string()),
+                pdfa: Some(true),
+                ..PdfMetadataInput::default()
+            }),
+            ..RenderRequest::default()
+        };
+        let bytes = render_document(&req).expect("PDF/A render should succeed");
+        assert!(bytes.starts_with(b"%PDF-"));
+        let raw = String::from_utf8_lossy(&bytes);
+        assert!(
+            raw.contains("pdfaid:part") || raw.contains("OutputIntents"),
+            "expected PDF/A XMP metadata or output intent in PDF bytes"
+        );
+    }
+
+    #[test]
+    fn multipage_picture_reuse_renders_thead_fixed_and_static_header() {
+        let mut rows = String::new();
+        for i in 1..=60 {
+            rows.push_str(&format!(
+                "<tr><td>Row {i}</td><td>Description for item {i}</td><td>${i}.00</td></tr>"
+            ));
+        }
+        let html = format!(
+            r#"<!doctype html>
+            <html>
+              <head>
+                <style>
+                  body {{ font-family: sans-serif; font-size: 12px; }}
+                  .stamp {{ position: fixed; top: 8px; right: 8px; font-weight: bold; }}
+                  table {{ width: 100%; border-collapse: collapse; }}
+                  th, td {{ border: 1px solid #ccc; padding: 6px; }}
+                </style>
+              </head>
+              <body>
+                <div class="stamp">CONFIDENTIAL</div>
+                <table>
+                  <thead><tr><th>Item</th><th>Details</th><th>Amount</th></tr></thead>
+                  <tbody>{rows}</tbody>
+                </table>
+              </body>
+            </html>"#
+        );
+
+        let req = RenderRequest {
+            html,
+            width_px: 794.0,
+            height_px: 600.0,
+            margin_top_px: 40.0,
+            margin_bottom_px: 40.0,
+            margin_left_px: 24.0,
+            margin_right_px: 24.0,
+            print_background: true,
+            display_header_footer: true,
+            header_template: r#"<div style="font-size:9px;padding:4px 16px;">STATIC CORP HEADER</div>"#.to_string(),
+            footer_template: r#"<div style="font-size:9px;padding:4px 16px;">Page <span class="pageNumber"></span> / <span class="totalPages"></span></div>"#.to_string(),
+            ..RenderRequest::default()
+        };
+
+        let bytes = render_document(&req).expect("multi-page picture reuse render should succeed");
+        assert!(bytes.starts_with(b"%PDF-"));
+        assert!(bytes.len() > 2000, "expected substantial multi-page PDF");
+        let raw = String::from_utf8_lossy(&bytes);
+        let page_count = raw.matches("/Type /Page\n").count() + raw.matches("/Type /Page ").count();
+        assert!(page_count >= 2, "expected >= 2 pages, got {page_count}");
+    }
 }

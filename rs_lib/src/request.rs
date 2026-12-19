@@ -19,6 +19,23 @@ pub struct CustomFontPayload {
     pub base64: String,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfMetadataInput {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
+    #[serde(default)]
+    pub keywords: Option<String>,
+    #[serde(default)]
+    pub creator: Option<String>,
+    #[serde(default)]
+    pub pdfa: Option<bool>,
+}
+
 fn default_weight() -> u16 {
     400
 }
@@ -101,6 +118,8 @@ pub struct RenderRequest {
     pub images: HashMap<String, String>,
     #[serde(default)]
     pub custom_fonts: Vec<CustomFontPayload>,
+    #[serde(default)]
+    pub metadata: Option<PdfMetadataInput>,
 }
 
 fn default_letter_w() -> f32 {
@@ -142,6 +161,7 @@ impl Default for RenderRequest {
             extra_css: Vec::new(),
             images: HashMap::new(),
             custom_fonts: Vec::new(),
+            metadata: None,
         }
     }
 }

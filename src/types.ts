@@ -86,6 +86,29 @@ export interface PDFMargin {
 }
 
 /**
+ * Extended PDF document metadata and PDF/A conformance options.
+ */
+export interface PDFMetadata {
+  /** Document title (overrides HTML `<title>` when specified). */
+  title?: string;
+  /** Document author. */
+  author?: string;
+  /** Document subject or description. */
+  subject?: string;
+  /** Comma- or space-separated document keywords. */
+  keywords?: string;
+  /** Creator application name (defaults to `"@pdfs/lambda-pdf"`). */
+  creator?: string;
+  /**
+   * When `true`, enables PDF/A-2b compliant metadata, XMP packet, document
+   * UUID, and sRGB output intent in Skia's PDF backend.
+   *
+   * @defaultValue `false`
+   */
+  pdfa?: boolean;
+}
+
+/**
  * Valid options to configure PDF generation via `Page.pdf()`.
  */
 export interface PDFOptions {
@@ -224,6 +247,12 @@ export interface PDFOptions {
    * @defaultValue `true`
    */
   waitForFonts?: boolean;
+
+  /**
+   * Extended PDF document metadata (title, author, subject, keywords, creator)
+   * and optional PDF/A-2b conformance flag.
+   */
+  metadata?: PDFMetadata;
 }
 
 /**
@@ -507,4 +536,6 @@ export interface NormalizedRenderRequest {
   images: Record<string, string>;
   /** Custom font faces encoded as base64 for registration in Wasm. */
   customFonts: NormalizedCustomFont[];
+  /** Optional extended PDF metadata and PDF/A conformance settings. */
+  metadata?: PDFMetadata;
 }
