@@ -585,7 +585,7 @@ fn paint_box(
             }
         }
 
-        // 2. Background color & linear gradient (skip root <body> since already painted full-page).
+        // 2. Background color, linear gradient, & SVG background-image (skip root <body> since already painted full-page).
         if !is_root && allow_bg && b.width > 0.0 && b.height > 0.0 {
             if let Some(bg) = b.style.background_color {
                 if bg.a() > 0 {
@@ -612,6 +612,17 @@ fn paint_box(
                         canvas.draw_rect(rect, &paint);
                     }
                 }
+            }
+            if let Some(bg_svg) = &b.background_svg {
+                ctx.ensure_node_id(canvas, eff_id);
+                canvas.save();
+                if has_radius {
+                    canvas.clip_rrect(get_rrect(&mut cached_rrect), ClipOp::Intersect, true);
+                } else {
+                    canvas.clip_rect(rect, ClipOp::Intersect, false);
+                }
+                crate::svg::render_svg(canvas, bg_svg, rect, b.style.color, ctx.fonts);
+                canvas.restore();
             }
         }
 
@@ -731,6 +742,39 @@ fn paint_box(
                         SamplingOptions::default(),
                         &paint,
                     );
+                    canvas.restore();
+                }
+            }
+            BoxContent::Svg(svg) => {
+                if b.content_width > 0.0 && b.content_height > 0.0 {
+                    ctx.ensure_node_id(canvas, eff_id);
+                    let (nat_w, nat_h) = svg.intrinsic_size();
+                    let dst = compute_object_fit_rect(
+                        b.content_x,
+                        b.content_y,
+                        b.content_width,
+                        b.content_height,
+                        nat_w,
+                        nat_h,
+                        b.style.object_fit,
+                    );
+                    canvas.save();
+                    let clip_r = Rect::from_xywh(
+                        b.content_x,
+                        b.content_y,
+                        b.content_width,
+                        b.content_height,
+                    );
+                    if has_radius {
+                        canvas.clip_rrect(
+                            make_rrect(clip_r, b.style.border_radius),
+                            ClipOp::Intersect,
+                            true,
+                        );
+                    } else {
+                        canvas.clip_rect(clip_r, ClipOp::Intersect, false);
+                    }
+                    crate::svg::render_svg(canvas, svg, dst, b.style.color, ctx.fonts);
                     canvas.restore();
                 }
             }

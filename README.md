@@ -2,10 +2,10 @@
 
 Lightweight, Puppeteer-compatible HTML/CSS-to-PDF engine powered by **Rust + Google Skia** compiled to WebAssembly — built for **AWS Lambda**, **Cloudflare Workers**, **Deno**, **Node.js 18+**, and **Bun** without headless Chromium or system fonts.
 
-- **~3.86 MB single-file ESM** for AWS Lambda / Deno / Node / Bun, PLUS a dedicated **`@pdfs/lambda-pdf/workers`** entrypoint (**2.89 MiB total gzipped** — fits Cloudflare Workers Free Plan's 3 MiB cap with zero `nodejs_compat` required!)
+- **~3.68 MB single-file ESM** for AWS Lambda / Deno / Node / Bun, PLUS a dedicated **`@pdfs/lambda-pdf/workers`** entrypoint (**2.75 MiB total gzipped** — fits Cloudflare Workers Free Plan's 3 MiB cap with zero `nodejs_compat` required!)
 - **Zero system font dependencies** — embeds Open Sans (Regular/Bold/Italic/BoldItalic), Liberation Serif (Regular/Bold), and Liberation Mono (Regular), plus custom `@font-face` & `page.addFont()` support
 - **Drop-in Puppeteer PDF API** — exports `launch()`, `Browser`, `Page`, `pdf()`, `createPDFStream()`, and all 18 Puppeteer `PDFOptions` properties with matching types and defaults
-- **Real Skia PDF vector output** — selectable/subsetted text, Flexbox & CSS Grid (`taffy`), multi-page pagination with repeating `<thead>`, headers/footers (`.pageNumber`, `.totalPages`, `.title`, `.date`, `.url`), clickable links, images, gradients, shadows, Tagged PDF (`tagged`), and PDF outlines (`outline`)
+- **Real Skia PDF vector output** — selectable/subsetted text, **native vector inline `<svg>` & `data:image/svg+xml`** (paths, shapes, text, transforms, linear/radial gradients), Flexbox & CSS Grid (`taffy`), multi-page pagination with repeating `<thead>`, headers/footers (`.pageNumber`, `.totalPages`, `.title`, `.date`, `.url`), clickable links, images, gradients, shadows, Tagged PDF (`tagged`), and PDF outlines (`outline`)
 
 ## Installation
 

@@ -19,6 +19,7 @@ use crate::inline::{
     PreparedInline,
 };
 use crate::paginate::{BreakCandidate, RepeatableTableHeader};
+use crate::svg::{decode_svg_data_uri, looks_like_svg_bytes, parse_svg, ParsedSvg};
 
 #[derive(Clone)]
 pub struct DecodedImage {
@@ -32,6 +33,7 @@ pub enum BoxContent {
     Container,
     InlineText(InlineLayout),
     Image(DecodedImage),
+    Svg(Arc<ParsedSvg>),
     Hr,
 }
 
@@ -61,6 +63,7 @@ pub struct LaidOutBox {
     pub struct_node_id: Option<i32>,
     pub list_marker: Option<String>,
     pub content: BoxContent,
+    pub background_svg: Option<Arc<ParsedSvg>>,
     pub children: Vec<LaidOutBox>,
     /// Marks a `<thead>` container box so the renderer can re-draw it on table continuation pages.
     pub table_header_id: Option<usize>,
@@ -82,9 +85,16 @@ pub struct LayoutOutput {
     pub structure_root: StructureEntry,
 }
 
+#[derive(Clone)]
+enum DecodedMedia {
+    Raster(DecodedImage),
+    Svg(Arc<ParsedSvg>),
+}
+
 #[derive(Default)]
 pub struct ImageCache {
-    entries: HashMap<(u64, u64, usize), Option<DecodedImage>>,
+    entries: HashMap<(u64, u64, usize), Option<DecodedMedia>>,
+    svg_entries: HashMap<(u64, u64, usize), Option<Arc<ParsedSvg>>>,
 }
 
 impl ImageCache {
@@ -104,27 +114,52 @@ impl ImageCache {
         (h1.finish(), h2.finish(), bytes.len())
     }
 
-    fn decode(&mut self, src: &str, images: &HashMap<String, String>) -> Option<DecodedImage> {
+    fn decode_media(&mut self, src: &str, images: &HashMap<String, String>) -> Option<DecodedMedia> {
         let key = Self::key_for(src);
         if let Some(cached) = self.entries.get(&key) {
             return cached.clone();
         }
 
-        let raw_bytes: Option<Vec<u8>> = if let Some(rest) = src.strip_prefix("data:") {
-            if let Some((_, b64_part)) = rest.split_once(";base64,") {
-                decode_base64_fast(b64_part)
-            } else {
-                None
-            }
+        let decoded: Option<DecodedMedia> = if let Some(svg_xml) = decode_svg_data_uri(src) {
+            parse_svg(&svg_xml).map(|s| DecodedMedia::Svg(Arc::new(s)))
+        } else if let Some(rest) = src.strip_prefix("data:") {
+            rest.split_once(";base64,")
+                .and_then(|(_, b64_part)| decode_base64_fast(b64_part))
+                .and_then(|bytes| decode_image_bytes(&bytes).map(DecodedMedia::Raster))
         } else if let Some(b64) = images.get(src) {
-            decode_base64_fast(b64)
+            decode_base64_fast(b64).and_then(|bytes| {
+                if looks_like_svg_bytes(&bytes) {
+                    std::str::from_utf8(&bytes)
+                        .ok()
+                        .and_then(parse_svg)
+                        .map(|s| DecodedMedia::Svg(Arc::new(s)))
+                } else {
+                    decode_image_bytes(&bytes).map(DecodedMedia::Raster)
+                }
+            })
         } else {
             None
         };
 
-        let decoded = raw_bytes.and_then(|bytes| decode_image_bytes(&bytes));
         self.entries.insert(key, decoded.clone());
         decoded
+    }
+
+    fn decode_svg_xml(&mut self, xml: &str) -> Option<Arc<ParsedSvg>> {
+        let key = Self::key_for(xml);
+        if let Some(cached) = self.svg_entries.get(&key) {
+            return cached.clone();
+        }
+        let parsed = parse_svg(xml).map(Arc::new);
+        self.svg_entries.insert(key, parsed.clone());
+        parsed
+    }
+
+    fn decode_svg_src(&mut self, src: &str, images: &HashMap<String, String>) -> Option<Arc<ParsedSvg>> {
+        match self.decode_media(src, images) {
+            Some(DecodedMedia::Svg(svg)) => Some(svg),
+            _ => None,
+        }
     }
 }
 
@@ -177,8 +212,17 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
         id
     }
 
-    fn decode_image(&mut self, src: &str) -> Option<DecodedImage> {
-        self.image_cache.decode(src, self.images)
+    fn decode_media(&mut self, src: &str) -> Option<DecodedMedia> {
+        self.image_cache.decode_media(src, self.images)
+    }
+
+    fn decode_svg_xml(&mut self, xml: &str) -> Option<Arc<ParsedSvg>> {
+        self.image_cache.decode_svg_xml(xml)
+    }
+
+    fn resolve_background_svg(&mut self, style: &ComputedStyle) -> Option<Arc<ParsedSvg>> {
+        let url = style.background_image_url.as_deref()?;
+        self.image_cache.decode_svg_src(url, self.images)
     }
 }
 
@@ -444,6 +488,7 @@ impl<'a> StyledRef<'a> {
                 struct_node_id: None,
                 list_marker: None,
                 content: BoxContent::Container,
+                background_svg: None,
                 children: Vec::new(),
                 table_header_id: None,
                 self_min_y: y,
@@ -473,6 +518,11 @@ enum TaffyNodePayload<'a> {
         decoded: Option<DecodedImage>,
         struct_id: Option<i32>,
     },
+    SvgLeaf {
+        styled: StyledRef<'a>,
+        svg: Option<Arc<ParsedSvg>>,
+        struct_id: Option<i32>,
+    },
     HrLeaf {
         styled: StyledRef<'a>,
         struct_id: Option<i32>,
@@ -500,7 +550,7 @@ fn map_pdf_struct_type(tag: &str) -> Option<&'static str> {
         "tr" => Some("TR"),
         "th" => Some("TH"),
         "td" => Some("TD"),
-        "img" => Some("Figure"),
+        "img" | "svg" => Some("Figure"),
         "a" => Some("Link"),
         "blockquote" => Some("BlockQuote"),
         "code" | "pre" => Some("Code"),
@@ -513,7 +563,7 @@ fn is_inline_node(sn: &StyledNode) -> bool {
     match &sn.node.kind {
         DomNodeKind::Text(_) => true,
         DomNodeKind::Element(el) => {
-            if el.tag == "img" || el.tag == "hr" || el.tag == "table" {
+            if el.tag == "img" || el.tag == "svg" || el.tag == "hr" || el.tag == "table" {
                 return false;
             }
             if el.tag == "br" {
@@ -1030,7 +1080,7 @@ fn build_taffy_tree<'a>(
         }
     };
 
-    // 2. Image element (`<img>`)
+    // 2. Image element (`<img>`) — supports raster images AND vector SVG (`data:image/svg+xml` / `.svg`).
     if tag == "img" {
         let src = match &sn.node.kind {
             DomNodeKind::Element(el) => el.attr("src").unwrap_or(""),
@@ -1044,16 +1094,71 @@ fn build_taffy_tree<'a>(
         } else {
             None
         };
-        let decoded = if !src.is_empty() {
-            engine.decode_image(src)
+        let media = if !src.is_empty() {
+            engine.decode_media(src)
         } else {
             None
         };
         let tstyle = computed_to_taffy_style(eff_style, is_root);
         let pid = payloads.len();
-        payloads.push(TaffyNodePayload::ImageLeaf {
+        match media {
+            Some(DecodedMedia::Svg(svg)) => {
+                payloads.push(TaffyNodePayload::SvgLeaf {
+                    styled: make_styled_ref(style_override),
+                    svg: Some(svg),
+                    struct_id: my_struct_id,
+                });
+            }
+            Some(DecodedMedia::Raster(decoded)) => {
+                payloads.push(TaffyNodePayload::ImageLeaf {
+                    styled: make_styled_ref(style_override),
+                    decoded: Some(decoded),
+                    struct_id: my_struct_id,
+                });
+            }
+            None => {
+                payloads.push(TaffyNodePayload::ImageLeaf {
+                    styled: make_styled_ref(style_override),
+                    decoded: None,
+                    struct_id: my_struct_id,
+                });
+            }
+        }
+        if let Some(sid) = my_struct_id {
+            struct_out.push(StructureEntry {
+                node_id: sid,
+                pdf_type: "Figure".to_string(),
+                alt,
+                lang: None,
+                children: Vec::new(),
+            });
+        }
+        return taffy.new_leaf_with_context(tstyle, pid).ok();
+    }
+
+    // 2b. Inline vector `<svg>` element
+    if tag == "svg" {
+        let svg_xml = match &sn.node.kind {
+            DomNodeKind::Element(el) => el.svg_xml.as_deref(),
+            _ => None,
+        };
+        let alt = if my_struct_id.is_some() {
+            match &sn.node.kind {
+                DomNodeKind::Element(el) => el
+                    .attr("aria-label")
+                    .or_else(|| el.attr("title"))
+                    .map(|s| s.to_string()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let parsed_svg = svg_xml.and_then(|xml| engine.decode_svg_xml(xml));
+        let tstyle = computed_to_taffy_style(eff_style, is_root);
+        let pid = payloads.len();
+        payloads.push(TaffyNodePayload::SvgLeaf {
             styled: make_styled_ref(style_override),
-            decoded,
+            svg: parsed_svg,
             struct_id: my_struct_id,
         });
         if let Some(sid) = my_struct_id {
@@ -1416,32 +1521,14 @@ fn layout_subtree(
                         .as_ref()
                         .map(|d| (d.natural_width, d.natural_height))
                         .unwrap_or((0.0, 0.0));
-                    match (known_dimensions.width, known_dimensions.height) {
-                        (Some(w), Some(h)) => Size { width: w, height: h },
-                        (Some(w), None) if nat_w > 0.0 => Size {
-                            width: w,
-                            height: w * (nat_h / nat_w),
-                        },
-                        (None, Some(h)) if nat_h > 0.0 => Size {
-                            width: h * (nat_w / nat_h),
-                            height: h,
-                        },
-                        _ => {
-                            let max_w = match available_space.width {
-                                AvailableSpace::Definite(w) if nat_w > w && nat_w > 0.0 => w,
-                                _ => nat_w,
-                            };
-                            let h = if nat_w > 0.0 {
-                                max_w * (nat_h / nat_w)
-                            } else {
-                                nat_h
-                            };
-                            Size {
-                                width: max_w,
-                                height: h,
-                            }
-                        }
-                    }
+                    measure_replaced_size(nat_w, nat_h, known_dimensions, available_space)
+                }
+                TaffyNodePayload::SvgLeaf { svg, .. } => {
+                    let (nat_w, nat_h) = svg
+                        .as_ref()
+                        .map(|s| s.intrinsic_size())
+                        .unwrap_or((0.0, 0.0));
+                    measure_replaced_size(nat_w, nat_h, known_dimensions, available_space)
                 }
                 TaffyNodePayload::HrLeaf { .. } => Size {
                     width: known_dimensions.width.unwrap_or(match available_space.width {
@@ -1473,6 +1560,40 @@ fn layout_subtree(
     )
 }
 
+fn measure_replaced_size(
+    nat_w: f32,
+    nat_h: f32,
+    known_dimensions: Size<Option<f32>>,
+    available_space: Size<AvailableSpace>,
+) -> Size<f32> {
+    match (known_dimensions.width, known_dimensions.height) {
+        (Some(w), Some(h)) => Size { width: w, height: h },
+        (Some(w), None) if nat_w > 0.0 => Size {
+            width: w,
+            height: w * (nat_h / nat_w),
+        },
+        (None, Some(h)) if nat_h > 0.0 => Size {
+            width: h * (nat_w / nat_h),
+            height: h,
+        },
+        _ => {
+            let max_w = match available_space.width {
+                AvailableSpace::Definite(w) if nat_w > w && nat_w > 0.0 => w,
+                _ => nat_w,
+            };
+            let h = if nat_w > 0.0 {
+                max_w * (nat_h / nat_w)
+            } else {
+                nat_h
+            };
+            Size {
+                width: max_w,
+                height: h,
+            }
+        }
+    }
+}
+
 fn empty_box(sn: &StyledNode, x: f32, y: f32, w: f32, h: f32) -> LaidOutBox {
     LaidOutBox {
         x,
@@ -1499,6 +1620,7 @@ fn empty_box(sn: &StyledNode, x: f32, y: f32, w: f32, h: f32) -> LaidOutBox {
         struct_node_id: None,
         list_marker: None,
         content: BoxContent::Container,
+        background_svg: None,
         children: Vec::new(),
         table_header_id: None,
         self_min_y: y,
@@ -1616,6 +1738,7 @@ fn extract_laid_out_box(
             b.content_height = content_h;
             b.struct_node_id = *struct_id;
             b.list_marker = list_marker.take();
+            b.background_svg = engine.resolve_background_svg(&b.style);
             b.content = BoxContent::InlineText(inline_layout);
             b
         }
@@ -1639,8 +1762,35 @@ fn extract_laid_out_box(
             b.content_width = content_w;
             b.content_height = content_h;
             b.struct_node_id = *struct_id;
+            b.background_svg = engine.resolve_background_svg(&b.style);
             if let Some(d) = decoded.take() {
                 b.content = BoxContent::Image(d);
+            }
+            b
+        }
+        TaffyNodePayload::SvgLeaf {
+            styled,
+            svg,
+            struct_id,
+        } => {
+            let st = styled.style();
+            engine.break_candidates.push(BreakCandidate {
+                y_top: abs_y,
+                y_bottom: abs_y + h,
+                break_before: st.break_before,
+                break_after: st.break_after,
+                keep_together: true,
+                table_id,
+            });
+            let mut b = styled.to_empty_box(abs_x, abs_y, w, h);
+            b.content_x = content_x;
+            b.content_y = content_y;
+            b.content_width = content_w;
+            b.content_height = content_h;
+            b.struct_node_id = *struct_id;
+            b.background_svg = engine.resolve_background_svg(&b.style);
+            if let Some(s) = svg.take() {
+                b.content = BoxContent::Svg(s);
             }
             b
         }
@@ -1690,6 +1840,7 @@ fn extract_laid_out_box(
             b.content_height = content_h;
             b.struct_node_id = *struct_id;
             b.list_marker = list_marker.take();
+            b.background_svg = engine.resolve_background_svg(&b.style);
 
             let taffy_children = taffy.children(nid).unwrap_or_default();
             let mut children = Vec::with_capacity(taffy_children.len());
@@ -2028,6 +2179,7 @@ fn layout_table(
                 b.content_y = content_y;
                 b.content_width = content_w;
                 b.content_height = content_h;
+                b.background_svg = engine.resolve_background_svg(&b.style);
                 b.content = box_content;
                 b
             } else {

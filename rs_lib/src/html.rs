@@ -23,6 +23,7 @@ pub struct ElementData {
     pub classes: Vec<String>,
     pub class_attr: ClassAttr,
     pub attrs: Vec<(String, String)>,
+    pub svg_xml: Option<String>,
 }
 
 impl ElementData {
@@ -68,6 +69,7 @@ struct PreprocessedHtml {
     html: String,
     styles: Vec<String>,
     titles: Vec<String>,
+    svgs: Vec<String>,
 }
 
 struct BuildState {
@@ -76,6 +78,7 @@ struct BuildState {
     title: String,
     extracted_styles: Vec<String>,
     extracted_titles: Vec<String>,
+    extracted_svgs: Vec<String>,
 }
 
 pub fn parse_html(input: &str) -> ParsedDocument {
@@ -86,6 +89,7 @@ pub fn parse_html(input: &str) -> ParsedDocument {
         title: String::new(),
         extracted_styles: pre.styles,
         extracted_titles: pre.titles,
+        extracted_svgs: pre.svgs,
     };
 
     let top_nodes = match tl::parse(&pre.html, ParserOptions::default()) {
@@ -133,6 +137,7 @@ pub fn parse_html(input: &str) -> ParsedDocument {
                     classes: Vec::new(),
                     class_attr: ClassAttr::None,
                     attrs: Vec::new(),
+                    svg_xml: None,
                 }),
                 children: frag_children,
             }
@@ -237,6 +242,7 @@ fn preprocess_html(input: &str) -> PreprocessedHtml {
     let mut out = String::with_capacity(len);
     let mut styles = Vec::new();
     let mut titles = Vec::new();
+    let mut svgs = Vec::new();
     let mut open_stack: Vec<&str> = Vec::with_capacity(32);
     let mut lower_buf = [0u8; 24];
     let mut top_buf = [0u8; 24];
@@ -300,6 +306,34 @@ fn preprocess_html(input: &str) -> PreprocessedHtml {
                             }
                             let (_content, next_i) = scan_until_close_tag(input, tag_end, "script");
                             i = next_i;
+                            continue;
+                        }
+                        if tag_name.eq_ignore_ascii_case("svg") {
+                            let svg_end = if self_closing {
+                                tag_end
+                            } else {
+                                skip_nested_element(input, tag_end, "svg")
+                            };
+                            let idx = svgs.len();
+                            svgs.push(input[i..svg_end].to_string());
+                            let attrs_start = i + 1 + tag_name.len();
+                            let mut attrs_end = tag_end - 1;
+                            if self_closing {
+                                while attrs_end > attrs_start
+                                    && bytes[attrs_end - 1].is_ascii_whitespace()
+                                {
+                                    attrs_end -= 1;
+                                }
+                                if attrs_end > attrs_start && bytes[attrs_end - 1] == b'/' {
+                                    attrs_end -= 1;
+                                }
+                            }
+                            let _ = write!(
+                                out,
+                                "<svg data-lp-svg=\"{idx}\"{}></svg>",
+                                &input[attrs_start..attrs_end]
+                            );
+                            i = svg_end;
                             continue;
                         }
                     }
@@ -394,6 +428,7 @@ fn preprocess_html(input: &str) -> PreprocessedHtml {
         html: out,
         styles,
         titles,
+        svgs,
     }
 }
 
@@ -683,6 +718,7 @@ fn convert_tl_handle(
             let mut classes: Vec<String> = Vec::new();
             let mut class_attr = ClassAttr::None;
             let mut attrs: Vec<(String, String)> = Vec::new();
+            let mut svg_xml: Option<String> = None;
 
             let tag_attrs = tag.attributes();
             if let Some(raw_id) = tag_attrs.id() {
@@ -739,6 +775,12 @@ fn convert_tl_handle(
                         }
                         continue;
                     }
+                    if tag_name == "svg" && k_str.eq_ignore_ascii_case("data-lp-svg") {
+                        if let Ok(idx) = val.trim().parse::<usize>() {
+                            svg_xml = state.extracted_svgs.get(idx).cloned();
+                        }
+                        continue;
+                    }
                     let key = k_str.to_ascii_lowercase();
                     // Avoid duplicate keys if malformed HTML repeats an attribute.
                     if !attrs.iter().any(|(ek, _)| ek == &key) {
@@ -764,6 +806,7 @@ fn convert_tl_handle(
                 classes,
                 class_attr,
                 attrs,
+                svg_xml,
             };
 
             let tag_children = tag.children();
@@ -1223,5 +1266,27 @@ mod tests {
         assert_eq!(el.id.as_deref(), Some("x"));
         assert_eq!(el.classes, vec!["a", "b"]);
         assert_eq!(el.attr("disabled"), Some(""));
+    }
+
+    #[test]
+    fn preserves_inline_svg_raw_xml_and_outer_attributes() {
+        let html = r##"<div class="wrap"><svg id="logo" class="icon main" width="48" height="24" viewBox="0 0 48 24" style="color: #2563eb;"><defs><linearGradient id="g"><stop offset="0%" stop-color="#fff"/></linearGradient></defs><path d="M0 0L48 24" /><svg x="2" y="2"><rect width="4" height="4"/></svg></svg><p>After</p></div>"##;
+        let doc = parse_html(html);
+        let div = &doc.body.children[0];
+        let svg_node = &div.children[0];
+        let el = elem(svg_node);
+        assert_eq!(el.tag, "svg");
+        assert_eq!(el.id.as_deref(), Some("logo"));
+        assert_eq!(el.classes, vec!["icon", "main"]);
+        assert_eq!(el.attr("width"), Some("48"));
+        assert_eq!(el.attr("height"), Some("24"));
+        assert_eq!(el.attr("style"), Some("color: #2563eb;"));
+        let raw = el.svg_xml.as_deref().expect("svg_xml preserved");
+        assert!(raw.contains("viewBox=\"0 0 48 24\""));
+        assert!(raw.contains("<linearGradient id=\"g\">"));
+        assert!(raw.contains("<path d=\"M0 0L48 24\" />"));
+        assert!(raw.contains("<svg x=\"2\" y=\"2\"><rect width=\"4\" height=\"4\"/></svg>"));
+        assert_eq!(elem(&div.children[1]).tag, "p");
+        assert_eq!(text_of(&div.children[1]), "After");
     }
 }

@@ -899,7 +899,7 @@ tfoot { display: table-footer-group; vertical-align: middle; }
 tr { display: table-row; vertical-align: middle; }
 th, td { display: table-cell; vertical-align: middle; padding: 1px; }
 th { font-weight: bold; text-align: center; }
-span, img, br { display: inline; }
+span, img, svg, br { display: inline; }
 "#;
 
 // ---------------------------------------------------------------------------
@@ -947,6 +947,7 @@ fn is_plain_inline_style(s: &ComputedStyle) -> bool {
         && s.border_left.width == 0.0
         && s.background_color.is_none()
         && s.background_gradient.is_none()
+        && s.background_image_url.is_none()
         && s.vertical_align == VerticalAlign::Baseline
         && (s.opacity - 1.0).abs() < 0.001
         && s.transform.is_none()
@@ -1340,7 +1341,7 @@ fn presentational_declarations_into<'a>(
             "width" => {
                 let t = v.trim();
                 if !t.is_empty() {
-                    let val = if t.bytes().all(|b| b.is_ascii_digit()) {
+                    let val = if t.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
                         format!("{t}px")
                     } else {
                         t.to_string()
@@ -1351,7 +1352,7 @@ fn presentational_declarations_into<'a>(
             "height" => {
                 let t = v.trim();
                 if !t.is_empty() {
-                    let val = if t.bytes().all(|b| b.is_ascii_digit()) {
+                    let val = if t.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
                         format!("{t}px")
                     } else {
                         t.to_string()
