@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use base64::Engine;
-use skia_safe::{AlphaType, ColorType, Data, Image, ImageInfo};
+use skia_safe::{Data, Image};
 use taffy::prelude::*;
 
 use crate::css::{
@@ -183,49 +183,21 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
 }
 
 fn decode_image_bytes(bytes: &[u8]) -> Option<DecodedImage> {
-    // 1. Try Skia's native encoded image decoder first (fast & preserves JPEG stream in PDF).
+    // Use Skia's built-in encoded image decoders (PNG, JPEG, GIF, WebP) directly:
+    // avoids duplicating image codecs in Wasm and preserves compressed streams in PDF.
     let data = Data::new_copy(bytes);
-    if let Some(img) = Image::from_encoded(data) {
-        let w = img.width() as f32;
-        let h = img.height() as f32;
-        if w > 0.0 && h > 0.0 {
-            return Some(DecodedImage {
-                image: img,
-                natural_width: w,
-                natural_height: h,
-            });
-        }
+    let img = Image::from_encoded(data)?;
+    let w = img.width() as f32;
+    let h = img.height() as f32;
+    if w > 0.0 && h > 0.0 {
+        Some(DecodedImage {
+            image: img,
+            natural_width: w,
+            natural_height: h,
+        })
+    } else {
+        None
     }
-
-    // 2. Fallback to pure-Rust `image` crate (PNG, JPEG, GIF) -> Skia RGBA raster image.
-    if let Ok(dyn_img) = image::load_from_memory(bytes) {
-        let has_alpha = dyn_img.color().has_alpha();
-        let rgba = dyn_img.to_rgba8();
-        let (w, h) = rgba.dimensions();
-        if w > 0 && h > 0 {
-            let alpha_type = if has_alpha {
-                AlphaType::Unpremul
-            } else {
-                AlphaType::Opaque
-            };
-            let info = ImageInfo::new(
-                (w as i32, h as i32),
-                ColorType::RGBA8888,
-                alpha_type,
-                None,
-            );
-            let pixels = Data::new_copy(rgba.as_raw());
-            let row_bytes = (w as usize) * 4;
-            if let Some(img) = skia_safe::images::raster_from_data(&info, pixels, row_bytes) {
-                return Some(DecodedImage {
-                    image: img,
-                    natural_width: w as f32,
-                    natural_height: h as f32,
-                });
-            }
-        }
-    }
-    None
 }
 
 /// Computes the full document layout in CSS pixels for `available_width`.

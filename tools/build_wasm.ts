@@ -198,7 +198,7 @@ async function main(): Promise<void> {
     "-C",
     "link-arg=-sALLOW_MEMORY_GROWTH=1",
     "-C",
-    "link-arg=-sSTACK_SIZE=4194304",
+    "link-arg=-sSTACK_SIZE=2097152",
     "-C",
     "link-arg=-sENVIRONMENT=web",
     "-C",
@@ -386,11 +386,33 @@ function __getCompiledModule() {
   }
   if (!__compilePromise) {
     __compilePromise = (async () => {
-      const compressed = __decodeBase64Chunks(
-        __WASM_GZ_B64_CHUNKS,
-        __WASM_RAW_LEN,
-      );
-      const wasmBytes = await __inflateRaw(compressed);
+      let wasmBytes = null;
+      if (
+        typeof globalThis.process?.versions?.node === "string" &&
+        typeof import.meta?.url === "string" &&
+        import.meta.url.startsWith("file:")
+      ) {
+        try {
+          const fsSpec = "node:" + "fs/promises";
+          const fs = await import(fsSpec);
+          wasmBytes = await fs.readFile(
+            new URL("./lambda_pdf_wasm.wasm", import.meta.url),
+          );
+          for (let i = 0; i < __WASM_GZ_B64_CHUNKS.length; i++) {
+            __WASM_GZ_B64_CHUNKS[i] = "";
+          }
+          __WASM_GZ_B64_CHUNKS.length = 0;
+        } catch {
+          // Bundled single-file deployment without adjacent .wasm: fall back to inline chunks.
+        }
+      }
+      if (!wasmBytes) {
+        const compressed = __decodeBase64Chunks(
+          __WASM_GZ_B64_CHUNKS,
+          __WASM_RAW_LEN,
+        );
+        wasmBytes = await __inflateRaw(compressed);
+      }
       const mod = await WebAssembly.compile(wasmBytes);
       __compiledModule = mod;
       return mod;

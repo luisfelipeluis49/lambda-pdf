@@ -114,7 +114,11 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
     }
     metadata.creator = "lambda-pdf".to_string();
     metadata.raster_dpi = Some(150.0);
-    metadata.compression_level = pdf::CompressionLevel::LowButFast;
+    metadata.compression_level = if selected_indices.len() <= 4 {
+        pdf::CompressionLevel::Default
+    } else {
+        pdf::CompressionLevel::LowButFast
+    };
 
     if want_structure {
         let root_struct = build_skia_structure_tree(&layout_out.structure_root);
