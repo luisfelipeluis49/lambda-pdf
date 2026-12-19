@@ -120,8 +120,8 @@
   <header class="report-hero">
     <div class="container">
       <div class="hero-kicker"><span class="tag">Documentation</span><span>@pdfs/lambda-pdf 0.1.0 on JSR</span></div>
-      <h1>API reference and AWS Lambda guide</h1>
-      <p class="hero-lede">Install, render your first PDF, deploy to a 256 MB Lambda function, and move an existing Puppeteer codebase across, with every option and default documented.</p>
+      <h1>API reference, AWS Lambda &amp; Cloudflare Workers guide</h1>
+      <p class="hero-lede">Install, render your first PDF, deploy to a 256 MB AWS Lambda function or a Cloudflare Worker (even on the Free plan), and move an existing Puppeteer codebase across.</p>
       <div class="data-error" data-error-slot role="alert" hidden></div>
     </div>
   </header>
@@ -133,6 +133,7 @@
         <li><a href="#installation">Installation</a></li>
         <li><a href="#quick-start">Quick start</a></li>
         <li><a href="#aws-lambda">AWS Lambda deployment</a></li>
+        <li><a href="#cloudflare-workers">Cloudflare Workers</a></li>
         <li><a href="#puppeteer-compat">Puppeteer compatibility</a></li>
         <li><a href="#pdf-options">PDFOptions reference</a></li>
         <li><a href="#api-reference">Browser and Page API</a></li>
@@ -175,6 +176,7 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
           <button class="tab" type="button" role="tab" aria-selected="true" aria-controls="rt-deno" id="rt-tab-deno" tabindex="0">Deno</button>
           <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="rt-node" id="rt-tab-node" tabindex="-1">Node.js</button>
           <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="rt-bun" id="rt-tab-bun" tabindex="-1">Bun</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="rt-cf" id="rt-tab-cf" tabindex="-1">Cloudflare Workers</button>
         </div>
         <div id="rt-deno" role="tabpanel" aria-labelledby="rt-tab-deno">
           <div class="code-card" style="margin-top:0">
@@ -202,6 +204,22 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
 
 <span class="tok-kw">const</span> bytes = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(<span class="tok-str">"&lt;h1&gt;Hello from Bun&lt;/h1&gt;"</span>, { format: <span class="tok-str">"A4"</span> });
 <span class="tok-kw">await</span> Bun.<span class="tok-fn">write</span>(<span class="tok-str">"hello.pdf"</span>, bytes);</code></pre>
+          </div>
+        </div>
+        <div id="rt-cf" role="tabpanel" aria-labelledby="rt-tab-cf" hidden>
+          <div class="code-card" style="margin-top:0">
+            <div class="code-card-header"><span>src/index.ts (wrangler deploy — zero nodejs_compat)</span><button class="copy-btn" type="button" data-copy-target="doc-rt-cf">Copy</button></div>
+            <pre><code id="doc-rt-cf"><span class="tok-kw">import</span> wasm <span class="tok-kw">from</span> <span class="tok-str">"../node_modules/@pdfs/lambda-pdf/_wasm/lambda_pdf_wasm.wasm"</span>;
+<span class="tok-kw">import</span> { init, pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf/workers"</span>;
+
+<span class="tok-fn">init</span>(wasm);
+
+<span class="tok-kw">export default</span> {
+  <span class="tok-kw">async</span> <span class="tok-fn">fetch</span>(): <span class="tok-type">Promise</span>&lt;<span class="tok-type">Response</span>&gt; {
+    <span class="tok-kw">const</span> bytes = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(<span class="tok-str">"&lt;h1&gt;Hello from Cloudflare Workers&lt;/h1&gt;"</span>, { format: <span class="tok-str">"A4"</span> });
+    <span class="tok-kw">return new</span> <span class="tok-type">Response</span>(bytes, { headers: { <span class="tok-str">"content-type"</span>: <span class="tok-str">"application/pdf"</span> } });
+  },
+};</code></pre>
           </div>
         </div>
 
@@ -294,6 +312,47 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
           against <span data-bind="c.puppeteer.usdPer1MPdfs" data-fmt="money" data-usd="3.14">$3.14</span> for Puppeteer on 1769 MB x86_64 and
           <span data-bind="c.puppeteer-sparticuz.usdPer1MPdfs" data-fmt="money" data-usd="4.53">$4.53</span> with <code>@sparticuz/chromium</code>. Graviton (<code>arm64</code>) is about 20% cheaper per GB-second than <code>x86_64</code>.
           Try your own volume in the <a href="./benchmarks.html#economics">cost calculator</a>. <span data-fx-note>Shown in US dollars.</span>
+        </div>
+      </section>
+
+      <section id="cloudflare-workers">
+        <h2>Cloudflare Workers</h2>
+        <p>Cloudflare Workers (<code>workerd</code>) blocks runtime <code>WebAssembly.compile(bytes)</code> and enforces a <strong>3 MiB compressed</strong> upload limit on the Free plan (<strong>10 MiB</strong> Paid) plus a <strong>128 MB</strong> isolate memory cap. The dedicated <code>@pdfs/lambda-pdf/workers</code> entrypoint is built specifically for these limits:</p>
+        <ul>
+          <li><strong>Fits the Free plan (2.89 MiB total gzipped):</strong> Wrangler bundles only <code>10.9 KB</code> gzipped JS glue plus the static <code>2.88 MiB</code> gzipped <code>.wasm</code> binary (no duplicate inline base64 Wasm).</li>
+          <li><strong>Zero <code>nodejs_compat</code> flag required:</strong> pure Web APIs only — <code>node:fs</code>, <code>node:crypto</code> and <code>node:zlib</code> are never bundled.</li>
+          <li><strong>Top-level safe <code>init(wasm)</code>:</strong> registers the pre-compiled <code>WebAssembly.Module</code> synchronously with 0 ms startup cost and instantiates lazily on the first <code>fetch()</code> request (measured <code>23 ms</code> warm p50 on Tier 2 invoices inside real <code>workerd</code>).</li>
+        </ul>
+        <div class="code-card">
+          <div class="code-card-header"><span>src/index.ts (Cloudflare Worker — ES Module format)</span><button class="copy-btn" type="button" data-copy-target="doc-cf-worker">Copy</button></div>
+          <pre><code id="doc-cf-worker"><span class="tok-kw">import</span> wasm <span class="tok-kw">from</span> <span class="tok-str">"../node_modules/@pdfs/lambda-pdf/_wasm/lambda_pdf_wasm.wasm"</span>;
+<span class="tok-kw">import</span> { createPDFStream, init, pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf/workers"</span>;
+
+<span class="tok-fn">init</span>(wasm);
+
+<span class="tok-kw">export default</span> {
+  <span class="tok-kw">async</span> <span class="tok-fn">fetch</span>(request: <span class="tok-type">Request</span>): <span class="tok-type">Promise</span>&lt;<span class="tok-type">Response</span>&gt; {
+    <span class="tok-kw">const</span> { html = <span class="tok-str">"&lt;h1&gt;Edge Invoice&lt;/h1&gt;"</span> } = request.method === <span class="tok-str">"POST"</span>
+      ? (<span class="tok-kw">await</span> request.<span class="tok-fn">json</span>())
+      : {};
+
+    <span class="tok-kw">const</span> stream = <span class="tok-kw">await</span> <span class="tok-fn">createPDFStream</span>(html, {
+      format: <span class="tok-str">"A4"</span>,
+      printBackground: <span class="tok-kw">true</span>,
+      margin: { top: <span class="tok-str">"18mm"</span>, right: <span class="tok-str">"14mm"</span>, bottom: <span class="tok-str">"18mm"</span>, left: <span class="tok-str">"14mm"</span> },
+    });
+
+    <span class="tok-kw">return new</span> <span class="tok-type">Response</span>(stream, {
+      headers: {
+        <span class="tok-str">"content-type"</span>: <span class="tok-str">"application/pdf"</span>,
+        <span class="tok-str">"cache-control"</span>: <span class="tok-str">"no-store"</span>,
+      },
+    });
+  },
+};</code></pre>
+        </div>
+        <div class="callout">
+          <strong>CPU time budget:</strong> Simple 1-page labels and resumes render in ~10–12 ms warm; multi-page reports (20–140 ms) require the Workers Paid plan (30 s default CPU limit, up to 5 min). Calling <code>pdf(..., { path })</code> inside Workers throws a clear runtime error because no local filesystem exists.
         </div>
       </section>
 
@@ -509,6 +568,7 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
           <ul>
             <li><a href="#installation">Installation</a></li>
             <li><a href="#aws-lambda">AWS Lambda guide</a></li>
+            <li><a href="#cloudflare-workers">Cloudflare Workers</a></li>
             <li><a href="#pdf-options">PDFOptions reference</a></li>
             <li><a href="#api-reference">Browser and Page API</a></li>
           </ul>

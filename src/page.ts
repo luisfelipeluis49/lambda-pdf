@@ -31,7 +31,7 @@ import type {
   Viewport,
   WaitForOptions,
 } from "./types.ts";
-import { renderPdfWasm } from "./wasm.ts";
+import { renderPdfWasm } from "./wasm_bridge.ts";
 
 const DEFAULT_VIEWPORT: Readonly<Viewport> = { width: 800, height: 600 };
 const DEFAULT_TIMEOUT_MS = 30_000;

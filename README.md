@@ -1,8 +1,8 @@
 # `@pdfs/lambda-pdf`
 
-Lightweight, Puppeteer-compatible HTML/CSS-to-PDF engine powered by **Rust + Google Skia** compiled to a single **4.2 MB WebAssembly ESM bundle** — built for **AWS Lambda**, **Deno**, **Node.js 18+**, **Bun**, and serverless runtimes without headless Chromium or system fonts.
+Lightweight, Puppeteer-compatible HTML/CSS-to-PDF engine powered by **Rust + Google Skia** compiled to WebAssembly — built for **AWS Lambda**, **Cloudflare Workers**, **Deno**, **Node.js 18+**, and **Bun** without headless Chromium or system fonts.
 
-- **~4.2 MB single-file ESM** (vs ~250 MB Chromium binary/layer)
+- **~3.86 MB single-file ESM** for AWS Lambda / Deno / Node / Bun, PLUS a dedicated **`@pdfs/lambda-pdf/workers`** entrypoint (**2.89 MiB total gzipped** — fits Cloudflare Workers Free Plan's 3 MiB cap with zero `nodejs_compat` required!)
 - **Zero system font dependencies** — embeds Open Sans (Regular/Bold/Italic/BoldItalic), Liberation Serif (Regular/Bold), and Liberation Mono (Regular), plus custom `@font-face` & `page.addFont()` support
 - **Drop-in Puppeteer PDF API** — exports `launch()`, `Browser`, `Page`, `pdf()`, `createPDFStream()`, and all 18 Puppeteer `PDFOptions` properties with matching types and defaults
 - **Real Skia PDF vector output** — selectable/subsetted text, Flexbox & CSS Grid (`taffy`), multi-page pagination with repeating `<thead>`, headers/footers (`.pageNumber`, `.totalPages`, `.title`, `.date`, `.url`), clickable links, images, gradients, shadows, Tagged PDF (`tagged`), and PDF outlines (`outline`)
@@ -92,6 +92,32 @@ const stream = await page.createPDFStream({ format: "A4" });
 await browser.close();
 ```
 
+### 3. Cloudflare Workers (`@pdfs/lambda-pdf/workers`)
+
+Cloudflare Workers disallows dynamic `WebAssembly.compile(bytes)` at runtime. Use the lightweight `@pdfs/lambda-pdf/workers` entrypoint (only **10.9 KB gzipped JS** + **2.88 MiB gzipped `.wasm`** = **2.89 MiB total**, fitting the **3 MiB Free Plan** cap with **zero `nodejs_compat` flag required**):
+
+```ts
+import wasm from "../node_modules/@pdfs/lambda-pdf/_wasm/lambda_pdf_wasm.wasm";
+import { init, pdf } from "@pdfs/lambda-pdf/workers";
+
+// Top-level safe: registers the pre-compiled module lazily (0 ms startup).
+init(wasm);
+
+export default {
+  async fetch(_request: Request): Promise<Response> {
+    const bytes = await pdf(
+      "<h1>Hello from Cloudflare Workers!</h1><p>Zero Chromium, zero nodejs_compat.</p>",
+      { format: "A4", printBackground: true },
+    );
+    return new Response(bytes, {
+      headers: { "content-type": "application/pdf" },
+    });
+  },
+};
+```
+
+> **Tip:** `wrangler` automatically bundles `.wasm` imports as `CompiledWasm` (`WebAssembly.Module`). You can also copy `_wasm/lambda_pdf_wasm.wasm` into `src/` or bind it via `wrangler.toml`.
+
 ## One-Prompt Migration Skill (Puppeteer → `@pdfs/lambda-pdf`)
 
 This repository ships an Agent Skill at [`skills/migrate-puppeteer-to-lambda-pdf/SKILL.md`](./skills/migrate-puppeteer-to-lambda-pdf/SKILL.md) that migrates any repository's Puppeteer PDF generation to `@pdfs/lambda-pdf` safely (auditing `page.evaluate()`, swapping dependencies, updating code, and verifying generated PDFs).
@@ -143,9 +169,10 @@ Copy or link [`skills/migrate-puppeteer-to-lambda-pdf/SKILL.md`](./skills/migrat
 
 ```sh
 cargo test --lib -p lambda_pdf_rs     # Native Rust unit tests
-deno task build                       # Compile Rust+Skia to gzip+base64 inline ESM (_wasm/lambda_pdf_wasm.mjs)
-deno task check                       # Format, lint, and type-check
+deno task build                       # Compile Rust+Skia to inline ESM + Workers runtime + .wasm
+deno task check                       # Format, lint, and type-check (mod.ts + workers.ts)
 deno task test                        # Deno integration suite
+deno task test:workers                # End-to-end Cloudflare workerd + esbuild verification
 node --test tests/node_smoke.test.mjs # Native Node.js ESM smoke test
 deno publish --dry-run --allow-dirty  # Verify JSR package & slow-types
 ```

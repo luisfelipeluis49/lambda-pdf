@@ -3,14 +3,19 @@
   "version": "0.1.0",
   "license": "MIT",
   "exports": {
-    ".": "./mod.ts"
+    ".": "./mod.ts",
+    "./workers": "./workers.ts"
   },
   "publish": {
     "include": [
       "mod.ts",
+      "workers.ts",
       "src/**/*.ts",
       "_wasm/lambda_pdf_wasm.mjs",
       "_wasm/lambda_pdf_wasm.d.ts",
+      "_wasm/lambda_pdf_wasm_runtime.mjs",
+      "_wasm/lambda_pdf_wasm_runtime.d.ts",
+      "_wasm/lambda_pdf_wasm.wasm",
       "README.md",
       "LICENSE"
     ],
@@ -34,10 +39,11 @@
     "build": "deno run -A ./tools/build_wasm.ts",
     "build:debug": "deno run -A ./tools/build_wasm.ts --debug",
     "test": "deno test -A tests/",
+    "test:workers": "deno run -A ./tools/test_workers.ts",
     "test:rust": "cargo test --manifest-path rs_lib/Cargo.toml",
     "bench": "deno run -A ./benchmarks/mod.ts",
     "verify:docs": "deno run -A ./tools/verify_docs_data.ts",
-    "check": "deno fmt --check mod.ts src/ tests/ tools/build_wasm.ts && deno lint mod.ts src/ tests/ tools/build_wasm.ts && deno check mod.ts",
+    "check": "deno fmt --check mod.ts workers.ts src/ tests/ tools/build_wasm.ts && deno lint mod.ts workers.ts src/ tests/ tools/build_wasm.ts && deno check mod.ts workers.ts",
     "publish:check": "deno publish --dry-run --allow-dirty"
   }
 }

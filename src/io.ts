@@ -24,7 +24,10 @@ function getDenoFs(): DenoFsLike | undefined {
 
 async function loadNodeFs(): Promise<NodeFsPromisesLike> {
   try {
-    return (await import("node:fs/promises")) as NodeFsPromisesLike;
+    // Use an indirect specifier so edge bundlers (Wrangler / esbuild) do not
+    // fail statically when `nodejs_compat` is disabled.
+    const nodeFsSpec = "node:" + "fs/promises";
+    return (await import(nodeFsSpec)) as NodeFsPromisesLike;
   } catch (cause) {
     throw new Error(
       "Filesystem access is not available in this runtime (neither Deno nor node:fs/promises was found).",
