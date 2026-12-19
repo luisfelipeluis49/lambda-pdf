@@ -93,6 +93,7 @@ async function main(): Promise<void> {
   const env = await resolveEmccEnv();
   const cwd = Deno.cwd();
   const linkerPath = `${cwd}/tools/emcc-linker.sh`;
+  await Deno.chmod(linkerPath, 0o755);
 
   const exportedFunctions = [
     "_lambda_pdf_alloc",
