@@ -1,0 +1,85 @@
+name: Publish to npm
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  publish-npm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check npm publish token
+        id: check-token
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NPM_TOKEN" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::NPM_TOKEN secret is not configured yet — skipping npm publish cleanly."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.check-token.outputs.configured == 'true'
+
+      - name: Setup Rust
+        if: steps.check-token.outputs.configured == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-emscripten
+
+      - name: Cache Cargo & Skia binaries
+        if: steps.check-token.outputs.configured == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rs_lib/Cargo.toml') }}
+
+      - name: Setup Emscripten SDK
+        if: steps.check-token.outputs.configured == 'true'
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 4.0.10
+
+      - name: Setup Deno
+        if: steps.check-token.outputs.configured == 'true'
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Setup Node.js
+        if: steps.check-token.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Install native Skia dev libs & PDF inspection tools
+        if: steps.check-token.outputs.configured == 'true'
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils libfreetype-dev libfontconfig1-dev
+
+      - name: Build full Wasm, lite Wasm, and companion npm package
+        if: steps.check-token.outputs.configured == 'true'
+        run: |
+          deno task build
+          deno task build:lite
+          deno task build:npm
+
+      - name: Verify companion npm package (Node.js + Cloudflare workerd)
+        if: steps.check-token.outputs.configured == 'true'
+        run: deno task test:npm
+
+      - name: Publish @pdfs/lambda-pdf to npm
+        if: steps.check-token.outputs.configured == 'true'
+        working-directory: dist/npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public

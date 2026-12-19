@@ -1,6 +1,6 @@
 {
   "name": "@pdfs/lambda-pdf",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "license": "MIT",
   "exports": {
     ".": "./mod.ts",
@@ -30,6 +30,7 @@
       "migrations/**",
       "benchmarks/**",
       "docs/**",
+      "dist/**",
       ".github/**",
       "REVIEW.md",
       "AGENTS.md"
@@ -38,12 +39,15 @@
   "tasks": {
     "build": "deno run -A ./tools/build_wasm.ts",
     "build:debug": "deno run -A ./tools/build_wasm.ts --debug",
+    "build:lite": "deno run -A ./tools/build_wasm.ts --lite",
+    "build:npm": "deno run -A ./tools/build_npm.ts",
     "test": "deno test -A tests/",
     "test:workers": "deno run -A ./tools/test_workers.ts",
+    "test:npm": "deno run -A ./tools/test_npm_workers.ts",
     "test:rust": "cargo test --manifest-path rs_lib/Cargo.toml",
     "bench": "deno run -A ./benchmarks/mod.ts",
     "verify:docs": "deno run -A ./tools/verify_docs_data.ts",
-    "check": "deno fmt --check mod.ts workers.ts src/ tests/ tools/build_wasm.ts && deno lint mod.ts workers.ts src/ tests/ tools/build_wasm.ts && deno check mod.ts workers.ts",
+    "check": "deno fmt --check mod.ts workers.ts src/ tests/ tools/build_wasm.ts tools/build_npm.ts tools/test_npm_workers.ts && deno lint mod.ts workers.ts src/ tests/ tools/build_wasm.ts tools/build_npm.ts tools/test_npm_workers.ts && deno check mod.ts workers.ts",
     "publish:check": "deno publish --dry-run --allow-dirty"
   }
 }

@@ -11,11 +11,15 @@ use crate::request::CustomFontPayload;
 
 static SANS_REGULAR_BR: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Regular.ttf.br");
 static SANS_BOLD_BR: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Bold.ttf.br");
+#[cfg(not(feature = "lite-fonts"))]
 static SANS_ITALIC_BR: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Italic.ttf.br");
+#[cfg(not(feature = "lite-fonts"))]
 static SANS_BOLD_ITALIC_BR: &[u8] =
     include_bytes!("../../assets/fonts/OpenSans-BoldItalic.ttf.br");
+#[cfg(not(feature = "lite-fonts"))]
 static SERIF_REGULAR_BR: &[u8] =
     include_bytes!("../../assets/fonts/LiberationSerif-Regular.ttf.br");
+#[cfg(not(feature = "lite-fonts"))]
 static MONO_REGULAR_BR: &[u8] =
     include_bytes!("../../assets/fonts/LiberationMono-Regular.ttf.br");
 
@@ -30,9 +34,13 @@ struct EmbeddedFontData {
 
 static SANS_REGULAR_TF: OnceLock<EmbeddedFontData> = OnceLock::new();
 static SANS_BOLD_TF: OnceLock<EmbeddedFontData> = OnceLock::new();
+#[cfg(not(feature = "lite-fonts"))]
 static SANS_ITALIC_TF: OnceLock<EmbeddedFontData> = OnceLock::new();
+#[cfg(not(feature = "lite-fonts"))]
 static SANS_BOLD_ITALIC_TF: OnceLock<EmbeddedFontData> = OnceLock::new();
+#[cfg(not(feature = "lite-fonts"))]
 static SERIF_REGULAR_TF: OnceLock<EmbeddedFontData> = OnceLock::new();
+#[cfg(not(feature = "lite-fonts"))]
 static MONO_REGULAR_TF: OnceLock<EmbeddedFontData> = OnceLock::new();
 
 fn load_embedded_font(
@@ -62,7 +70,7 @@ pub fn embedded_sans_regular_bytes() -> Arc<Vec<u8>> {
     load_embedded_font(&SANS_REGULAR_TF, SANS_REGULAR_BR, "OpenSans-Regular").1
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "lite-fonts")))]
 pub fn embedded_serif_regular_bytes() -> Arc<Vec<u8>> {
     load_embedded_font(
         &SERIF_REGULAR_TF,
@@ -92,9 +100,13 @@ pub enum GenericFamily {
 enum TypefaceSlot {
     SansRegular,
     SansBold,
+    #[cfg(not(feature = "lite-fonts"))]
     SansItalic,
+    #[cfg(not(feature = "lite-fonts"))]
     SansBoldItalic,
+    #[cfg(not(feature = "lite-fonts"))]
     SerifRegular,
+    #[cfg(not(feature = "lite-fonts"))]
     MonoRegular,
     Custom(usize),
 }
@@ -320,19 +332,23 @@ impl FontRegistry {
             TypefaceSlot::SansBold => {
                 load_embedded_font(&SANS_BOLD_TF, SANS_BOLD_BR, "OpenSans-Bold")
             }
+            #[cfg(not(feature = "lite-fonts"))]
             TypefaceSlot::SansItalic => {
                 load_embedded_font(&SANS_ITALIC_TF, SANS_ITALIC_BR, "OpenSans-Italic")
             }
+            #[cfg(not(feature = "lite-fonts"))]
             TypefaceSlot::SansBoldItalic => load_embedded_font(
                 &SANS_BOLD_ITALIC_TF,
                 SANS_BOLD_ITALIC_BR,
                 "OpenSans-BoldItalic",
             ),
+            #[cfg(not(feature = "lite-fonts"))]
             TypefaceSlot::SerifRegular => load_embedded_font(
                 &SERIF_REGULAR_TF,
                 SERIF_REGULAR_BR,
                 "LiberationSerif-Regular",
             ),
+            #[cfg(not(feature = "lite-fonts"))]
             TypefaceSlot::MonoRegular => load_embedded_font(
                 &MONO_REGULAR_TF,
                 MONO_REGULAR_BR,
@@ -385,15 +401,31 @@ impl FontRegistry {
 
         // 2. Map to embedded generic family.
         let generic = classify_generic_family(families);
-        match generic {
-            GenericFamily::SansSerif => match (want_bold, italic) {
-                (false, false) => (TypefaceSlot::SansRegular, false, false),
-                (true, false) => (TypefaceSlot::SansBold, false, false),
-                (false, true) => (TypefaceSlot::SansItalic, false, false),
-                (true, true) => (TypefaceSlot::SansBoldItalic, false, false),
-            },
-            GenericFamily::Serif => (TypefaceSlot::SerifRegular, want_bold, italic),
-            GenericFamily::Monospace => (TypefaceSlot::MonoRegular, want_bold, italic),
+        #[cfg(not(feature = "lite-fonts"))]
+        {
+            match generic {
+                GenericFamily::SansSerif => match (want_bold, italic) {
+                    (false, false) => (TypefaceSlot::SansRegular, false, false),
+                    (true, false) => (TypefaceSlot::SansBold, false, false),
+                    (false, true) => (TypefaceSlot::SansItalic, false, false),
+                    (true, true) => (TypefaceSlot::SansBoldItalic, false, false),
+                },
+                GenericFamily::Serif => (TypefaceSlot::SerifRegular, want_bold, italic),
+                GenericFamily::Monospace => (TypefaceSlot::MonoRegular, want_bold, italic),
+            }
+        }
+        #[cfg(feature = "lite-fonts")]
+        {
+            let slot = if want_bold {
+                TypefaceSlot::SansBold
+            } else {
+                TypefaceSlot::SansRegular
+            };
+            match generic {
+                GenericFamily::SansSerif | GenericFamily::Serif | GenericFamily::Monospace => {
+                    (slot, false, italic)
+                }
+            }
         }
     }
 
@@ -488,4 +520,30 @@ pub fn classify_generic_family(families: &[String]) -> GenericFamily {
         }
     }
     GenericFamily::SansSerif
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_font_resolution_all_styles_succeed() {
+        let reg = FontRegistry::new();
+        for family in ["sans-serif", "serif", "monospace"] {
+            let fams = vec![family.to_string()];
+            for (weight, italic) in [(400, false), (700, false), (400, true), (700, true)] {
+                let resolved = reg.resolve_cached(&fams, 16.0, weight, italic);
+                assert!(resolved.measure_str_fast("Hello", 0.0, 0.0) > 0.0);
+
+                #[cfg(feature = "lite-fonts")]
+                {
+                    assert!(!resolved.faux_bold, "lite-fonts uses real OpenSans-Bold");
+                    assert_eq!(
+                        resolved.faux_italic, italic,
+                        "lite-fonts synthesizes faux italic for italic styles"
+                    );
+                }
+            }
+        }
+    }
 }

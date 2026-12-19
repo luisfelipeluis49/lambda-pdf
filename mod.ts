@@ -30,11 +30,13 @@
  * @module
  */
 
-import "./src/wasm.ts";
+import { ensureDefaultWasmLoader } from "./src/wasm.ts";
 import { Browser, launch } from "./src/browser.ts";
 import { createPdfReadableStream } from "./src/io.ts";
 import { Page } from "./src/page.ts";
 import type { PDFOptions } from "./src/types.ts";
+
+ensureDefaultWasmLoader();
 
 export { Browser, launch, Page };
 
@@ -72,6 +74,7 @@ export async function pdf(
   html: string,
   options?: PDFOptions,
 ): Promise<Uint8Array> {
+  ensureDefaultWasmLoader();
   const page = new Page();
   try {
     await page.setContent(html);

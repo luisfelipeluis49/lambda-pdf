@@ -12,16 +12,21 @@ import { deflateRawSync, gzipSync } from "node:zlib";
 
 const MAX_PACKAGE_BYTES = 18 * 1024 * 1024; // 18 MB safety ceiling under JSR's 20 MB cap
 const MAX_WASM_FUNC_BYTES = 120 * 1024; // 120 KB CI guard against monster functions
+const MAX_LITE_GZIP_BYTES = Math.floor(2.6 * 1024 * 1024); // < 2.60 MiB gzipped target for lite variant
 const CHUNK_SIZE = 65_536; // Exact multiple of 4 base64 chars (49,152 raw bytes per full chunk)
 
-function parseArgs(args: string[]): { debug: boolean; out: string } {
+function parseArgs(
+  args: string[],
+): { debug: boolean; lite: boolean; out: string } {
   let debug = false;
+  let lite = false;
   let out = "_wasm";
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--debug") debug = true;
+    else if (args[i] === "--lite") lite = true;
     else if (args[i] === "--out" && args[i + 1]) out = args[++i];
   }
-  return { debug, out };
+  return { debug, lite, out };
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -156,7 +161,7 @@ async function runCmd(
 }
 
 async function main(): Promise<void> {
-  const { debug, out } = parseArgs(Deno.args);
+  const { debug, lite, out } = parseArgs(Deno.args);
   const profile = debug ? "debug" : "release";
   const env = await resolveEmccEnv();
   const cwd = Deno.cwd();
@@ -231,6 +236,7 @@ async function main(): Promise<void> {
     "wasm32-unknown-emscripten",
   ];
   if (!debug) cargoArgs.push("--release");
+  if (lite) cargoArgs.push("--features", "lite-fonts");
 
   await runCmd(cargoArgs, env);
 
@@ -238,7 +244,6 @@ async function main(): Promise<void> {
   const emJsPath = `${targetDir}/lambda_pdf_wasm.js`;
   const emWasmPath = `${targetDir}/lambda_pdf_wasm.wasm`;
 
-  const emJsRaw = await Deno.readTextFile(emJsPath);
   const wasmBytes = await Deno.readFile(emWasmPath);
 
   const codeStats = inspectWasmCodeSection(wasmBytes);
@@ -255,6 +260,39 @@ async function main(): Promise<void> {
       } KB release guard limit.`,
     );
   }
+
+  if (lite) {
+    await Deno.mkdir(out, { recursive: true });
+    const outLiteWasmPath = `${out}/lambda_pdf_wasm_lite.wasm`;
+    await Deno.writeFile(outLiteWasmPath, wasmBytes);
+
+    const wasmGzBytes = gzipSync(wasmBytes, { level: 9 }).byteLength;
+    const cfFreeCapBytes = 3 * 1024 * 1024;
+    const headroomKb = (cfFreeCapBytes - wasmGzBytes) / 1024;
+    console.log(
+      `Lite Wasm build complete:\n` +
+        `  raw lite wasm:     ${
+          (wasmBytes.length / 1024 / 1024).toFixed(2)
+        } MB (${outLiteWasmPath})\n` +
+        `  gzipped lite wasm: ${
+          (wasmGzBytes / 1024 / 1024).toFixed(3)
+        } MiB (CF Workers Free 3.000 MiB headroom: ${
+          headroomKb.toFixed(1)
+        } KB)\n` +
+        `  max wasm func:     ${(codeStats.maxFuncBytes / 1024).toFixed(1)} KB`,
+    );
+
+    if (!debug && wasmGzBytes > MAX_LITE_GZIP_BYTES) {
+      throw new Error(
+        `Gzipped lite Wasm ${(wasmGzBytes / 1024 / 1024).toFixed(3)} MiB` +
+          ` exceeds the ${(MAX_LITE_GZIP_BYTES / 1024 / 1024).toFixed(2)} MiB` +
+          ` lite variant ceiling.`,
+      );
+    }
+    return;
+  }
+
+  const emJsRaw = await Deno.readTextFile(emJsPath);
 
   const wasmCompressedBuf = deflateRawSync(wasmBytes, { level: 9 });
   const wasmCompressed = new Uint8Array(

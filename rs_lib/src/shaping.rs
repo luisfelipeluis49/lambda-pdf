@@ -383,7 +383,9 @@ pub fn reorder_bidi_levels<T>(items: &mut [(T, u8)]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fonts::{embedded_sans_regular_bytes, embedded_serif_regular_bytes};
+    use crate::fonts::embedded_sans_regular_bytes;
+    #[cfg(not(feature = "lite-fonts"))]
+    use crate::fonts::embedded_serif_regular_bytes;
 
     #[test]
     fn needs_complex_shaping_preserves_ascii_ltr_fast_path() {
@@ -441,34 +443,38 @@ mod tests {
 
     #[test]
     fn harfbuzz_kerning_and_ligatures_on_embedded_fonts() {
-        // LiberationSerif-Regular ships a full GPOS `kern` + `mark` table.
-        let serif_bytes = embedded_serif_regular_bytes();
         let size = 32.0;
 
-        let shaped_a = shape_text_harfbuzz(&serif_bytes, size, "A", false, 0.0, 0.0).unwrap();
-        let shaped_v = shape_text_harfbuzz(&serif_bytes, size, "V", false, 0.0, 0.0).unwrap();
-        let shaped_av = shape_text_harfbuzz(&serif_bytes, size, "AV", false, 0.0, 0.0).unwrap();
-        let naive_av = shaped_a.advance_width + shaped_v.advance_width;
+        #[cfg(not(feature = "lite-fonts"))]
+        {
+            // LiberationSerif-Regular ships a full GPOS `kern` + `mark` table.
+            let serif_bytes = embedded_serif_regular_bytes();
 
-        assert_eq!(shaped_av.glyphs.len(), 2);
-        assert!(
-            shaped_av.advance_width < naive_av - 0.1,
-            "Expected negative GPOS kerning on 'AV': shaped={} vs naive={}",
-            shaped_av.advance_width,
-            naive_av
-        );
+            let shaped_a = shape_text_harfbuzz(&serif_bytes, size, "A", false, 0.0, 0.0).unwrap();
+            let shaped_v = shape_text_harfbuzz(&serif_bytes, size, "V", false, 0.0, 0.0).unwrap();
+            let shaped_av = shape_text_harfbuzz(&serif_bytes, size, "AV", false, 0.0, 0.0).unwrap();
+            let naive_av = shaped_a.advance_width + shaped_v.advance_width;
 
-        let shaped_t = shape_text_harfbuzz(&serif_bytes, size, "T", false, 0.0, 0.0).unwrap();
-        let shaped_o = shape_text_harfbuzz(&serif_bytes, size, "o", false, 0.0, 0.0).unwrap();
-        let shaped_to = shape_text_harfbuzz(&serif_bytes, size, "To", false, 0.0, 0.0).unwrap();
-        let naive_to = shaped_t.advance_width + shaped_o.advance_width;
+            assert_eq!(shaped_av.glyphs.len(), 2);
+            assert!(
+                shaped_av.advance_width < naive_av - 0.1,
+                "Expected negative GPOS kerning on 'AV': shaped={} vs naive={}",
+                shaped_av.advance_width,
+                naive_av
+            );
 
-        assert!(
-            shaped_to.advance_width < naive_to - 0.1,
-            "Expected negative GPOS kerning on 'To': shaped={} vs naive={}",
-            shaped_to.advance_width,
-            naive_to
-        );
+            let shaped_t = shape_text_harfbuzz(&serif_bytes, size, "T", false, 0.0, 0.0).unwrap();
+            let shaped_o = shape_text_harfbuzz(&serif_bytes, size, "o", false, 0.0, 0.0).unwrap();
+            let shaped_to = shape_text_harfbuzz(&serif_bytes, size, "To", false, 0.0, 0.0).unwrap();
+            let naive_to = shaped_t.advance_width + shaped_o.advance_width;
+
+            assert!(
+                shaped_to.advance_width < naive_to - 0.1,
+                "Expected negative GPOS kerning on 'To': shaped={} vs naive={}",
+                shaped_to.advance_width,
+                naive_to
+            );
+        }
 
         // OpenSans-Regular ships a GSUB `liga` table (e.g., `fi` -> single ligature glyph).
         let sans_bytes = embedded_sans_regular_bytes();

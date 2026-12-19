@@ -14,8 +14,15 @@ import {
   renderPdfWasm,
 } from "./wasm_bridge.ts";
 
-if (!hasWasmLoader()) {
-  registerWasmLoader((forceFresh: boolean) => instantiate(forceFresh));
+/**
+ * Registers the default inline Wasm loader if no loader has been registered yet.
+ */
+export function ensureDefaultWasmLoader(): void {
+  if (!hasWasmLoader()) {
+    registerWasmLoader((forceFresh: boolean) => instantiate(forceFresh));
+  }
 }
+
+ensureDefaultWasmLoader();
 
 export { renderPdfWasm };
