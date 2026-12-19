@@ -44,8 +44,8 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install PDF inspection tools
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: Install native Skia dev libs & PDF inspection tools
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils libfreetype-dev libfontconfig1-dev
 
       - name: Run native Rust unit tests
         run: cargo test --manifest-path rs_lib/Cargo.toml
@@ -61,6 +61,9 @@ jobs:
 
       - name: Run Node.js ESM smoke test
         run: node --test tests/node_smoke.test.mjs
+
+      - name: Verify docs data & SEO metadata
+        run: deno task verify:docs
 
       - name: Verify JSR publish dry-run & bundle size limits
         run: deno publish --dry-run --allow-dirty

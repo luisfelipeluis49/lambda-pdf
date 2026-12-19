@@ -46,8 +46,8 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install PDF inspection tools
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: Install native Skia dev libs & PDF inspection tools
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils libfreetype-dev libfontconfig1-dev
 
       - name: Run native Rust tests
         run: cargo test --manifest-path rs_lib/Cargo.toml
