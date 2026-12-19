@@ -344,12 +344,11 @@ export async function collectRemoteAssets(
     if (res.status === "fulfilled") {
       const { url, base64 } = res.value;
       const rawRefs = imageRefsByResolvedUrl.get(url);
-      if (rawRefs) {
+      if (rawRefs && rawRefs.size > 0) {
         for (const rawRef of rawRefs) {
           images[rawRef] = base64;
         }
-      }
-      if (!Object.hasOwn(images, url)) {
+      } else {
         images[url] = base64;
       }
     }

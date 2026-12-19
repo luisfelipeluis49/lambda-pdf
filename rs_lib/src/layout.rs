@@ -1,4 +1,7 @@
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use base64::Engine;
 use skia_safe::{AlphaType, ColorType, Data, Image, ImageInfo};
@@ -10,9 +13,10 @@ use crate::css::{
     VerticalAlign,
 };
 use crate::fonts::FontRegistry;
-use crate::html::{DomNode, DomNodeKind, ElementData};
+use crate::html::DomNodeKind;
 use crate::inline::{
-    layout_inline, measure_inline_intrinsic, InlineFragment, InlineLayout,
+    layout_prepared_inline, measure_prepared_inline, prepare_inline, InlineFragment, InlineLayout,
+    PreparedInline,
 };
 use crate::paginate::{BreakCandidate, RepeatableTableHeader};
 
@@ -50,7 +54,7 @@ pub struct LaidOutBox {
     pub content_y: f32,
     pub content_width: f32,
     pub content_height: f32,
-    pub style: ComputedStyle,
+    pub style: Arc<ComputedStyle>,
     pub tag: String,
     pub anchor_id: Option<String>,
     pub href: Option<String>,
@@ -60,6 +64,14 @@ pub struct LaidOutBox {
     pub children: Vec<LaidOutBox>,
     /// Marks a `<thead>` container box so the renderer can re-draw it on table continuation pages.
     pub table_header_id: Option<usize>,
+    /// Exact vertical bounds of this box's own visual output (including outset shadows, list markers, inline lines).
+    pub self_min_y: f32,
+    pub self_max_y: f32,
+    /// Exact vertical bounds of this box + all descendants (respecting overflow clipping and transforms).
+    pub paint_min_y: f32,
+    pub paint_max_y: f32,
+    /// Pre-sorted child paint order when children have non-monotonic `z_index` (empty = natural `0..len` order).
+    pub paint_order: Vec<u32>,
 }
 
 pub struct LayoutOutput {
@@ -70,22 +82,88 @@ pub struct LayoutOutput {
     pub structure_root: StructureEntry,
 }
 
-struct LayoutEngine<'a> {
+#[derive(Default)]
+pub struct ImageCache {
+    entries: HashMap<(u64, u64, usize), Option<DecodedImage>>,
+}
+
+impl ImageCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn key_for(src: &str) -> (u64, u64, usize) {
+        let mut h1 = DefaultHasher::new();
+        src.hash(&mut h1);
+        let mut h2 = DefaultHasher::new();
+        let bytes = src.as_bytes();
+        let prefix = &bytes[..bytes.len().min(64)];
+        let suffix = &bytes[bytes.len().saturating_sub(64)..];
+        prefix.hash(&mut h2);
+        suffix.hash(&mut h2);
+        (h1.finish(), h2.finish(), bytes.len())
+    }
+
+    fn decode(&mut self, src: &str, images: &HashMap<String, String>) -> Option<DecodedImage> {
+        let key = Self::key_for(src);
+        if let Some(cached) = self.entries.get(&key) {
+            return cached.clone();
+        }
+
+        let raw_bytes: Option<Vec<u8>> = if let Some(rest) = src.strip_prefix("data:") {
+            if let Some((_, b64_part)) = rest.split_once(";base64,") {
+                decode_base64_fast(b64_part)
+            } else {
+                None
+            }
+        } else if let Some(b64) = images.get(src) {
+            decode_base64_fast(b64)
+        } else {
+            None
+        };
+
+        let decoded = raw_bytes.and_then(|bytes| decode_image_bytes(&bytes));
+        self.entries.insert(key, decoded.clone());
+        decoded
+    }
+}
+
+fn decode_base64_fast(b64: &str) -> Option<Vec<u8>> {
+    if !b64.bytes().any(|b| b.is_ascii_whitespace()) {
+        base64::engine::general_purpose::STANDARD
+            .decode(b64.as_bytes())
+            .ok()
+    } else {
+        let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+        base64::engine::general_purpose::STANDARD
+            .decode(clean.as_bytes())
+            .ok()
+    }
+}
+
+struct LayoutEngine<'a, 'c> {
     fonts: &'a FontRegistry,
     images: &'a HashMap<String, String>,
-    decoded_cache: HashMap<String, Option<DecodedImage>>,
+    image_cache: &'c mut ImageCache,
+    want_structure: bool,
     next_struct_id: i32,
     next_table_id: usize,
     break_candidates: Vec<BreakCandidate>,
     table_headers: Vec<RepeatableTableHeader>,
 }
 
-impl<'a> LayoutEngine<'a> {
-    fn new(fonts: &'a FontRegistry, images: &'a HashMap<String, String>) -> Self {
+impl<'a, 'c> LayoutEngine<'a, 'c> {
+    fn new(
+        fonts: &'a FontRegistry,
+        images: &'a HashMap<String, String>,
+        want_structure: bool,
+        image_cache: &'c mut ImageCache,
+    ) -> Self {
         Self {
             fonts,
             images,
-            decoded_cache: HashMap::new(),
+            image_cache,
+            want_structure,
             next_struct_id: 1,
             next_table_id: 1,
             break_candidates: Vec::new(),
@@ -100,27 +178,7 @@ impl<'a> LayoutEngine<'a> {
     }
 
     fn decode_image(&mut self, src: &str) -> Option<DecodedImage> {
-        if let Some(cached) = self.decoded_cache.get(src) {
-            return cached.clone();
-        }
-
-        let raw_bytes: Option<Vec<u8>> = if let Some(rest) = src.strip_prefix("data:") {
-            if let Some((_, b64_part)) = rest.split_once(";base64,") {
-                let clean: String = b64_part.chars().filter(|c| !c.is_whitespace()).collect();
-                base64::engine::general_purpose::STANDARD.decode(&clean).ok()
-            } else {
-                None
-            }
-        } else if let Some(b64) = self.images.get(src) {
-            let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
-            base64::engine::general_purpose::STANDARD.decode(&clean).ok()
-        } else {
-            None
-        };
-
-        let decoded = raw_bytes.and_then(|bytes| decode_image_bytes(&bytes));
-        self.decoded_cache.insert(src.to_string(), decoded.clone());
-        decoded
+        self.image_cache.decode(src, self.images)
     }
 }
 
@@ -141,13 +199,19 @@ fn decode_image_bytes(bytes: &[u8]) -> Option<DecodedImage> {
 
     // 2. Fallback to pure-Rust `image` crate (PNG, JPEG, GIF) -> Skia RGBA raster image.
     if let Ok(dyn_img) = image::load_from_memory(bytes) {
+        let has_alpha = dyn_img.color().has_alpha();
         let rgba = dyn_img.to_rgba8();
         let (w, h) = rgba.dimensions();
         if w > 0 && h > 0 {
+            let alpha_type = if has_alpha {
+                AlphaType::Unpremul
+            } else {
+                AlphaType::Opaque
+            };
             let info = ImageInfo::new(
                 (w as i32, h as i32),
                 ColorType::RGBA8888,
-                AlphaType::Unpremul,
+                alpha_type,
                 None,
             );
             let pixels = Data::new_copy(rgba.as_raw());
@@ -172,10 +236,25 @@ pub fn compute_layout(
     images: &HashMap<String, String>,
     doc_lang: &str,
 ) -> LayoutOutput {
-    let mut engine = LayoutEngine::new(fonts, images);
+    let mut cache = ImageCache::new();
+    compute_layout_with_cache(root, available_width, fonts, images, doc_lang, true, &mut cache)
+}
+
+/// Computes the full document layout using a caller-owned `ImageCache` and optional PDF structure tree.
+pub fn compute_layout_with_cache(
+    root: &StyledNode,
+    available_width: f32,
+    fonts: &FontRegistry,
+    images: &HashMap<String, String>,
+    doc_lang: &str,
+    want_structure: bool,
+    image_cache: &mut ImageCache,
+) -> LayoutOutput {
+    let mut engine = LayoutEngine::new(fonts, images, want_structure, image_cache);
     let mut structure_children = Vec::new();
     let laid_out = layout_subtree(
         root,
+        None,
         available_width.max(1.0),
         0.0,
         0.0,
@@ -196,7 +275,7 @@ pub fn compute_layout(
         },
         children: structure_children,
     };
-    if structure_root.node_id == 0 {
+    if want_structure && structure_root.node_id == 0 {
         structure_root.node_id = engine.alloc_struct_id();
     }
 
@@ -217,30 +296,219 @@ fn compute_bounding_bottom(b: &LaidOutBox) -> f32 {
     max_y
 }
 
-enum TaffyNodePayload {
+fn subtree_x_bounds(b: &LaidOutBox) -> (f32, f32) {
+    let mut min_x = b.x.min(b.content_x);
+    let mut max_x = (b.x + b.width).max(b.content_x + b.content_width);
+    for ch in &b.children {
+        let (cmin, cmax) = subtree_x_bounds(ch);
+        min_x = min_x.min(cmin);
+        max_x = max_x.max(cmax);
+    }
+    (min_x, max_x)
+}
+
+/// Bottom-up pass that populates exact `self_min_y`/`self_max_y`, subtree `paint_min_y`/`paint_max_y`
+/// (accounting for outset box-shadows, list markers, inline lines, overflow clipping, and CSS transforms),
+/// and pre-sorted `paint_order` for boxes with non-monotonic child `z_index`.
+pub fn finalize_paint_tree(b: &mut LaidOutBox) {
+    // 1. Exact self vertical bounds.
+    let mut smin = b.y.min(b.content_y);
+    let mut smax = (b.y + b.height).max(b.content_y + b.content_height);
+
+    for sh in &b.style.box_shadows {
+        if !sh.inset {
+            let blur_pad = if sh.blur > 0.1 {
+                sh.blur * 1.5 + 2.0
+            } else {
+                0.0
+            };
+            let sh_top = b.y + sh.offset_y - sh.spread - blur_pad;
+            let sh_h = (b.height + sh.spread * 2.0).max(0.0);
+            let sh_bot = b.y + sh.offset_y - sh.spread + sh_h + blur_pad;
+            smin = smin.min(sh_top);
+            smax = smax.max(sh_bot);
+        }
+    }
+
+    if b.list_marker.is_some() {
+        let marker_y = match &b.content {
+            BoxContent::InlineText(il) if !il.lines.is_empty() => {
+                b.content_y + il.lines[0].y + il.lines[0].baseline
+            }
+            _ => b.content_y + b.style.font_size * 0.85,
+        };
+        smin = smin.min(marker_y - b.style.font_size);
+        smax = smax.max(marker_y + b.style.font_size);
+    }
+
+    if let BoxContent::InlineText(il) = &b.content {
+        for line in &il.lines {
+            let lt = b.content_y + line.y;
+            let lb = lt + line.height;
+            smin = smin.min(lt);
+            smax = smax.max(lb);
+            let bl = lt + line.baseline;
+            for run in &line.runs {
+                let sup_shift = if run.style.vertical_align == VerticalAlign::Super {
+                    run.style.font_size * 0.35
+                } else {
+                    0.0
+                };
+                let sub_shift = if run.style.vertical_align == VerticalAlign::Sub {
+                    run.style.font_size * 0.2
+                } else {
+                    0.0
+                };
+                let r_top = bl - run.ascent - run.inline_pad.top - sup_shift;
+                let r_bot = bl + run.descent + run.inline_pad.bottom + sub_shift;
+                smin = smin.min(r_top);
+                smax = smax.max(r_bot);
+            }
+        }
+    }
+
+    b.self_min_y = smin;
+    b.self_max_y = smax;
+
+    // 2. Recurse into children and detect non-monotonic `z_index`.
+    let mut cmin = f32::INFINITY;
+    let mut cmax = f32::NEG_INFINITY;
+    let mut need_sort = false;
+    let mut prev_z = i32::MIN;
+    for ch in &mut b.children {
+        finalize_paint_tree(ch);
+        cmin = cmin.min(ch.paint_min_y);
+        cmax = cmax.max(ch.paint_max_y);
+        if ch.style.z_index < prev_z {
+            need_sort = true;
+        }
+        prev_z = ch.style.z_index;
+    }
+
+    if need_sort {
+        let mut order: Vec<u32> = (0..b.children.len() as u32).collect();
+        order.sort_by_key(|&i| b.children[i as usize].style.z_index);
+        b.paint_order = order;
+    } else {
+        b.paint_order.clear();
+    }
+
+    // 3. Combine self bounds with child bounds; clip ONLY children when overflow != Visible
+    //    (never clip own outset box-shadows!).
+    let mut pmin = b.self_min_y;
+    let mut pmax = b.self_max_y;
+    if cmin <= cmax {
+        if b.style.overflow != Overflow::Visible {
+            cmin = cmin.max(b.y);
+            cmax = cmax.min(b.y + b.height);
+        }
+        if cmin <= cmax {
+            pmin = pmin.min(cmin);
+            pmax = pmax.max(cmax);
+        }
+    }
+
+    // 4. Transform subtree AABB into parent coordinate space when CSS `transform` is present.
+    if let Some(t) = &b.style.transform {
+        let (x0, x1) = subtree_x_bounds(b);
+        let cx = b.x + b.width * 0.5;
+        let cy = b.y + b.height * 0.5;
+        let (sin_r, cos_r) = t.rotate_deg.to_radians().sin_cos();
+        let corners = [(x0, pmin), (x1, pmin), (x0, pmax), (x1, pmax)];
+        let mut tmin = f32::INFINITY;
+        let mut tmax = f32::NEG_INFINITY;
+        for (px, py) in corners {
+            let dx = (px - cx) * t.scale_x;
+            let dy = (py - cy) * t.scale_y;
+            let ny = cy + t.translate_y + dx * sin_r + dy * cos_r;
+            tmin = tmin.min(ny);
+            tmax = tmax.max(ny);
+        }
+        pmin = tmin;
+        pmax = tmax;
+    }
+
+    b.paint_min_y = pmin;
+    b.paint_max_y = pmax;
+}
+
+enum StyledRef<'a> {
+    Node(&'a StyledNode),
+    Override(&'a StyledNode, Arc<ComputedStyle>),
+    Anon(Arc<ComputedStyle>),
+}
+
+impl<'a> StyledRef<'a> {
+    #[inline]
+    fn style(&self) -> &Arc<ComputedStyle> {
+        match self {
+            StyledRef::Node(sn) => &sn.style,
+            StyledRef::Override(_, st) => st,
+            StyledRef::Anon(st) => st,
+        }
+    }
+
+    fn to_empty_box(&self, x: f32, y: f32, w: f32, h: f32) -> LaidOutBox {
+        match self {
+            StyledRef::Node(sn) => empty_box(sn, x, y, w, h),
+            StyledRef::Override(sn, st) => {
+                let mut b = empty_box(sn, x, y, w, h);
+                b.style = Arc::clone(st);
+                b
+            }
+            StyledRef::Anon(st) => LaidOutBox {
+                x,
+                y,
+                width: w,
+                height: h,
+                content_x: x,
+                content_y: y,
+                content_width: w,
+                content_height: h,
+                style: Arc::clone(st),
+                tag: "#anon".to_string(),
+                anchor_id: None,
+                href: None,
+                struct_node_id: None,
+                list_marker: None,
+                content: BoxContent::Container,
+                children: Vec::new(),
+                table_header_id: None,
+                self_min_y: y,
+                self_max_y: y + h,
+                paint_min_y: y,
+                paint_max_y: y + h,
+                paint_order: Vec::new(),
+            },
+        }
+    }
+}
+
+enum TaffyNodePayload<'a> {
     Container {
-        styled: StyledNode,
+        styled: StyledRef<'a>,
         struct_id: Option<i32>,
         list_marker: Option<String>,
     },
     InlineLeaf {
-        styled: StyledNode,
-        fragments: Vec<InlineFragment>,
+        styled: StyledRef<'a>,
+        prepared: PreparedInline,
         struct_id: Option<i32>,
         list_marker: Option<String>,
     },
     ImageLeaf {
-        styled: StyledNode,
+        styled: StyledRef<'a>,
         decoded: Option<DecodedImage>,
         struct_id: Option<i32>,
     },
     HrLeaf {
-        styled: StyledNode,
+        styled: StyledRef<'a>,
         struct_id: Option<i32>,
     },
     PreLaidOutTable {
-        table_box: LaidOutBox,
-        table_id_range: (usize, usize),
+        table_box: Option<LaidOutBox>,
+        bc_range: (usize, usize),
+        th_range: (usize, usize),
     },
 }
 
@@ -304,27 +572,45 @@ fn has_only_inline_children(sn: &StyledNode) -> bool {
     saw_non_empty
 }
 
-fn collect_inline_fragments(
-    nodes: &[StyledNode],
+fn collect_inline_fragment(
+    sn: &StyledNode,
     inherited_href: Option<&str>,
     inherited_anchor: Option<&str>,
     inherited_struct_id: Option<i32>,
     out: &mut Vec<InlineFragment>,
-    engine: &mut LayoutEngine<'_>,
+    engine: &mut LayoutEngine<'_, '_>,
     struct_children: &mut Vec<StructureEntry>,
 ) {
-    for sn in nodes {
-        if sn.style.display == Display::None {
-            continue;
+    if sn.style.display == Display::None {
+        return;
+    }
+    match &sn.node.kind {
+        DomNodeKind::Text(text) => {
+            out.push(InlineFragment {
+                text: text.clone(),
+                style: Arc::clone(&sn.style),
+                href: inherited_href.map(|s| s.to_string()),
+                anchor_id: inherited_anchor.map(|s| s.to_string()),
+                is_hard_break: false,
+                struct_node_id: inherited_struct_id,
+                inline_bg: None,
+                inline_pad: EdgeSizes {
+                    top: 0.0,
+                    right: 0.0,
+                    bottom: 0.0,
+                    left: 0.0,
+                },
+                inline_radius: 0.0,
+            });
         }
-        match &sn.node.kind {
-            DomNodeKind::Text(text) => {
+        DomNodeKind::Element(el) => {
+            if el.tag == "br" {
                 out.push(InlineFragment {
-                    text: text.clone(),
-                    style: sn.style.clone(),
+                    text: String::new(),
+                    style: Arc::clone(&sn.style),
                     href: inherited_href.map(|s| s.to_string()),
                     anchor_id: inherited_anchor.map(|s| s.to_string()),
-                    is_hard_break: false,
+                    is_hard_break: true,
                     struct_node_id: inherited_struct_id,
                     inline_bg: None,
                     inline_pad: EdgeSizes {
@@ -335,73 +621,97 @@ fn collect_inline_fragments(
                     },
                     inline_radius: 0.0,
                 });
+                return;
             }
-            DomNodeKind::Element(el) => {
-                if el.tag == "br" {
-                    out.push(InlineFragment {
-                        text: String::new(),
-                        style: sn.style.clone(),
-                        href: inherited_href.map(|s| s.to_string()),
-                        anchor_id: inherited_anchor.map(|s| s.to_string()),
-                        is_hard_break: true,
-                        struct_node_id: inherited_struct_id,
-                        inline_bg: None,
-                        inline_pad: EdgeSizes {
-                            top: 0.0,
-                            right: 0.0,
-                            bottom: 0.0,
-                            left: 0.0,
-                        },
-                        inline_radius: 0.0,
+            let href = if el.tag == "a" {
+                el.attr("href").or(inherited_href)
+            } else {
+                inherited_href
+            };
+            let anchor = el.id.as_deref().or(inherited_anchor);
+            let mut my_struct_id = inherited_struct_id;
+            if engine.want_structure && (el.tag == "a" || el.tag == "code") {
+                if let Some(pdf_type) = map_pdf_struct_type(&el.tag) {
+                    let id = engine.alloc_struct_id();
+                    struct_children.push(StructureEntry {
+                        node_id: id,
+                        pdf_type: pdf_type.to_string(),
+                        alt: None,
+                        lang: None,
+                        children: Vec::new(),
                     });
-                    continue;
+                    my_struct_id = Some(id);
                 }
-                let href = if el.tag == "a" {
-                    el.attr("href").or(inherited_href)
-                } else {
-                    inherited_href
-                };
-                let anchor = el.id.as_deref().or(inherited_anchor);
-                let mut my_struct_id = inherited_struct_id;
-                if el.tag == "a" || el.tag == "code" {
-                    if let Some(pdf_type) = map_pdf_struct_type(&el.tag) {
-                        let id = engine.alloc_struct_id();
-                        struct_children.push(StructureEntry {
-                            node_id: id,
-                            pdf_type: pdf_type.to_string(),
-                            alt: None,
-                            lang: None,
-                            children: Vec::new(),
-                        });
-                        my_struct_id = Some(id);
-                    }
-                }
-                let inline_bg = sn.style.background_color;
-                let inline_pad = sn.style.padding;
-                let inline_radius = sn.style.border_radius[0];
+            }
+            let inline_bg = sn.style.background_color;
+            let inline_pad = sn.style.padding;
+            let inline_radius = sn.style.border_radius[0];
 
-                let start_idx = out.len();
-                collect_inline_fragments(
-                    &sn.children,
-                    href,
-                    anchor,
-                    my_struct_id,
-                    out,
-                    engine,
-                    struct_children,
-                );
-                // Attach inline background/padding to collected leaf fragments if this span had one.
-                if inline_bg.is_some() || inline_pad.left > 0.0 || inline_pad.right > 0.0 {
-                    for frag in &mut out[start_idx..] {
-                        if frag.inline_bg.is_none() {
-                            frag.inline_bg = inline_bg;
-                            frag.inline_pad = inline_pad;
-                            frag.inline_radius = inline_radius;
-                        }
+            let start_idx = out.len();
+            collect_inline_fragments(
+                &sn.children,
+                href,
+                anchor,
+                my_struct_id,
+                out,
+                engine,
+                struct_children,
+            );
+            // Attach inline background/padding to collected leaf fragments if this span had one.
+            if inline_bg.is_some() || inline_pad.left > 0.0 || inline_pad.right > 0.0 {
+                for frag in &mut out[start_idx..] {
+                    if frag.inline_bg.is_none() {
+                        frag.inline_bg = inline_bg;
+                        frag.inline_pad = inline_pad;
+                        frag.inline_radius = inline_radius;
                     }
                 }
             }
         }
+    }
+}
+
+fn collect_inline_fragments(
+    nodes: &[StyledNode],
+    inherited_href: Option<&str>,
+    inherited_anchor: Option<&str>,
+    inherited_struct_id: Option<i32>,
+    out: &mut Vec<InlineFragment>,
+    engine: &mut LayoutEngine<'_, '_>,
+    struct_children: &mut Vec<StructureEntry>,
+) {
+    for sn in nodes {
+        collect_inline_fragment(
+            sn,
+            inherited_href,
+            inherited_anchor,
+            inherited_struct_id,
+            out,
+            engine,
+            struct_children,
+        );
+    }
+}
+
+fn collect_inline_fragments_refs(
+    nodes: &[&StyledNode],
+    inherited_href: Option<&str>,
+    inherited_anchor: Option<&str>,
+    inherited_struct_id: Option<i32>,
+    out: &mut Vec<InlineFragment>,
+    engine: &mut LayoutEngine<'_, '_>,
+    struct_children: &mut Vec<StructureEntry>,
+) {
+    for &sn in nodes {
+        collect_inline_fragment(
+            sn,
+            inherited_href,
+            inherited_anchor,
+            inherited_struct_id,
+            out,
+            engine,
+            struct_children,
+        );
     }
 }
 
@@ -658,17 +968,24 @@ fn to_roman(mut n: usize) -> String {
     out
 }
 
-fn build_taffy_tree(
-    sn: &StyledNode,
+#[allow(clippy::too_many_arguments)]
+fn build_taffy_tree<'a>(
+    sn: &'a StyledNode,
+    style_override: Option<Arc<ComputedStyle>>,
     is_root: bool,
     available_width: f32,
     list_index: Option<usize>,
     taffy: &mut TaffyTree<usize>,
-    payloads: &mut Vec<TaffyNodePayload>,
-    engine: &mut LayoutEngine<'_>,
+    payloads: &mut Vec<TaffyNodePayload<'a>>,
+    engine: &mut LayoutEngine<'_, '_>,
     struct_out: &mut Vec<StructureEntry>,
 ) -> Option<NodeId> {
-    if sn.style.display == Display::None {
+    let eff_style: &ComputedStyle = match &style_override {
+        Some(st) => st.as_ref(),
+        None => sn.style.as_ref(),
+    };
+
+    if eff_style.display == Display::None {
         return None;
     }
 
@@ -678,24 +995,25 @@ fn build_taffy_tree(
     };
 
     // Determine optional list marker.
-    let list_marker = if sn.style.display == Display::ListItem {
+    let list_marker = if eff_style.display == Display::ListItem {
         let idx = list_index.unwrap_or(1);
-        format_list_marker(sn.style.list_style_type, idx)
+        format_list_marker(eff_style.list_style_type, idx)
     } else {
         None
     };
 
     // Semantic PDF structure node.
     let mut my_struct_children: Vec<StructureEntry> = Vec::new();
-    let my_struct_id = if !is_root {
+    let my_struct_id = if engine.want_structure && !is_root {
         map_pdf_struct_type(tag).map(|_| engine.alloc_struct_id())
     } else {
         None
     };
 
     // 1. HTML Table: delegate to dedicated table layout engine!
-    if tag == "table" || sn.style.display == Display::Table {
-        let tid_start = engine.next_table_id;
+    if tag == "table" || eff_style.display == Display::Table {
+        let bc_start = engine.break_candidates.len();
+        let th_start = engine.table_headers.len();
         let table_box = layout_table(
             sn,
             available_width,
@@ -703,10 +1021,11 @@ fn build_taffy_tree(
             &mut my_struct_children,
             my_struct_id,
         );
-        let tid_end = engine.next_table_id;
+        let bc_end = engine.break_candidates.len();
+        let th_end = engine.table_headers.len();
         let tw = table_box.width;
         let th = table_box.height;
-        let mut tstyle = computed_to_taffy_style(&sn.style, is_root);
+        let mut tstyle = computed_to_taffy_style(eff_style, is_root);
         tstyle.size = Size {
             width: length(tw),
             height: length(th),
@@ -716,8 +1035,9 @@ fn build_taffy_tree(
 
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::PreLaidOutTable {
-            table_box,
-            table_id_range: (tid_start, tid_end),
+            table_box: Some(table_box),
+            bc_range: (bc_start, bc_end),
+            th_range: (th_start, th_end),
         });
         if let Some(sid) = my_struct_id {
             struct_out.push(StructureEntry {
@@ -731,25 +1051,36 @@ fn build_taffy_tree(
         return taffy.new_leaf_with_context(tstyle, pid).ok();
     }
 
+    let make_styled_ref = |override_opt: Option<Arc<ComputedStyle>>| -> StyledRef<'a> {
+        match override_opt {
+            Some(st) => StyledRef::Override(sn, st),
+            None => StyledRef::Node(sn),
+        }
+    };
+
     // 2. Image element (`<img>`)
     if tag == "img" {
         let src = match &sn.node.kind {
             DomNodeKind::Element(el) => el.attr("src").unwrap_or(""),
             _ => "",
         };
-        let alt = match &sn.node.kind {
-            DomNodeKind::Element(el) => el.attr("alt").map(|s| s.to_string()),
-            _ => None,
+        let alt = if my_struct_id.is_some() {
+            match &sn.node.kind {
+                DomNodeKind::Element(el) => el.attr("alt").map(|s| s.to_string()),
+                _ => None,
+            }
+        } else {
+            None
         };
         let decoded = if !src.is_empty() {
             engine.decode_image(src)
         } else {
             None
         };
-        let tstyle = computed_to_taffy_style(&sn.style, is_root);
+        let tstyle = computed_to_taffy_style(eff_style, is_root);
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::ImageLeaf {
-            styled: sn.clone(),
+            styled: make_styled_ref(style_override),
             decoded,
             struct_id: my_struct_id,
         });
@@ -767,13 +1098,13 @@ fn build_taffy_tree(
 
     // 3. Horizontal rule (`<hr>`)
     if tag == "hr" {
-        let mut tstyle = computed_to_taffy_style(&sn.style, is_root);
-        if matches!(sn.style.height, Length::Auto) {
+        let mut tstyle = computed_to_taffy_style(eff_style, is_root);
+        if matches!(eff_style.height, Length::Auto) {
             tstyle.size.height = length(1.0_f32);
         }
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::HrLeaf {
-            styled: sn.clone(),
+            styled: make_styled_ref(style_override),
             struct_id: my_struct_id,
         });
         return taffy.new_leaf_with_context(tstyle, pid).ok();
@@ -782,8 +1113,8 @@ fn build_taffy_tree(
     // 4. Bare text node wrapped directly as an inline leaf.
     if matches!(&sn.node.kind, DomNodeKind::Text(_)) {
         let mut frags = Vec::new();
-        collect_inline_fragments(
-            std::slice::from_ref(sn),
+        collect_inline_fragment(
+            sn,
             None,
             None,
             my_struct_id,
@@ -794,11 +1125,12 @@ fn build_taffy_tree(
         if frags.is_empty() {
             return None;
         }
-        let tstyle = computed_to_taffy_style(&sn.style, false);
+        let prepared = prepare_inline(frags, engine.fonts);
+        let tstyle = computed_to_taffy_style(eff_style, false);
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::InlineLeaf {
-            styled: sn.clone(),
-            fragments: frags,
+            styled: make_styled_ref(style_override),
+            prepared,
             struct_id: my_struct_id,
             list_marker: None,
         });
@@ -806,7 +1138,7 @@ fn build_taffy_tree(
     }
 
     // 5. Block container with ONLY inline children -> single Taffy leaf with rich IFC!
-    if !matches!(sn.style.display, Display::Flex | Display::InlineFlex | Display::Grid)
+    if !matches!(eff_style.display, Display::Flex | Display::InlineFlex | Display::Grid)
         && has_only_inline_children(sn)
     {
         let mut frags = Vec::new();
@@ -827,11 +1159,12 @@ fn build_taffy_tree(
             engine,
             &mut my_struct_children,
         );
-        let tstyle = computed_to_taffy_style(&sn.style, is_root);
+        let prepared = prepare_inline(frags, engine.fonts);
+        let tstyle = computed_to_taffy_style(eff_style, is_root);
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::InlineLeaf {
-            styled: sn.clone(),
-            fragments: frags,
+            styled: make_styled_ref(style_override),
+            prepared,
             struct_id: my_struct_id,
             list_marker,
         });
@@ -851,7 +1184,6 @@ fn build_taffy_tree(
 
     // 6. General container (block / flex / grid): group consecutive inline runs into anonymous blocks.
     let mut child_ids: Vec<NodeId> = Vec::new();
-    let mut child_payload_indices: Vec<usize> = Vec::new();
     let mut ol_counter: usize = match &sn.node.kind {
         DomNodeKind::Element(el) if el.tag == "ol" => {
             el.attr("start").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1)
@@ -859,16 +1191,15 @@ fn build_taffy_tree(
         _ => 1,
     };
 
-    let child_avail_w = resolve_inner_width(&sn.style, available_width);
-    let mut pending_inline: Vec<StyledNode> = Vec::new();
+    let child_avail_w = resolve_inner_width(eff_style, available_width);
+    let mut pending_inline: Vec<&'a StyledNode> = Vec::new();
 
-    let flush_inline = |pending: &mut Vec<StyledNode>,
+    let flush_inline = |pending: &mut Vec<&'a StyledNode>,
                         taffy: &mut TaffyTree<usize>,
-                        payloads: &mut Vec<TaffyNodePayload>,
-                        engine: &mut LayoutEngine<'_>,
+                        payloads: &mut Vec<TaffyNodePayload<'a>>,
+                        engine: &mut LayoutEngine<'_, '_>,
                         struct_children: &mut Vec<StructureEntry>,
                         child_ids: &mut Vec<NodeId>,
-                        child_payload_indices: &mut Vec<usize>,
                         parent_style: &ComputedStyle| {
         if pending.is_empty() {
             return;
@@ -890,7 +1221,7 @@ fn build_taffy_tree(
         }
 
         let mut frags = Vec::new();
-        collect_inline_fragments(
+        collect_inline_fragments_refs(
             pending,
             None,
             None,
@@ -934,35 +1265,22 @@ fn build_taffy_tree(
         anon_style.box_shadows.clear();
         anon_style.transform = None;
 
-        let anon_node = StyledNode {
-            node: DomNode {
-                kind: DomNodeKind::Element(ElementData {
-                    tag: "#anon".to_string(),
-                    id: None,
-                    classes: Vec::new(),
-                    attrs: Vec::new(),
-                }),
-                children: Vec::new(),
-            },
-            style: anon_style.clone(),
-            children: Vec::new(),
-        };
+        let prepared = prepare_inline(frags, engine.fonts);
         let tstyle = computed_to_taffy_style(&anon_style, false);
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::InlineLeaf {
-            styled: anon_node,
-            fragments: frags,
+            styled: StyledRef::Anon(Arc::new(anon_style)),
+            prepared,
             struct_id: my_struct_id,
             list_marker: None,
         });
         if let Ok(nid) = taffy.new_leaf_with_context(tstyle, pid) {
             child_ids.push(nid);
-            child_payload_indices.push(pid);
         }
     };
 
     let is_flex_or_grid = matches!(
-        sn.style.display,
+        eff_style.display,
         Display::Flex | Display::InlineFlex | Display::Grid
     );
 
@@ -971,7 +1289,7 @@ fn build_taffy_tree(
             continue;
         }
         if !is_flex_or_grid && is_inline_node(ch) {
-            pending_inline.push(ch.clone());
+            pending_inline.push(ch);
             continue;
         }
         flush_inline(
@@ -981,8 +1299,7 @@ fn build_taffy_tree(
             engine,
             &mut my_struct_children,
             &mut child_ids,
-            &mut child_payload_indices,
-            &sn.style,
+            eff_style,
         );
         // Skip pure whitespace text nodes directly inside flex/grid containers.
         if let DomNodeKind::Text(t) = &ch.node.kind {
@@ -1001,6 +1318,7 @@ fn build_taffy_tree(
 
         if let Some(nid) = build_taffy_tree(
             ch,
+            None,
             false,
             child_avail_w,
             item_idx,
@@ -1009,9 +1327,8 @@ fn build_taffy_tree(
             engine,
             &mut my_struct_children,
         ) {
-            if let Some(&pid) = taffy.get_node_context(nid) {
+            if taffy.get_node_context(nid).is_some() {
                 child_ids.push(nid);
-                child_payload_indices.push(pid);
             }
         }
     }
@@ -1023,14 +1340,13 @@ fn build_taffy_tree(
         engine,
         &mut my_struct_children,
         &mut child_ids,
-        &mut child_payload_indices,
-        &sn.style,
+        eff_style,
     );
 
-    let tstyle = computed_to_taffy_style(&sn.style, is_root);
+    let tstyle = computed_to_taffy_style(eff_style, is_root);
     let pid = payloads.len();
     payloads.push(TaffyNodePayload::Container {
-        styled: sn.clone(),
+        styled: make_styled_ref(style_override),
         struct_id: my_struct_id,
         list_marker,
     });
@@ -1063,20 +1379,23 @@ fn resolve_inner_width(s: &ComputedStyle, parent_w: f32) -> f32 {
     (outer - s.padding.left - s.padding.right - s.border_left.width - s.border_right.width).max(1.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn layout_subtree(
     root: &StyledNode,
+    root_style_override: Option<Arc<ComputedStyle>>,
     available_width: f32,
     origin_x: f32,
     origin_y: f32,
-    engine: &mut LayoutEngine<'_>,
+    engine: &mut LayoutEngine<'_, '_>,
     struct_out: &mut Vec<StructureEntry>,
     table_id: Option<usize>,
 ) -> LaidOutBox {
     let mut taffy: TaffyTree<usize> = TaffyTree::new();
-    let mut payloads: Vec<TaffyNodePayload> = Vec::new();
+    let mut payloads: Vec<TaffyNodePayload<'_>> = Vec::new();
 
     let Some(root_nid) = build_taffy_tree(
         root,
+        root_style_override,
         true,
         available_width,
         None,
@@ -1101,27 +1420,23 @@ fn layout_subtree(
             };
             match &payloads[pid] {
                 TaffyNodePayload::InlineLeaf {
-                    styled, fragments, ..
+                    styled, prepared, ..
                 } => {
+                    let st = styled.style();
+                    let allow_wrap = !matches!(
+                        st.white_space,
+                        crate::css::WhiteSpace::NoWrap | crate::css::WhiteSpace::Pre
+                    );
                     let max_w = match (known_dimensions.width, available_space.width) {
                         (Some(w), _) => Some(w),
                         (None, AvailableSpace::Definite(w)) => Some(w),
-                        (None, AvailableSpace::MinContent) => {
-                            let (min_w, _) = measure_inline_intrinsic(fragments, fonts);
-                            Some(min_w)
-                        }
+                        (None, AvailableSpace::MinContent) => Some(prepared.min_content_w),
                         (None, AvailableSpace::MaxContent) => None,
                     };
-                    let layout = layout_inline(
-                        fragments,
-                        max_w,
-                        styled.style.text_align,
-                        styled.style.white_space,
-                        fonts,
-                    );
+                    let (w, h) = measure_prepared_inline(prepared, max_w, allow_wrap, fonts);
                     Size {
-                        width: known_dimensions.width.unwrap_or(layout.width),
-                        height: known_dimensions.height.unwrap_or(layout.height),
+                        width: known_dimensions.width.unwrap_or(w),
+                        height: known_dimensions.height.unwrap_or(h),
                     }
                 }
                 TaffyNodePayload::ImageLeaf { decoded, .. } => {
@@ -1163,10 +1478,13 @@ fn layout_subtree(
                     }),
                     height: known_dimensions.height.unwrap_or(1.0),
                 },
-                TaffyNodePayload::PreLaidOutTable { table_box, .. } => Size {
-                    width: known_dimensions.width.unwrap_or(table_box.width),
-                    height: known_dimensions.height.unwrap_or(table_box.height),
-                },
+                TaffyNodePayload::PreLaidOutTable { table_box, .. } => {
+                    let tb = table_box.as_ref().unwrap();
+                    Size {
+                        width: known_dimensions.width.unwrap_or(tb.width),
+                        height: known_dimensions.height.unwrap_or(tb.height),
+                    }
+                }
                 TaffyNodePayload::Container { .. } => Size::ZERO,
             }
         },
@@ -1177,7 +1495,7 @@ fn layout_subtree(
         origin_x,
         origin_y,
         &taffy,
-        &payloads,
+        &mut payloads,
         engine,
         table_id,
     )
@@ -1193,7 +1511,7 @@ fn empty_box(sn: &StyledNode, x: f32, y: f32, w: f32, h: f32) -> LaidOutBox {
         content_y: y,
         content_width: w,
         content_height: h,
-        style: sn.style.clone(),
+        style: Arc::clone(&sn.style),
         tag: match &sn.node.kind {
             DomNodeKind::Element(e) => e.tag.clone(),
             DomNodeKind::Text(_) => "#text".to_string(),
@@ -1211,6 +1529,11 @@ fn empty_box(sn: &StyledNode, x: f32, y: f32, w: f32, h: f32) -> LaidOutBox {
         content: BoxContent::Container,
         children: Vec::new(),
         table_header_id: None,
+        self_min_y: y,
+        self_max_y: y + h,
+        paint_min_y: y,
+        paint_max_y: y + h,
+        paint_order: Vec::new(),
     }
 }
 
@@ -1229,8 +1552,8 @@ fn extract_laid_out_box(
     parent_x: f32,
     parent_y: f32,
     taffy: &TaffyTree<usize>,
-    payloads: &[TaffyNodePayload],
-    engine: &mut LayoutEngine<'_>,
+    payloads: &mut [TaffyNodePayload<'_>],
+    engine: &mut LayoutEngine<'_, '_>,
     table_id: Option<usize>,
 ) -> LaidOutBox {
     let layout = taffy.layout(nid).unwrap();
@@ -1250,59 +1573,55 @@ fn extract_laid_out_box(
 
     let pid = *taffy.get_node_context(nid).unwrap();
 
-    match &payloads[pid] {
+    match &mut payloads[pid] {
         TaffyNodePayload::PreLaidOutTable {
             table_box,
-            table_id_range: (tid_start, tid_end),
+            bc_range: (bc_start, bc_end),
+            th_range: (th_start, th_end),
         } => {
-            let mut tb = table_box.clone();
+            let mut tb = table_box.take().unwrap();
             let dx = abs_x - tb.x;
             let dy = abs_y - tb.y;
-            translate_box(&mut tb, dx, dy);
-            // Offset ALL recorded break candidates & table headers belonging to this table
-            // (including headerless tables and nested child tables!).
-            for th in &mut engine.table_headers {
-                if th.table_id >= *tid_start && th.table_id < *tid_end {
+            if dx.abs() > 0.0 || dy.abs() > 0.0 {
+                translate_box(&mut tb, dx, dy);
+                for th in &mut engine.table_headers[*th_start..*th_end] {
                     th.table_top += dy;
                     th.table_bottom += dy;
                     th.thead_top += dy;
                 }
-            }
-            for bc in &mut engine.break_candidates {
-                if let Some(tid) = bc.table_id {
-                    if tid >= *tid_start && tid < *tid_end {
-                        bc.y_top += dy;
-                        bc.y_bottom += dy;
-                    }
+                for bc in &mut engine.break_candidates[*bc_start..*bc_end] {
+                    bc.y_top += dy;
+                    bc.y_bottom += dy;
                 }
             }
             tb
         }
         TaffyNodePayload::InlineLeaf {
             styled,
-            fragments,
+            prepared,
             struct_id,
             list_marker,
         } => {
-            let inline_layout = layout_inline(
-                fragments,
+            let st = styled.style();
+            let inline_layout = layout_prepared_inline(
+                prepared,
                 Some(content_w.max(1.0)),
-                styled.style.text_align,
-                styled.style.white_space,
+                st.text_align,
+                st.white_space,
                 engine.fonts,
             );
 
             // Emit forced break / keep-together on block itself.
-            if styled.style.break_before == BreakValue::Always
-                || styled.style.break_after == BreakValue::Always
-                || styled.style.break_inside == BreakValue::Avoid
+            if st.break_before == BreakValue::Always
+                || st.break_after == BreakValue::Always
+                || st.break_inside == BreakValue::Avoid
             {
                 engine.break_candidates.push(BreakCandidate {
                     y_top: abs_y,
                     y_bottom: abs_y + h,
-                    break_before: styled.style.break_before,
-                    break_after: styled.style.break_after,
-                    keep_together: styled.style.break_inside == BreakValue::Avoid,
+                    break_before: st.break_before,
+                    break_after: st.break_after,
+                    keep_together: st.break_inside == BreakValue::Avoid,
                     table_id,
                 });
             }
@@ -1318,13 +1637,13 @@ fn extract_laid_out_box(
                 });
             }
 
-            let mut b = empty_box(styled, abs_x, abs_y, w, h);
+            let mut b = styled.to_empty_box(abs_x, abs_y, w, h);
             b.content_x = content_x;
             b.content_y = content_y;
             b.content_width = content_w;
             b.content_height = content_h;
             b.struct_node_id = *struct_id;
-            b.list_marker = list_marker.clone();
+            b.list_marker = list_marker.take();
             b.content = BoxContent::InlineText(inline_layout);
             b
         }
@@ -1333,35 +1652,37 @@ fn extract_laid_out_box(
             decoded,
             struct_id,
         } => {
+            let st = styled.style();
             engine.break_candidates.push(BreakCandidate {
                 y_top: abs_y,
                 y_bottom: abs_y + h,
-                break_before: styled.style.break_before,
-                break_after: styled.style.break_after,
+                break_before: st.break_before,
+                break_after: st.break_after,
                 keep_together: true,
                 table_id,
             });
-            let mut b = empty_box(styled, abs_x, abs_y, w, h);
+            let mut b = styled.to_empty_box(abs_x, abs_y, w, h);
             b.content_x = content_x;
             b.content_y = content_y;
             b.content_width = content_w;
             b.content_height = content_h;
             b.struct_node_id = *struct_id;
-            if let Some(d) = decoded {
-                b.content = BoxContent::Image(d.clone());
+            if let Some(d) = decoded.take() {
+                b.content = BoxContent::Image(d);
             }
             b
         }
         TaffyNodePayload::HrLeaf { styled, struct_id } => {
+            let st = styled.style();
             engine.break_candidates.push(BreakCandidate {
                 y_top: abs_y,
                 y_bottom: abs_y + h,
-                break_before: styled.style.break_before,
-                break_after: styled.style.break_after,
+                break_before: st.break_before,
+                break_after: st.break_after,
                 keep_together: true,
                 table_id,
             });
-            let mut b = empty_box(styled, abs_x, abs_y, w, h);
+            let mut b = styled.to_empty_box(abs_x, abs_y, w, h);
             b.content_x = content_x;
             b.content_y = content_y;
             b.content_width = content_w;
@@ -1374,21 +1695,29 @@ fn extract_laid_out_box(
             styled,
             struct_id,
             list_marker,
-            ..
         } => {
-            if styled.style.break_before == BreakValue::Always
-                || styled.style.break_after == BreakValue::Always
-                || styled.style.break_inside == BreakValue::Avoid
+            let st = styled.style();
+            if st.break_before == BreakValue::Always
+                || st.break_after == BreakValue::Always
+                || st.break_inside == BreakValue::Avoid
             {
                 engine.break_candidates.push(BreakCandidate {
                     y_top: abs_y,
                     y_bottom: abs_y + h,
-                    break_before: styled.style.break_before,
-                    break_after: styled.style.break_after,
-                    keep_together: styled.style.break_inside == BreakValue::Avoid,
+                    break_before: st.break_before,
+                    break_after: st.break_after,
+                    keep_together: st.break_inside == BreakValue::Avoid,
                     table_id,
                 });
             }
+
+            let mut b = styled.to_empty_box(abs_x, abs_y, w, h);
+            b.content_x = content_x;
+            b.content_y = content_y;
+            b.content_width = content_w;
+            b.content_height = content_h;
+            b.struct_node_id = *struct_id;
+            b.list_marker = list_marker.take();
 
             let taffy_children = taffy.children(nid).unwrap_or_default();
             let mut children = Vec::with_capacity(taffy_children.len());
@@ -1403,27 +1732,40 @@ fn extract_laid_out_box(
                     table_id,
                 ));
             }
-
-            let mut b = empty_box(styled, abs_x, abs_y, w, h);
-            b.content_x = content_x;
-            b.content_y = content_y;
-            b.content_width = content_w;
-            b.content_height = content_h;
-            b.struct_node_id = *struct_id;
-            b.list_marker = list_marker.clone();
             b.children = children;
             b
         }
     }
 }
 
+/// Checks whether a table cell has no visible block/replaced children (either empty or inline-only).
+fn cell_is_empty_or_inline_only(sn: &StyledNode) -> Option<bool> {
+    // Returns Some(false) for empty cell, Some(true) for inline-only cell, None if block/replaced children exist.
+    let mut saw_non_empty = false;
+    for ch in &sn.children {
+        if ch.style.display == Display::None {
+            continue;
+        }
+        if !is_inline_node(ch) {
+            return None;
+        }
+        match &ch.node.kind {
+            DomNodeKind::Text(t)
+                if t.trim().is_empty() && ch.style.white_space == crate::css::WhiteSpace::Normal => {}
+            _ => saw_non_empty = true,
+        }
+    }
+    Some(saw_non_empty)
+}
+
 /// Dedicated HTML Table layout (`<table>`, `<thead>`, `<tbody>`, `<tfoot>`, `<tr>`, `<th>`, `<td>`).
 /// Supports `colspan`, explicit & proportional column widths, `border-collapse`, `vertical-align`,
 /// row-level atomic pagination, and repeatable `<thead>` across page breaks!
+#[inline(never)]
 fn layout_table(
     table_node: &StyledNode,
     available_width: f32,
-    engine: &mut LayoutEngine<'_>,
+    engine: &mut LayoutEngine<'_, '_>,
     struct_children: &mut Vec<StructureEntry>,
     table_struct_id: Option<i32>,
 ) -> LaidOutBox {
@@ -1475,7 +1817,7 @@ fn layout_table(
         return empty_box(table_node, 0.0, 0.0, table_w, 0.0);
     }
 
-    // Determine column count and explicit/intrinsic column widths.
+    // Determine column count.
     let mut num_cols: usize = 0;
     for (row, _) in &all_rows {
         let mut cols = 0usize;
@@ -1498,9 +1840,8 @@ fn layout_table(
         - spacing * ((num_cols + 1) as f32))
         .max(1.0);
 
+    // Pass 1: pre-scan explicit px/percent column widths across all rows.
     let mut explicit_px: Vec<Option<f32>> = vec![None; num_cols];
-    let mut intrinsic_max: Vec<f32> = vec![24.0; num_cols];
-
     for (row, _) in &all_rows {
         let mut col_idx = 0usize;
         for cell in &row.children {
@@ -1521,10 +1862,29 @@ fn layout_table(
                     }
                     Length::Auto => {}
                 }
-                let est = estimate_cell_max_width(cell, engine.fonts);
-                intrinsic_max[col_idx] = intrinsic_max[col_idx].max(est);
             }
             col_idx += span;
+        }
+    }
+
+    // Pass 2: estimate intrinsic text widths ONLY for `Length::Auto` columns.
+    let mut intrinsic_max: Vec<f32> = vec![24.0; num_cols];
+    if explicit_px.iter().any(|w| w.is_none()) {
+        let mut text_scratch = String::with_capacity(64);
+        for (row, _) in &all_rows {
+            let mut col_idx = 0usize;
+            for cell in &row.children {
+                if !is_table_cell(cell) {
+                    continue;
+                }
+                let span = cell_colspan(cell);
+                if span == 1 && col_idx < num_cols && explicit_px[col_idx].is_none() {
+                    text_scratch.clear();
+                    let est = estimate_cell_max_width(cell, engine.fonts, &mut text_scratch);
+                    intrinsic_max[col_idx] = intrinsic_max[col_idx].max(est);
+                }
+                col_idx += span;
+            }
         }
     }
 
@@ -1562,17 +1922,21 @@ fn layout_table(
     let start_x = table_node.style.border_left.width + table_node.style.padding.left + spacing;
     let mut cursor_y = table_node.style.border_top.width + table_node.style.padding.top + spacing;
 
-    let mut table_children: Vec<LaidOutBox> = Vec::new();
+    let mut table_children: Vec<LaidOutBox> = Vec::with_capacity(all_rows.len());
     let mut thead_boxes: Vec<LaidOutBox> = Vec::new();
     let thead_start_y = cursor_y;
     let mut thead_end_y = cursor_y;
 
     for (row_node, is_thead) in all_rows {
-        let row_struct_id = engine.alloc_struct_id();
+        let row_struct_id = if engine.want_structure {
+            Some(engine.alloc_struct_id())
+        } else {
+            None
+        };
         let mut row_struct_children = Vec::new();
         let row_y = cursor_y;
 
-        let mut cell_boxes: Vec<LaidOutBox> = Vec::new();
+        let mut cell_boxes: Vec<LaidOutBox> = Vec::with_capacity(num_cols);
         let mut col_idx = 0usize;
         let mut cell_x = start_x;
         let mut max_row_h: f32 = 0.0;
@@ -1586,44 +1950,156 @@ fn layout_table(
             let cell_w: f32 = col_widths[col_idx..span_end].iter().sum::<f32>()
                 + spacing * ((span_end.saturating_sub(col_idx).saturating_sub(1)) as f32);
 
-            let cell_struct_id = engine.alloc_struct_id();
+            let cell_struct_id = if engine.want_structure {
+                Some(engine.alloc_struct_id())
+            } else {
+                None
+            };
             let mut cell_struct_children = Vec::new();
 
-            // Layout the cell content inside its fixed column width!
-            let mut cell_styled = cell.clone();
-            cell_styled.style.display = Display::Block;
-            cell_styled.style.width = Length::Px(cell_w);
-            cell_styled.style.box_sizing = crate::css::BoxSizing::BorderBox;
-            cell_styled.style.margin = crate::css::EdgeLengths {
-                top: Length::Px(0.0),
-                right: Length::Px(0.0),
-                bottom: Length::Px(0.0),
-                left: Length::Px(0.0),
+            // Direct inline-only / empty cell fast path (avoids spinning up a TaffyTree per cell).
+            let cs = &cell.style;
+            let fast_eligible = !matches!(
+                cs.display,
+                Display::Flex | Display::InlineFlex | Display::Grid
+            ) && matches!(cs.height, Length::Auto | Length::Px(_))
+                && matches!(cs.min_height, Length::Auto | Length::Px(_))
+                && matches!(cs.max_height, Length::Auto | Length::Px(_))
+                && matches!(cs.min_width, Length::Auto)
+                && matches!(cs.max_width, Length::Auto);
+
+            let mut cbox = if let Some(has_inline) =
+                fast_eligible.then(|| cell_is_empty_or_inline_only(cell)).flatten()
+            {
+                let w = cell_w.max(1.0);
+                let pad_l = cs.padding.left + cs.border_left.width;
+                let pad_t = cs.padding.top + cs.border_top.width;
+                let pad_r = cs.padding.right + cs.border_right.width;
+                let pad_b = cs.padding.bottom + cs.border_bottom.width;
+                let content_x = cell_x + pad_l;
+                let content_y = row_y + pad_t;
+                let content_w = (w - pad_l - pad_r).max(0.0);
+
+                let (inline_h, box_content) = if has_inline {
+                    let mut frags = Vec::new();
+                    let my_href = match &cell.node.kind {
+                        DomNodeKind::Element(el) if el.tag == "a" => el.attr("href"),
+                        _ => None,
+                    };
+                    let my_anchor = match &cell.node.kind {
+                        DomNodeKind::Element(el) => el.id.as_deref(),
+                        _ => None,
+                    };
+                    collect_inline_fragments(
+                        &cell.children,
+                        my_href,
+                        my_anchor,
+                        cell_struct_id,
+                        &mut frags,
+                        engine,
+                        &mut cell_struct_children,
+                    );
+                    let prepared = prepare_inline(frags, engine.fonts);
+                    let inline_layout = layout_prepared_inline(
+                        &prepared,
+                        Some(content_w.max(1.0)),
+                        cs.text_align,
+                        cs.white_space,
+                        engine.fonts,
+                    );
+                    let ih = inline_layout.height;
+                    (ih, BoxContent::InlineText(inline_layout))
+                } else {
+                    (0.0, BoxContent::Container)
+                };
+
+                let mut total_h = match cs.height {
+                    Length::Px(px) => px.max(pad_t + pad_b),
+                    _ => pad_t + pad_b + inline_h,
+                };
+                if let Length::Px(min_h) = cs.min_height {
+                    total_h = total_h.max(min_h);
+                }
+                if let Length::Px(max_h) = cs.max_height {
+                    total_h = total_h.min(max_h).max(pad_t + pad_b);
+                }
+                let content_h = (total_h - pad_t - pad_b).max(0.0);
+
+                if cs.break_before == BreakValue::Always
+                    || cs.break_after == BreakValue::Always
+                    || cs.break_inside == BreakValue::Avoid
+                {
+                    engine.break_candidates.push(BreakCandidate {
+                        y_top: row_y,
+                        y_bottom: row_y + total_h,
+                        break_before: cs.break_before,
+                        break_after: cs.break_after,
+                        keep_together: cs.break_inside == BreakValue::Avoid,
+                        table_id: Some(tid),
+                    });
+                }
+                if let BoxContent::InlineText(ref il) = box_content {
+                    for line in &il.lines {
+                        engine.break_candidates.push(BreakCandidate {
+                            y_top: content_y + line.y,
+                            y_bottom: content_y + line.y + line.height,
+                            break_before: BreakValue::Auto,
+                            break_after: BreakValue::Auto,
+                            keep_together: true,
+                            table_id: Some(tid),
+                        });
+                    }
+                }
+
+                let mut b = empty_box(cell, cell_x, row_y, w, total_h);
+                b.content_x = content_x;
+                b.content_y = content_y;
+                b.content_width = content_w;
+                b.content_height = content_h;
+                b.content = box_content;
+                b
+            } else {
+                // Full Taffy layout path for block/flex/grid/image/nested-table cells
+                // without cloning `cell` or its descendants!
+                let mut cell_style = (**cs).clone();
+                cell_style.display = Display::Block;
+                cell_style.width = Length::Px(cell_w);
+                cell_style.box_sizing = crate::css::BoxSizing::BorderBox;
+                cell_style.margin = crate::css::EdgeLengths {
+                    top: Length::Px(0.0),
+                    right: Length::Px(0.0),
+                    bottom: Length::Px(0.0),
+                    left: Length::Px(0.0),
+                };
+
+                layout_subtree(
+                    cell,
+                    Some(Arc::new(cell_style)),
+                    cell_w.max(1.0),
+                    cell_x,
+                    row_y,
+                    engine,
+                    &mut cell_struct_children,
+                    Some(tid),
+                )
             };
 
-            let mut cbox = layout_subtree(
-                &cell_styled,
-                cell_w.max(1.0),
-                cell_x,
-                row_y,
-                engine,
-                &mut cell_struct_children,
-                Some(tid),
-            );
-            cbox.struct_node_id = Some(cell_struct_id);
+            cbox.struct_node_id = cell_struct_id;
             max_row_h = max_row_h.max(cbox.height);
 
-            let cell_pdf_type = match &cell.node.kind {
-                DomNodeKind::Element(e) if e.tag == "th" => "TH",
-                _ => "TD",
-            };
-            row_struct_children.push(StructureEntry {
-                node_id: cell_struct_id,
-                pdf_type: cell_pdf_type.to_string(),
-                alt: None,
-                lang: None,
-                children: cell_struct_children,
-            });
+            if let Some(cid) = cell_struct_id {
+                let cell_pdf_type = match &cell.node.kind {
+                    DomNodeKind::Element(e) if e.tag == "th" => "TH",
+                    _ => "TD",
+                };
+                row_struct_children.push(StructureEntry {
+                    node_id: cid,
+                    pdf_type: cell_pdf_type.to_string(),
+                    alt: None,
+                    lang: None,
+                    children: cell_struct_children,
+                });
+            }
 
             cell_boxes.push(cbox);
             cell_x += cell_w + spacing;
@@ -1650,7 +2126,7 @@ fn layout_table(
         }
 
         let mut row_box = empty_box(row_node, start_x, row_y, inner_table_w, max_row_h);
-        row_box.struct_node_id = Some(row_struct_id);
+        row_box.struct_node_id = row_struct_id;
         row_box.children = cell_boxes;
 
         // Every table row is an atomic break unit (never split mid-row!).
@@ -1663,13 +2139,15 @@ fn layout_table(
             table_id: Some(tid),
         });
 
-        struct_children.push(StructureEntry {
-            node_id: row_struct_id,
-            pdf_type: "TR".to_string(),
-            alt: None,
-            lang: None,
-            children: row_struct_children,
-        });
+        if let Some(rid) = row_struct_id {
+            struct_children.push(StructureEntry {
+                node_id: rid,
+                pdf_type: "TR".to_string(),
+                alt: None,
+                lang: None,
+                children: row_struct_children,
+            });
+        }
 
         cursor_y += max_row_h + spacing;
         if is_thead {
@@ -1695,11 +2173,14 @@ fn layout_table(
             thead_h,
         );
         thead_container.tag = "thead".to_string();
-        thead_container.style.background_color = None;
-        thead_container.style.border_top.width = 0.0;
-        thead_container.style.border_right.width = 0.0;
-        thead_container.style.border_bottom.width = 0.0;
-        thead_container.style.border_left.width = 0.0;
+        {
+            let ts = Arc::make_mut(&mut thead_container.style);
+            ts.background_color = None;
+            ts.border_top.width = 0.0;
+            ts.border_right.width = 0.0;
+            ts.border_bottom.width = 0.0;
+            ts.border_left.width = 0.0;
+        }
         thead_container.table_header_id = Some(tid);
         thead_container.children = thead_boxes;
         table_children.insert(0, thead_container);
@@ -1751,10 +2232,9 @@ fn cell_colspan(sn: &StyledNode) -> usize {
     1
 }
 
-fn estimate_cell_max_width(cell: &StyledNode, fonts: &FontRegistry) -> f32 {
-    let mut text = String::new();
-    gather_plain_text(cell, &mut text);
-    let (w, _, _) = crate::inline::measure_text_width(text.trim(), &cell.style, fonts);
+fn estimate_cell_max_width(cell: &StyledNode, fonts: &FontRegistry, scratch: &mut String) -> f32 {
+    gather_plain_text(cell, scratch);
+    let (w, _, _) = crate::inline::measure_text_width(scratch.trim(), &cell.style, fonts);
     w + cell.style.padding.left
         + cell.style.padding.right
         + cell.style.border_left.width

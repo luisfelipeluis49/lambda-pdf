@@ -35,8 +35,23 @@ const PAPER_INCHES = {
   a6: { width: 4.1339, height: 5.8268 },
 };
 
+const VM_HWM_RE = /^VmHWM:\s+(\d+)\s+kB/m;
+
 function round2(n) {
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+}
+
+function readSelfVmHwmMb(fallbackRssMb) {
+  try {
+    const statusText = readFileSync("/proc/self/status", "utf8");
+    const match = VM_HWM_RE.exec(statusText);
+    if (match) {
+      return round2(Number.parseInt(match[1], 10) / 1024);
+    }
+  } catch {
+    // Non-Linux platforms or unavailable procfs: fall back to current RSS.
+  }
+  return fallbackRssMb;
 }
 
 function parseLengthPx(value, defaultPx = 0) {
@@ -194,6 +209,7 @@ async function main() {
   const firstRenderMs = performance.now() - tRender0;
   const totalMs = performance.now() - tTotal0;
   const rssMb = round2(process.memoryUsage().rss / (1024 * 1024));
+  const vmHwmMb = readSelfVmHwmMb(rssMb);
 
   console.log(JSON.stringify({
     engine: "lambda-pdf-node",
@@ -202,7 +218,7 @@ async function main() {
     firstRenderMs: round2(firstRenderMs),
     totalMs: round2(totalMs),
     rssMb,
-    vmHwmMb: rssMb,
+    vmHwmMb,
     pdfBytes: pdfBytesLen,
   }));
 }

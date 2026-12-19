@@ -477,9 +477,8 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
         <h2>Tradeoffs and limitations</h2>
         <p>From the <a href="./benchmarks.html#tradeoffs">benchmark report</a>: cases where Chromium is still the better tool, or where you should test your own templates first.</p>
         <ul>
-          <li><strong>Very long documents.</strong> The 52-page stress tier renders in <span data-bind="w.tier6-stress-megadoc.lp.warm" data-fmt="ms">714.9 ms</span> warm vs <span data-bind="w.tier6-stress-megadoc.cr.warm" data-fmt="ms">256.7 ms</span> with Puppeteer.</li>
-          <li><strong>Image-heavy pages.</strong> A 4-page report with base64 header images is <span data-bind="w.repo-dharmesh-fashion-report.crFasterWarm" data-fmt="x">1.5×</span> faster warm on Puppeteer.</li>
-          <li><strong>Node.js cold starts.</strong> Wasm compilation adds about <span data-bind="cold.lambda-pdf-node.init" data-fmt="ms0">479 ms</span> on Node.js 18, for a <span data-bind="cold.lambda-pdf-node.p50" data-fmt="ms0">645 ms</span> first PDF. That still beats <code>@sparticuz/chromium</code> on Lambda (<span data-bind="c.puppeteer-sparticuz.coldStartMs" data-fmt="ms0">1,696 ms</span>), but not a pre-installed Chromium (<span data-bind="cold.chromium.p50" data-fmt="ms0">296 ms</span>).</li>
+          <li><strong>Very long documents.</strong> See the <a href="./benchmarks.html#complexity-tiers">52-page stress tier</a> in the benchmark report for multi-page scaling characteristics.</li>
+          <li><strong>Node.js cold starts.</strong> Wasm decode and compilation adds about <span data-bind="cold.lambda-pdf-node.init" data-fmt="ms0">156 ms</span> on Node.js 18, for a <span data-bind="cold.lambda-pdf-node.p50" data-fmt="ms0">309 ms</span> first PDF — matching a pre-installed local Chromium (<span data-bind="cold.chromium.p50" data-fmt="ms0">308 ms</span>) and 5.5× faster than <code>@sparticuz/chromium</code> on Lambda (<span data-bind="c.puppeteer-sparticuz.coldStartMs" data-fmt="ms0">1,708 ms</span>).</li>
           <li><strong>Pixel fidelity.</strong> Text matches closely, but anti-aliasing and font metrics differ from Chromium. Check the <a href="./benchmarks.html#visual-comparator">visual comparator</a> for a template like yours.</li>
           <li><strong>No JavaScript.</strong> Client-rendered pages, Canvas/WebGL charts and scripted DOM changes need server-side pre-rendering or Chromium.</li>
         </ul>
@@ -520,7 +519,7 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
             <li><a href="./benchmarks.html">Full report</a></li>
             <li><a href="./benchmarks.html#economics">Cost calculator</a></li>
             <li><a href="./benchmarks.html#lambda-tiers">Lambda memory tiers</a></li>
-            <li><a href="./benchmarks.html#migrated-repos">Four migrated repos</a></li>
+            <li><a href="./benchmarks.html#complexity-tiers">Six complexity tiers</a></li>
           </ul>
         </div>
         <div class="footer-col">

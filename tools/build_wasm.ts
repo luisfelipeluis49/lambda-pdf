@@ -3,13 +3,16 @@
  * Build pipeline for `@pdfs/lambda-pdf`.
  *
  * Compiles `rs_lib` (`lambda_pdf_wasm` bin) to `wasm32-unknown-emscripten` using
- * `tools/emcc-linker.sh`, gzip-compresses the `.wasm` binary, and emits a single
- * self-contained ESM bundle `_wasm/lambda_pdf_wasm.js` (+ `.d.ts`) that runs
- * identically in Deno, Node.js 18+, AWS Lambda, Bun, and Web Workers.
+ * `tools/emcc-linker.sh`, deflate-raw compresses the `.wasm` binary, and emits a
+ * single self-contained ESM bundle `_wasm/lambda_pdf_wasm.mjs` (+ `.d.ts`) that
+ * runs identically in Deno, Node.js 18+, AWS Lambda, Bun, and Web Workers.
  */
 
+import { deflateRawSync } from "node:zlib";
+
 const MAX_PACKAGE_BYTES = 18 * 1024 * 1024; // 18 MB safety ceiling under JSR's 20 MB cap
-const CHUNK_SIZE = 65_536;
+const MAX_WASM_FUNC_BYTES = 120 * 1024; // 120 KB CI guard against monster functions
+const CHUNK_SIZE = 65_536; // Exact multiple of 4 base64 chars (49,152 raw bytes per full chunk)
 
 function parseArgs(args: string[]): { debug: boolean; out: string } {
   let debug = false;
@@ -36,12 +39,77 @@ function bytesToBase64(bytes: Uint8Array): string {
   return parts.join("");
 }
 
-async function gzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([bytes]).stream().pipeThrough(
-    new CompressionStream("gzip"),
-  );
-  const buf = await new Response(stream).arrayBuffer();
-  return new Uint8Array(buf);
+interface WasmCodeStats {
+  funcCount: number;
+  maxFuncBytes: number;
+  maxFuncIndex: number;
+}
+
+function readUleb128(bytes: Uint8Array, state: { offset: number }): number {
+  let result = 0;
+  let shift = 0;
+  while (state.offset < bytes.length) {
+    const byte = bytes[state.offset++];
+    result += (byte & 0x7f) * (2 ** shift);
+    if ((byte & 0x80) === 0) {
+      return result;
+    }
+    shift += 7;
+    if (shift > 35) {
+      throw new Error("Invalid LEB128 integer in WebAssembly binary.");
+    }
+  }
+  throw new Error("Unexpected EOF while reading LEB128 in WebAssembly binary.");
+}
+
+function inspectWasmCodeSection(wasmBytes: Uint8Array): WasmCodeStats {
+  if (
+    wasmBytes.length < 8 ||
+    wasmBytes[0] !== 0x00 ||
+    wasmBytes[1] !== 0x61 ||
+    wasmBytes[2] !== 0x73 ||
+    wasmBytes[3] !== 0x6d
+  ) {
+    throw new Error(
+      "Invalid WebAssembly binary header (missing \\0asm magic).",
+    );
+  }
+
+  const state = { offset: 8 };
+  while (state.offset < wasmBytes.length) {
+    const sectionId = wasmBytes[state.offset++];
+    const sectionSize = readUleb128(wasmBytes, state);
+    const sectionEnd = state.offset + sectionSize;
+    if (sectionEnd > wasmBytes.length) {
+      throw new Error(
+        `Truncated WebAssembly section ${sectionId} (ends at ${sectionEnd}, file is ${wasmBytes.length} bytes).`,
+      );
+    }
+
+    if (sectionId === 10) {
+      const funcCount = readUleb128(wasmBytes, state);
+      let maxFuncBytes = 0;
+      let maxFuncIndex = -1;
+      for (let i = 0; i < funcCount; i++) {
+        const bodySize = readUleb128(wasmBytes, state);
+        if (bodySize > maxFuncBytes) {
+          maxFuncBytes = bodySize;
+          maxFuncIndex = i;
+        }
+        state.offset += bodySize;
+        if (state.offset > sectionEnd) {
+          throw new Error(
+            `Truncated WebAssembly function body #${i} in code section.`,
+          );
+        }
+      }
+      return { funcCount, maxFuncBytes, maxFuncIndex };
+    }
+
+    state.offset = sectionEnd;
+  }
+
+  return { funcCount: 0, maxFuncBytes: 0, maxFuncIndex: -1 };
 }
 
 async function resolveEmccEnv(): Promise<Record<string, string>> {
@@ -108,13 +176,21 @@ async function main(): Promise<void> {
     "_free",
   ].join(",");
 
-  const rustflags = [
+  const rustflagsList = [
     "-C",
     "panic=abort",
     "-C",
     `linker=${linkerPath}`,
     "-C",
-    debug ? "link-arg=-O1" : "link-arg=-Oz",
+    "target-feature=+simd128,+bulk-memory,+nontrapping-fptoint",
+    "-C",
+    debug ? "link-arg=-O1" : "link-arg=-O2",
+    "-C",
+    "link-arg=-msimd128",
+    "-C",
+    "link-arg=-mbulk-memory",
+    "-C",
+    "link-arg=-mnontrapping-fptoint",
     "-C",
     "link-arg=-sMODULARIZE=1",
     "-C",
@@ -131,7 +207,14 @@ async function main(): Promise<void> {
     `link-arg=-sEXPORTED_FUNCTIONS=${exportedFunctions}`,
     "-C",
     "link-arg=-sEXPORTED_RUNTIME_METHODS=HEAPU8",
-  ].join(" ");
+  ];
+  if (!debug) {
+    rustflagsList.push(
+      "-C",
+      "link-arg=-sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=1200",
+    );
+  }
+  const rustflags = rustflagsList.join(" ");
 
   env.RUSTFLAGS = rustflags;
   env.TZ = "UTC";
@@ -157,8 +240,29 @@ async function main(): Promise<void> {
 
   const emJsRaw = await Deno.readTextFile(emJsPath);
   const wasmBytes = await Deno.readFile(emWasmPath);
-  const wasmGz = await gzipBytes(wasmBytes);
-  const wasmB64 = bytesToBase64(wasmGz);
+
+  const codeStats = inspectWasmCodeSection(wasmBytes);
+  console.log(
+    `  max wasm func: ${(codeStats.maxFuncBytes / 1024).toFixed(1)} KB` +
+      ` (${codeStats.funcCount} functions, max idx #${codeStats.maxFuncIndex})`,
+  );
+  if (!debug && codeStats.maxFuncBytes > MAX_WASM_FUNC_BYTES) {
+    throw new Error(
+      `Largest Wasm function body (#${codeStats.maxFuncIndex}) is ${
+        (codeStats.maxFuncBytes / 1024).toFixed(1)
+      } KB, exceeding the ${
+        (MAX_WASM_FUNC_BYTES / 1024).toFixed(0)
+      } KB release guard limit.`,
+    );
+  }
+
+  const wasmCompressedBuf = deflateRawSync(wasmBytes, { level: 9 });
+  const wasmCompressed = new Uint8Array(
+    wasmCompressedBuf.buffer,
+    wasmCompressedBuf.byteOffset,
+    wasmCompressedBuf.byteLength,
+  );
+  const wasmB64 = bytesToBase64(wasmCompressed);
 
   // Rewrite Emscripten's `export default Module;` into a local const so we can
   // wrap it cleanly inside our single-file ESM module with zero external files.
@@ -172,7 +276,7 @@ async function main(): Promise<void> {
     );
   }
 
-  // Split base64 into 64 KB chunks for fast JS parsing across runtimes.
+  // Split base64 into 64 KB chunks (exact multiple of 4 chars -> 49,152 raw bytes per full chunk).
   const chunks: string[] = [];
   for (let i = 0; i < wasmB64.length; i += CHUNK_SIZE) {
     chunks.push(JSON.stringify(wasmB64.slice(i, i + CHUNK_SIZE)));
@@ -184,32 +288,115 @@ async function main(): Promise<void> {
 
 ${rewrittenEmJs}
 
+const __WASM_RAW_LEN = ${wasmCompressed.byteLength};
 const __WASM_GZ_B64_CHUNKS = [
 ${chunks.join(",\n")}
 ];
 
-function __decodeBase64(b64) {
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
+function __decodeBase64Chunks(chunks, totalLen) {
+  if (typeof globalThis.Buffer === "function") {
+    const out = globalThis.Buffer.allocUnsafe(totalLen);
+    let off = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      chunks[i] = "";
+      off += out.write(chunk, off, "base64");
+    }
+    chunks.length = 0;
+    return new Uint8Array(out.buffer, out.byteOffset, off);
   }
-  return bytes;
+  if (typeof Uint8Array.prototype.setFromBase64 === "function") {
+    const out = new Uint8Array(totalLen);
+    let off = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      chunks[i] = "";
+      const { written } = out.subarray(off).setFromBase64(chunk);
+      off += written;
+    }
+    chunks.length = 0;
+    return off === totalLen ? out : out.subarray(0, off);
+  }
+  const lut = new Uint8Array(128);
+  const alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  for (let i = 0; i < 64; i++) {
+    lut[alphabet.charCodeAt(i)] = i;
+  }
+  const out = new Uint8Array(totalLen);
+  let off = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i];
+    chunks[i] = "";
+    const len = chunk.length;
+    for (let j = 0; j < len; j += 4) {
+      const a = lut[chunk.charCodeAt(j)];
+      const b = lut[chunk.charCodeAt(j + 1)];
+      const c2 = chunk.charCodeAt(j + 2);
+      const c3 = chunk.charCodeAt(j + 3);
+      out[off++] = (a << 2) | (b >> 4);
+      if (j + 2 < len && c2 !== 61) {
+        const c = lut[c2];
+        out[off++] = ((b & 15) << 4) | (c >> 2);
+        if (j + 3 < len && c3 !== 61) {
+          out[off++] = ((c & 3) << 6) | lut[c3];
+        }
+      }
+    }
+  }
+  chunks.length = 0;
+  return off === totalLen ? out : out.subarray(0, off);
 }
 
-async function __gunzip(gzBytes) {
-  const stream = new Blob([gzBytes]).stream().pipeThrough(
-    new DecompressionStream("gzip"),
+async function __inflateRaw(compressed) {
+  if (typeof globalThis.process?.versions?.node === "string") {
+    try {
+      const zlib = await import("node:zlib");
+      const out = zlib.inflateRawSync(compressed);
+      return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+    } catch {
+      // Fall back to DecompressionStream in edge runtimes without node:zlib.
+    }
+  }
+  const stream = new Blob([compressed]).stream().pipeThrough(
+    new DecompressionStream("deflate-raw"),
   );
   const buf = await new Response(stream).arrayBuffer();
   return new Uint8Array(buf);
 }
 
+let __compiledModule = null;
+let __compilePromise = null;
 let __modulePromise = null;
 
-export function instantiate() {
+function __getCompiledModule() {
+  if (__compiledModule) {
+    return Promise.resolve(__compiledModule);
+  }
+  if (!__compilePromise) {
+    __compilePromise = (async () => {
+      const compressed = __decodeBase64Chunks(
+        __WASM_GZ_B64_CHUNKS,
+        __WASM_RAW_LEN,
+      );
+      const wasmBytes = await __inflateRaw(compressed);
+      const mod = await WebAssembly.compile(wasmBytes);
+      __compiledModule = mod;
+      return mod;
+    })().catch((err) => {
+      __compilePromise = null;
+      throw err;
+    });
+  }
+  return __compilePromise;
+}
+
+export function instantiate(forceFresh = false) {
+  if (forceFresh) {
+    __modulePromise = null;
+  }
   if (!__modulePromise) {
-    __modulePromise = (async () => {
+    const promise = (async () => {
       if (typeof globalThis.crypto === "undefined") {
         const nodeCrypto = await import("node:crypto");
         Object.defineProperty(globalThis, "crypto", {
@@ -217,10 +404,25 @@ export function instantiate() {
           configurable: true,
         });
       }
-      const gz = __decodeBase64(__WASM_GZ_B64_CHUNKS.join(""));
-      const wasmBinary = await __gunzip(gz);
-      return await __createEmscriptenModule({ wasmBinary });
-    })();
+      const compiledModule = await __getCompiledModule();
+      return await new Promise((resolve, reject) => {
+        __createEmscriptenModule({
+          instantiateWasm(imports, successCallback) {
+            WebAssembly.instantiate(compiledModule, imports).then(
+              (instance) => successCallback(instance),
+              (err) => reject(err),
+            );
+            return {};
+          },
+        }).then(resolve, reject);
+      });
+    })().catch((err) => {
+      if (__modulePromise === promise) {
+        __modulePromise = null;
+      }
+      throw err;
+    });
+    __modulePromise = promise;
   }
   return __modulePromise;
 }
@@ -243,7 +445,7 @@ export interface LambdaPdfWasmModule {
   _lambda_pdf_clear(): void;
 }
 
-export function instantiate(): Promise<LambdaPdfWasmModule>;
+export function instantiate(forceFresh?: boolean): Promise<LambdaPdfWasmModule>;
 export default instantiate;
 `;
 
@@ -256,9 +458,14 @@ export default instantiate;
   const outBytes = new TextEncoder().encode(bundleJs).length;
   console.log(
     `Build complete:\n` +
-      `  raw wasm:       ${(wasmBytes.length / 1024 / 1024).toFixed(2)} MB\n` +
-      `  gzipped wasm:   ${(wasmGz.length / 1024 / 1024).toFixed(2)} MB\n` +
-      `  inline ESM js:  ${
+      `  raw wasm:         ${
+        (wasmBytes.length / 1024 / 1024).toFixed(2)
+      } MB\n` +
+      `  max wasm func:    ${(codeStats.maxFuncBytes / 1024).toFixed(1)} KB\n` +
+      `  deflate-raw wasm: ${
+        (wasmCompressed.byteLength / 1024 / 1024).toFixed(2)
+      } MB\n` +
+      `  inline ESM js:    ${
         (outBytes / 1024 / 1024).toFixed(2)
       } MB (${outJsPath})`,
   );

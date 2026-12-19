@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use tl::{Node, Parser, ParserOptions};
 
 const MAX_DOM_DEPTH: usize = 512;
@@ -9,15 +10,34 @@ pub enum DomNodeKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClassAttr {
+    None,
+    Single,
+    Raw(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElementData {
     pub tag: String,
     pub id: Option<String>,
     pub classes: Vec<String>,
+    pub class_attr: ClassAttr,
     pub attrs: Vec<(String, String)>,
 }
 
 impl ElementData {
     pub fn attr(&self, name: &str) -> Option<&str> {
+        if name.eq_ignore_ascii_case("id") {
+            if let Some(ref id) = self.id {
+                return Some(id.as_str());
+            }
+        } else if name.eq_ignore_ascii_case("class") {
+            return match &self.class_attr {
+                ClassAttr::Single => self.classes.first().map(String::as_str),
+                ClassAttr::Raw(s) => Some(s.as_str()),
+                ClassAttr::None => None,
+            };
+        }
         self.attrs
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
@@ -91,27 +111,31 @@ pub fn parse_html(input: &str) -> ParsedDocument {
         }
     };
 
-    let normalized = normalize_siblings(top_nodes);
+    let mut normalized = top_nodes;
+    normalize_siblings(&mut normalized);
 
-    // If a <body> element exists, extract it preserving its attributes/id/classes/style.
-    let body = if let Some(body_node) = find_first_element(&normalized, "body") {
-        let mut body_clone = body_node.clone();
-        body_clone.children = filter_non_rendered_children(body_clone.children);
-        body_clone
-    } else {
-        // Fragment mode: unwrap <html> if present and filter out head/metadata nodes.
-        let mut frag_children = Vec::new();
-        for node in normalized {
-            collect_fragment_node(node, &mut frag_children);
+    // If a <body> element exists, take ownership directly without cloning the DOM tree.
+    let body = match take_first_element(normalized, "body") {
+        Ok(mut body_node) => {
+            filter_non_rendered_children(&mut body_node.children);
+            body_node
         }
-        DomNode {
-            kind: DomNodeKind::Element(ElementData {
-                tag: "body".to_string(),
-                id: None,
-                classes: Vec::new(),
-                attrs: Vec::new(),
-            }),
-            children: frag_children,
+        Err(normalized) => {
+            // Fragment mode: unwrap <html> if present and filter out head/metadata nodes.
+            let mut frag_children = Vec::new();
+            for node in normalized {
+                collect_fragment_node(node, &mut frag_children);
+            }
+            DomNode {
+                kind: DomNodeKind::Element(ElementData {
+                    tag: "body".to_string(),
+                    id: None,
+                    classes: Vec::new(),
+                    class_attr: ClassAttr::None,
+                    attrs: Vec::new(),
+                }),
+                children: frag_children,
+            }
         }
     };
 
@@ -123,21 +147,25 @@ pub fn parse_html(input: &str) -> ParsedDocument {
     }
 }
 
-fn find_first_element<'a>(nodes: &'a [DomNode], target_tag: &str) -> Option<&'a DomNode> {
-    for node in nodes {
-        if let DomNodeKind::Element(ref el) = node.kind {
+fn take_first_element(mut nodes: Vec<DomNode>, target_tag: &str) -> Result<DomNode, Vec<DomNode>> {
+    for i in 0..nodes.len() {
+        if let DomNodeKind::Element(ref el) = nodes[i].kind {
             if el.tag == target_tag {
-                return Some(node);
+                return Ok(nodes.swap_remove(i));
             }
-            if let Some(found) = find_first_element(&node.children, target_tag) {
-                return Some(found);
+        }
+        if !nodes[i].children.is_empty() {
+            let children = std::mem::take(&mut nodes[i].children);
+            match take_first_element(children, target_tag) {
+                Ok(found) => return Ok(found),
+                Err(restored) => nodes[i].children = restored,
             }
         }
     }
-    None
+    Err(nodes)
 }
 
-fn collect_fragment_node(node: DomNode, out: &mut Vec<DomNode>) {
+fn collect_fragment_node(mut node: DomNode, out: &mut Vec<DomNode>) {
     match node.kind {
         DomNodeKind::Element(ref el) => match el.tag.as_str() {
             "head" | "style" | "title" | "meta" | "link" | "base" | "script" | "noscript"
@@ -148,9 +176,8 @@ fn collect_fragment_node(node: DomNode, out: &mut Vec<DomNode>) {
                 }
             }
             _ => {
-                let mut kept = node;
-                kept.children = filter_non_rendered_children(kept.children);
-                out.push(kept);
+                filter_non_rendered_children(&mut node.children);
+                out.push(node);
             }
         },
         DomNodeKind::Text(ref t) => {
@@ -162,29 +189,23 @@ fn collect_fragment_node(node: DomNode, out: &mut Vec<DomNode>) {
     }
 }
 
-fn filter_non_rendered_children(children: Vec<DomNode>) -> Vec<DomNode> {
-    let mut out = Vec::with_capacity(children.len());
-    for child in children {
-        match child.kind {
-            DomNodeKind::Element(ref el)
-                if matches!(
-                    el.tag.as_str(),
-                    "style" | "script" | "noscript" | "template" | "title" | "meta" | "link"
-                        | "base" | "head"
-                ) => {}
-            DomNodeKind::Element(_) => {
-                let mut kept = child;
-                kept.children = filter_non_rendered_children(kept.children);
-                out.push(kept);
-            }
-            DomNodeKind::Text(ref t) => {
-                if !is_doctype_text(t) {
-                    out.push(child);
-                }
-            }
+fn filter_non_rendered_children(children: &mut Vec<DomNode>) {
+    children.retain_mut(|child| match &mut child.kind {
+        DomNodeKind::Element(el)
+            if matches!(
+                el.tag.as_str(),
+                "style" | "script" | "noscript" | "template" | "title" | "meta" | "link"
+                    | "base" | "head"
+            ) =>
+        {
+            false
         }
-    }
-    out
+        DomNodeKind::Element(_) => {
+            filter_non_rendered_children(&mut child.children);
+            true
+        }
+        DomNodeKind::Text(t) => !is_doctype_text(t),
+    });
 }
 
 fn is_doctype_text(text: &str) -> bool {
@@ -192,6 +213,18 @@ fn is_doctype_text(text: &str) -> bool {
     trimmed
         .get(..9)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"<!doctype"))
+}
+
+#[inline]
+fn lower_tag_stack<'a>(s: &str, buf: &'a mut [u8; 24]) -> Option<&'a str> {
+    let bytes = s.as_bytes();
+    if bytes.len() > 24 {
+        return None;
+    }
+    for (dst, &b) in buf.iter_mut().zip(bytes.iter()) {
+        *dst = b.to_ascii_lowercase();
+    }
+    std::str::from_utf8(&buf[..bytes.len()]).ok()
 }
 
 /// Pre-pass that handles comments, raw text elements (`<style>`, `<script>`),
@@ -204,7 +237,9 @@ fn preprocess_html(input: &str) -> PreprocessedHtml {
     let mut out = String::with_capacity(len);
     let mut styles = Vec::new();
     let mut titles = Vec::new();
-    let mut open_stack: Vec<String> = Vec::new();
+    let mut open_stack: Vec<&str> = Vec::with_capacity(32);
+    let mut lower_buf = [0u8; 24];
+    let mut top_buf = [0u8; 24];
     let mut i = 0;
 
     while i < len {
@@ -222,12 +257,14 @@ fn preprocess_html(input: &str) -> PreprocessedHtml {
             // Closing tag: </tag> — close unclosed descendants up to matching ancestor so `tl` stays balanced.
             if i + 1 < len && bytes[i + 1] == b'/' {
                 if let Some((close_name, close_end)) = scan_close_tag(input, i) {
-                    let lower = close_name.to_ascii_lowercase();
-                    if let Some(pos) = open_stack.iter().rposition(|t| t == &lower) {
+                    if let Some(pos) = open_stack
+                        .iter()
+                        .rposition(|t| t.eq_ignore_ascii_case(close_name))
+                    {
                         while open_stack.len() > pos + 1 {
                             let unclosed = open_stack.pop().unwrap();
                             out.push_str("</");
-                            out.push_str(&unclosed);
+                            out.push_str(unclosed);
                             out.push('>');
                         }
                         open_stack.pop();
@@ -241,84 +278,92 @@ fn preprocess_html(input: &str) -> PreprocessedHtml {
 
             // Opening tag check for raw/special elements & HTML5 implicit-close balancing.
             if let Some((tag_name, tag_end, self_closing)) = scan_open_tag(input, i) {
-                if tag_name.eq_ignore_ascii_case("style") {
-                    if self_closing {
-                        i = tag_end;
-                        continue;
+                let first_b = tag_name.as_bytes().first().copied().unwrap_or(0);
+                match first_b {
+                    b's' | b'S' => {
+                        if tag_name.eq_ignore_ascii_case("style") {
+                            if self_closing {
+                                i = tag_end;
+                                continue;
+                            }
+                            let (content, next_i) = scan_until_close_tag(input, tag_end, "style");
+                            let idx = styles.len();
+                            styles.push(content.to_string());
+                            let _ = write!(out, "<style data-lp-style=\"{idx}\"></style>");
+                            i = next_i;
+                            continue;
+                        }
+                        if tag_name.eq_ignore_ascii_case("script") {
+                            if self_closing {
+                                i = tag_end;
+                                continue;
+                            }
+                            let (_content, next_i) = scan_until_close_tag(input, tag_end, "script");
+                            i = next_i;
+                            continue;
+                        }
                     }
-                    let (content, next_i) = scan_until_close_tag(input, tag_end, "style");
-                    let idx = styles.len();
-                    styles.push(content.to_string());
-                    out.push_str("<style data-lp-style=\"");
-                    out.push_str(&idx.to_string());
-                    out.push_str("\"></style>");
-                    i = next_i;
-                    continue;
-                }
-
-                if tag_name.eq_ignore_ascii_case("title") {
-                    if self_closing {
-                        i = tag_end;
-                        continue;
+                    b't' | b'T' => {
+                        if tag_name.eq_ignore_ascii_case("title") {
+                            if self_closing {
+                                i = tag_end;
+                                continue;
+                            }
+                            let (content, next_i) = scan_until_close_tag(input, tag_end, "title");
+                            let idx = titles.len();
+                            titles.push(content.to_string());
+                            let _ = write!(out, "<title data-lp-title=\"{idx}\"></title>");
+                            i = next_i;
+                            continue;
+                        }
+                        if tag_name.eq_ignore_ascii_case("template") {
+                            if self_closing {
+                                i = tag_end;
+                                continue;
+                            }
+                            i = skip_nested_element(input, tag_end, "template");
+                            continue;
+                        }
                     }
-                    let (content, next_i) = scan_until_close_tag(input, tag_end, "title");
-                    let idx = titles.len();
-                    titles.push(content.to_string());
-                    out.push_str("<title data-lp-title=\"");
-                    out.push_str(&idx.to_string());
-                    out.push_str("\"></title>");
-                    i = next_i;
-                    continue;
-                }
-
-                if tag_name.eq_ignore_ascii_case("script") {
-                    if self_closing {
-                        i = tag_end;
-                        continue;
+                    b'n' | b'N' => {
+                        if tag_name.eq_ignore_ascii_case("noscript") {
+                            if self_closing {
+                                i = tag_end;
+                                continue;
+                            }
+                            i = skip_nested_element(input, tag_end, "noscript");
+                            continue;
+                        }
                     }
-                    let (_content, next_i) = scan_until_close_tag(input, tag_end, "script");
-                    i = next_i;
-                    continue;
-                }
-
-                if tag_name.eq_ignore_ascii_case("noscript") {
-                    if self_closing {
-                        i = tag_end;
-                        continue;
+                    b'!' => {
+                        // Skip <!DOCTYPE ...> declarations cleanly so they don't appear as text nodes.
+                        if tag_name.eq_ignore_ascii_case("!doctype") {
+                            i = tag_end;
+                            continue;
+                        }
                     }
-                    i = skip_nested_element(input, tag_end, "noscript");
-                    continue;
+                    _ => {}
                 }
 
-                if tag_name.eq_ignore_ascii_case("template") {
-                    if self_closing {
-                        i = tag_end;
-                        continue;
-                    }
-                    i = skip_nested_element(input, tag_end, "template");
-                    continue;
-                }
-
-                // Skip <!DOCTYPE ...> declarations cleanly so they don't appear as text nodes.
-                if tag_name.eq_ignore_ascii_case("!doctype") {
-                    i = tag_end;
-                    continue;
-                }
-
-                let lower = tag_name.to_ascii_lowercase();
-                while let Some(top) = open_stack.last() {
-                    if is_implicit_closer(top, &lower) {
-                        let closed = open_stack.pop().unwrap();
-                        out.push_str("</");
-                        out.push_str(&closed);
-                        out.push('>');
-                    } else {
-                        break;
+                let lower_opt = lower_tag_stack(tag_name, &mut lower_buf);
+                if let Some(lower) = lower_opt {
+                    while let Some(&top) = open_stack.last() {
+                        let closes = lower_tag_stack(top, &mut top_buf)
+                            .is_some_and(|top_low| is_implicit_closer(top_low, lower));
+                        if closes {
+                            let closed = open_stack.pop().unwrap();
+                            out.push_str("</");
+                            out.push_str(closed);
+                            out.push('>');
+                        } else {
+                            break;
+                        }
                     }
                 }
                 out.push_str(&input[i..tag_end]);
-                if !self_closing && !is_void_tag(&lower) && !lower.starts_with('!') && !lower.starts_with('?') {
-                    open_stack.push(lower);
+                let is_void = lower_opt.is_some_and(is_void_tag);
+                if !self_closing && !is_void && first_b != b'!' && first_b != b'?' {
+                    open_stack.push(tag_name);
                 }
                 i = tag_end;
                 continue;
@@ -326,7 +371,7 @@ fn preprocess_html(input: &str) -> PreprocessedHtml {
         }
 
         // Copy until the next '<' (or end of string) as a single UTF-8 slice.
-        let next_lt = find_byte(&bytes[i..], b'<').map_or(len, |off| {
+        let next_lt = input[i..].find('<').map_or(len, |off| {
             if off == 0 {
                 // Single literal '<' that didn't match a comment or open tag.
                 let ch_len = input[i..].chars().next().map_or(1, char::len_utf8);
@@ -341,7 +386,7 @@ fn preprocess_html(input: &str) -> PreprocessedHtml {
 
     while let Some(unclosed) = open_stack.pop() {
         out.push_str("</");
-        out.push_str(&unclosed);
+        out.push_str(unclosed);
         out.push('>');
     }
 
@@ -515,10 +560,6 @@ fn skip_nested_element(input: &str, start: usize, tag_name: &str) -> usize {
     bytes.len()
 }
 
-fn find_byte(haystack: &[u8], needle: u8) -> Option<usize> {
-    haystack.iter().position(|&b| b == needle)
-}
-
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || needle.len() > haystack.len() {
         return None;
@@ -640,29 +681,69 @@ fn convert_tl_handle(
             // Build attributes, id, classes.
             let mut id: Option<String> = None;
             let mut classes: Vec<String> = Vec::new();
+            let mut class_attr = ClassAttr::None;
             let mut attrs: Vec<(String, String)> = Vec::new();
 
-            for (k, v) in tag.attributes().iter() {
-                let key = k.to_ascii_lowercase();
-                let val = match v {
-                    Some(raw_v) => decode_html_entities(&raw_v),
-                    None => String::new(),
-                };
-                if key == "id" {
-                    let trimmed = val.trim();
-                    if !trimmed.is_empty() {
-                        id = Some(trimmed.to_string());
-                    }
-                } else if key == "class" {
-                    for cls in val.split_ascii_whitespace() {
-                        if !cls.is_empty() {
-                            classes.push(cls.to_string());
-                        }
+            let tag_attrs = tag.attributes();
+            if let Some(raw_id) = tag_attrs.id() {
+                let val = decode_html_entities(&raw_id.as_utf8_str());
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    id = Some(trimmed.to_string());
+                } else {
+                    attrs.push(("id".to_string(), val));
+                }
+            }
+            if let Some(raw_cls) = tag_attrs.class() {
+                let val = decode_html_entities(&raw_cls.as_utf8_str());
+                for cls in val.split_ascii_whitespace() {
+                    if !cls.is_empty() {
+                        classes.push(cls.to_string());
                     }
                 }
-                // Avoid duplicate keys if malformed HTML repeats an attribute.
-                if !attrs.iter().any(|(ek, _)| ek == &key) {
-                    attrs.push((key, val));
+                class_attr = if classes.len() == 1 && val == classes[0] {
+                    ClassAttr::Single
+                } else {
+                    ClassAttr::Raw(val)
+                };
+            }
+            let raw_map = tag_attrs.unstable_raw();
+            if raw_map.len() > 0 {
+                for (k, v) in raw_map.iter() {
+                    let k_str = k.as_utf8_str();
+                    let val = match v {
+                        Some(raw_v) => decode_html_entities(&raw_v.as_utf8_str()),
+                        None => String::new(),
+                    };
+                    if k_str.eq_ignore_ascii_case("id") {
+                        let trimmed = val.trim();
+                        if !trimmed.is_empty() {
+                            id = Some(trimmed.to_string());
+                        } else if !attrs.iter().any(|(ek, _)| ek == "id") {
+                            attrs.push(("id".to_string(), val));
+                        }
+                        continue;
+                    }
+                    if k_str.eq_ignore_ascii_case("class") {
+                        for cls in val.split_ascii_whitespace() {
+                            if !cls.is_empty() {
+                                classes.push(cls.to_string());
+                            }
+                        }
+                        if matches!(class_attr, ClassAttr::None) {
+                            class_attr = if classes.len() == 1 && val == classes[0] {
+                                ClassAttr::Single
+                            } else {
+                                ClassAttr::Raw(val)
+                            };
+                        }
+                        continue;
+                    }
+                    let key = k_str.to_ascii_lowercase();
+                    // Avoid duplicate keys if malformed HTML repeats an attribute.
+                    if !attrs.iter().any(|(ek, _)| ek == &key) {
+                        attrs.push((key, val));
+                    }
                 }
             }
 
@@ -676,19 +757,23 @@ fn convert_tl_handle(
                 }
             }
 
+            let void = is_void_tag(&tag_name);
             let element = ElementData {
-                tag: tag_name.clone(),
+                tag: tag_name,
                 id,
                 classes,
+                class_attr,
                 attrs,
             };
 
-            let mut children = Vec::new();
-            for child_handle in tag.children().top().iter() {
+            let tag_children = tag.children();
+            let raw_children = tag_children.top();
+            let mut children = Vec::with_capacity(raw_children.len());
+            for child_handle in raw_children.iter() {
                 convert_tl_handle(*child_handle, parser, state, depth + 1, &mut children);
             }
 
-            if is_void_tag(&tag_name) {
+            if void {
                 // Hoist any children that `tl` nested inside a void element out as siblings.
                 out.push(DomNode {
                     kind: DomNodeKind::Element(element),
@@ -708,39 +793,38 @@ fn convert_tl_handle(
 /// Normalizes implicitly-closed HTML5 elements (`<p>`, `<li>`, `<tr>`, `<td>`,
 /// `<th>`, `<thead>`, `<tbody>`, `<tfoot>`, `<dt>`, `<dd>`, `<option>`, etc.)
 /// that `tl` may nest inside one another.
-fn normalize_siblings(nodes: Vec<DomNode>) -> Vec<DomNode> {
-    let mut out = Vec::with_capacity(nodes.len());
-    for mut node in nodes {
-        if let DomNodeKind::Element(el) = node.kind {
-            let tag = el.tag.clone();
-            let norm_children = normalize_siblings(node.children);
-
-            if let Some(split_idx) = norm_children.iter().position(|child| {
-                matches!(
-                    &child.kind,
-                    DomNodeKind::Element(c_el) if is_implicit_closer(&tag, &c_el.tag)
-                )
-            }) {
-                let mut kept = norm_children;
-                let hoisted = kept.split_off(split_idx);
-                out.push(DomNode {
-                    kind: DomNodeKind::Element(el),
-                    children: kept,
-                });
-                // Re-normalize hoisted siblings in case they also trigger splits at parent level.
-                out.extend(hoisted);
-            } else {
-                out.push(DomNode {
-                    kind: DomNodeKind::Element(el),
-                    children: norm_children,
-                });
+fn normalize_siblings(nodes: &mut Vec<DomNode>) {
+    let mut i = 0;
+    while i < nodes.len() {
+        match &mut nodes[i].kind {
+            DomNodeKind::Element(_) => {
+                normalize_siblings(&mut nodes[i].children);
+                let split_idx = {
+                    let DomNodeKind::Element(ref el) = nodes[i].kind else {
+                        unreachable!()
+                    };
+                    let tag = el.tag.as_str();
+                    nodes[i].children.iter().position(|child| {
+                        matches!(
+                            &child.kind,
+                            DomNodeKind::Element(c_el) if is_implicit_closer(tag, &c_el.tag)
+                        )
+                    })
+                };
+                if let Some(split_idx) = split_idx {
+                    let hoisted = nodes[i].children.split_off(split_idx);
+                    let count = hoisted.len();
+                    nodes.splice(i + 1..i + 1, hoisted);
+                    i += 1 + count;
+                    continue;
+                }
             }
-        } else {
-            node.children.clear();
-            out.push(node);
+            DomNodeKind::Text(_) => {
+                nodes[i].children.clear();
+            }
         }
+        i += 1;
     }
-    out
 }
 
 fn is_implicit_closer(open_tag: &str, next_tag: &str) -> bool {
@@ -819,8 +903,7 @@ pub fn decode_html_entities(input: &str) -> String {
 
     while i < len {
         if bytes[i] == b'&' {
-            if let Some((decoded, consumed)) = parse_entity_at(&input[i..]) {
-                out.push_str(&decoded);
+            if let Some(consumed) = decode_entity_into(&input[i..], &mut out) {
                 i += consumed;
                 continue;
             }
@@ -829,7 +912,7 @@ pub fn decode_html_entities(input: &str) -> String {
             continue;
         }
 
-        let next_amp = find_byte(&bytes[i..], b'&').map_or(len, |off| i + off);
+        let next_amp = input[i..].find('&').map_or(len, |off| i + off);
         out.push_str(&input[i..next_amp]);
         i = next_amp;
     }
@@ -837,7 +920,7 @@ pub fn decode_html_entities(input: &str) -> String {
     out
 }
 
-fn parse_entity_at(s: &str) -> Option<(String, usize)> {
+fn decode_entity_into(s: &str, out: &mut String) -> Option<usize> {
     let bytes = s.as_bytes();
     if bytes.first() != Some(&b'&') {
         return None;
@@ -867,11 +950,14 @@ fn parse_entity_at(s: &str) -> Option<(String, usize)> {
         let ch = code_opt
             .and_then(|c| if c == 0 { None } else { char::from_u32(c) })
             .unwrap_or('\u{FFFD}');
-        return Some((ch.to_string(), consumed));
+        let mut utf8_buf = [0u8; 4];
+        out.push_str(ch.encode_utf8(&mut utf8_buf));
+        return Some(consumed);
     }
 
     let replacement = lookup_named_entity(body)?;
-    Some((replacement.to_string(), consumed))
+    out.push_str(replacement);
+    Some(consumed)
 }
 
 fn lookup_named_entity(name: &str) -> Option<&'static str> {

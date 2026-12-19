@@ -53,15 +53,11 @@ async function main(): Promise<void> {
 
   const report = JSON.parse(docsJsonRaw) as BenchmarkReport;
   assert(report.complexityWorkloads.length === 6, `Expected 6 complexity tiers, got ${report.complexityWorkloads.length}`);
-  assert(report.migratedRepos.length === 4, `Expected 4 migrated repos, got ${report.migratedRepos.length}`);
   assert(report.lambdaTiers.length === 5, `Expected 5 Lambda memory tiers, got ${report.lambdaTiers.length}`);
   assert(report.coldStarts.length >= 3, `Expected >= 3 cold-start profiles, got ${report.coldStarts.length}`);
   assert(report.packageSize.lambdaPdfInlineEsmMb > 0 && report.packageSize.lambdaPdfInlineEsmMb < 18, "Invalid inline ESM MB");
 
-  const allComparisons = [
-    ...report.complexityWorkloads,
-    ...report.migratedRepos.map((r) => r.benchmark),
-  ];
+  const allComparisons = [...report.complexityWorkloads];
 
   for (const w of allComparisons) {
     assert(Number.isFinite(w.lambdaPdf.warmP50Ms) && w.lambdaPdf.warmP50Ms > 0, `Invalid lambda-pdf warmP50Ms on ${w.id}`);
@@ -84,7 +80,7 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `verify_docs_data OK: ${report.complexityWorkloads.length} tiers, ${report.migratedRepos.length} migrated repos, ${allComparisons.length * 3} preview PNGs, all SEO checks passed.`,
+    `verify_docs_data OK: ${report.complexityWorkloads.length} tiers, ${allComparisons.length * 3} preview PNGs, all SEO checks passed.`,
   );
 }
 

@@ -127,23 +127,6 @@ export interface WorkloadComparison {
   readonly comparison: ComparisonMetrics;
 }
 
-export interface MigratedRepoCaseStudy {
-  readonly id: string;
-  readonly repoName: string;
-  readonly repoUrl: string;
-  readonly stars: number;
-  readonly license: string;
-  readonly domain: string;
-  readonly originalDeps: readonly string[];
-  readonly migratedDeps: readonly string[];
-  readonly linesChanged: number;
-  readonly originalBundleMb: number;
-  readonly migratedBundleMb: number;
-  readonly diffSnippet: string;
-  readonly migrationNotes: string;
-  readonly benchmark: WorkloadComparison;
-}
-
 export interface PackageSizeAudit {
   readonly lambdaPdfRawWasmMb: number;
   readonly lambdaPdfGzipWasmMb: number;
@@ -238,6 +221,5 @@ export interface BenchmarkReport {
   readonly warmSteadyState: readonly WarmSteadyStateResult[];
   readonly lambdaTiers: readonly LambdaTierSimulation[];
   readonly complexityWorkloads: readonly WorkloadComparison[];
-  readonly migratedRepos: readonly MigratedRepoCaseStudy[];
   readonly costModel: readonly CostModelRow[];
 }

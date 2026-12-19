@@ -18,11 +18,17 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: false });
 
 let cachedModulePromise: Promise<LambdaPdfWasmModule> | null = null;
+let needsFreshInstance = false;
 
 function getWasmModule(): Promise<LambdaPdfWasmModule> {
   if (cachedModulePromise === null) {
-    cachedModulePromise = instantiate().catch((err: unknown) => {
+    const forceFresh = needsFreshInstance;
+    needsFreshInstance = false;
+    cachedModulePromise = instantiate(forceFresh).catch((err: unknown) => {
       cachedModulePromise = null;
+      if (forceFresh) {
+        needsFreshInstance = true;
+      }
       throw err;
     });
   }
@@ -46,14 +52,15 @@ export async function renderPdfWasm(
   const reqBytes = textEncoder.encode(JSON.stringify(request));
   const reqLen = reqBytes.byteLength;
 
-  const reqPtr = mod._lambda_pdf_alloc(reqLen);
-  if (reqPtr === 0 && reqLen > 0) {
-    throw new Error(
-      `Failed to allocate ${reqLen} bytes in WebAssembly linear memory.`,
-    );
-  }
-
+  let reqPtr = 0;
   try {
+    reqPtr = mod._lambda_pdf_alloc(reqLen);
+    if (reqPtr === 0 && reqLen > 0) {
+      throw new Error(
+        `Failed to allocate ${reqLen} bytes in WebAssembly linear memory.`,
+      );
+    }
+
     // Access HEAPU8 fresh after _lambda_pdf_alloc in case memory grew.
     if (reqLen > 0) {
       mod.HEAPU8.set(reqBytes, reqPtr);
@@ -90,6 +97,7 @@ export async function renderPdfWasm(
     // Lambda warm invocations can recover cleanly with a fresh Wasm instance.
     if (err instanceof WebAssembly.RuntimeError) {
       cachedModulePromise = null;
+      needsFreshInstance = true;
     }
     throw err;
   } finally {

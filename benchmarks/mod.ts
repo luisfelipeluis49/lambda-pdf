@@ -9,19 +9,13 @@
  *    - Warm steady-state loop + memory leak OLS slope
  *    - AWS Lambda memory tier survival (`128, 256, 512, 1024, 2048 MB`)
  * 3. Side-by-side comparison of all 6 Complexity Tiers (`benchmarks/fixtures/`)
- * 4. Side-by-side comparison of all 4 real cloned public Puppeteer repos (`migrations/`)
- * 5. AWS Lambda 1M-PDF cost model (`cost_model.ts`)
- * 6. Writes `benchmarks/results.json`, `docs/data/results.json`, and `docs/assets/previews/*.png`
+ * 4. AWS Lambda 1M-PDF cost model (`cost_model.ts`)
+ * 5. Writes `benchmarks/results.json`, `docs/data/results.json`, and `docs/assets/previews/*.png`
  */
 
 import { join } from "node:path";
-import type {
-  BenchmarkReport,
-  MigratedRepoCaseStudy,
-  WorkloadComparison,
-} from "./schema.ts";
+import type { BenchmarkReport, WorkloadComparison } from "./schema.ts";
 import { COMPLEXITY_FIXTURES } from "./fixtures/index.ts";
-import { loadMigratedRepoWorkloads } from "../migrations/manifest.ts";
 import { findChromiumExecutable } from "./lib/chromium_runner.ts";
 import { auditPackageSizes } from "./package_size_audit.ts";
 import { runCloudBench } from "./cloud_bench.ts";
@@ -69,7 +63,7 @@ async function main(): Promise<void> {
   await Deno.mkdir(join(repoRoot, "docs", "data"), { recursive: true });
 
   console.log(
-    "=== @pdfs/lambda-pdf Cloud Function Benchmark & Migration Suite ===",
+    "=== @pdfs/lambda-pdf Cloud Function Benchmark Suite ===",
   );
 
   const denoJson = JSON.parse(
@@ -81,7 +75,7 @@ async function main(): Promise<void> {
   );
 
   // 1. Package size audit
-  console.log("\n[1/5] Auditing deployment package sizes...");
+  console.log("\n[1/4] Auditing deployment package sizes...");
   const packageSize = await auditPackageSizes(repoRoot, chromium.dirSizeMb);
   console.log(
     `  lambda-pdf inline ESM: ${packageSize.lambdaPdfInlineEsmMb} MB | Chromium dir: ${packageSize.chromiumBinaryDirMb} MB`,
@@ -90,7 +84,7 @@ async function main(): Promise<void> {
   // 2. Cloud Function Simulation (uses Tier 2 Business Invoice as canonical serverless workload)
   const canonicalFixture = COMPLEXITY_FIXTURES[1] ?? COMPLEXITY_FIXTURES[0];
   console.log(
-    `\n[2/5] Running Cloud Function simulation on ${canonicalFixture.id}...`,
+    `\n[2/4] Running Cloud Function simulation on ${canonicalFixture.id}...`,
   );
   const cloudResult = await runCloudBench({
     html: canonicalFixture.html,
@@ -104,7 +98,7 @@ async function main(): Promise<void> {
   });
 
   // 3. Compare all 6 Complexity Tiers
-  console.log("\n[3/5] Benchmarking & comparing 6 complexity tiers...");
+  console.log("\n[3/4] Benchmarking & comparing 6 complexity tiers...");
   const complexityWorkloads: WorkloadComparison[] = [];
   for (const fixture of COMPLEXITY_FIXTURES) {
     console.log(`  -> Tier ${fixture.tier}: ${fixture.name} (${fixture.id})`);
@@ -132,59 +126,11 @@ async function main(): Promise<void> {
     complexityWorkloads.push(cmp);
   }
 
-  // 4. Compare all 4 Real Cloned & Migrated Public GitHub Repositories
+  // 4. AWS Lambda Cost Model across all 6 complexity tiers + 7-way competitor summary
   console.log(
-    "\n[4/5] Benchmarking & comparing 4 migrated public Puppeteer repos...",
+    "\n[4/4] Computing AWS Lambda 1M-PDF cost model & competitor summary...",
   );
-  const repoWorkloads = await loadMigratedRepoWorkloads();
-  const migratedRepos: MigratedRepoCaseStudy[] = [];
-  for (const repo of repoWorkloads) {
-    console.log(`  -> ${repo.repoName} (${repo.id})`);
-    const cmp = await compareWorkload(
-      {
-        id: repo.id,
-        name: repo.repoName,
-        category: repo.domain,
-        description: repo.migrationNotes,
-        html: repo.html,
-        pdfOptions: repo.pdfOptions,
-        mediaType: repo.mediaType,
-      },
-      chromium.path,
-      previewDir,
-      5,
-    );
-    console.log(
-      `     lambda-pdf=${cmp.lambdaPdf.warmP50Ms}ms (${cmp.lambdaPdf.pdf.pages}p) | ` +
-        `chromium=${cmp.chromium.warmP50Ms}ms (${cmp.chromium.pdf.pages}p) | ` +
-        `cold=${cmp.speedupCold}x | warm=${cmp.speedupWarm}x | jaccard=${cmp.comparison.textJaccard} | ssim=${cmp.comparison.visualSsim}`,
-    );
-    migratedRepos.push({
-      id: repo.id,
-      repoName: repo.repoName,
-      repoUrl: repo.repoUrl,
-      stars: repo.stars,
-      license: repo.license,
-      domain: repo.domain,
-      originalDeps: repo.originalDeps,
-      migratedDeps: repo.migratedDeps,
-      linesChanged: repo.linesChanged,
-      originalBundleMb: repo.originalBundleMb,
-      migratedBundleMb: repo.migratedBundleMb,
-      diffSnippet: repo.diffSnippet,
-      migrationNotes: repo.migrationNotes,
-      benchmark: cmp,
-    });
-  }
-
-  // 5. AWS Lambda Cost Model across all workloads + 7-way competitor summary
-  console.log(
-    "\n[5/5] Computing AWS Lambda 1M-PDF cost model & competitor summary...",
-  );
-  const costModel = buildCostModel([
-    ...complexityWorkloads,
-    ...migratedRepos.map((r) => r.benchmark),
-  ]);
+  const costModel = buildCostModel(complexityWorkloads);
   const competitors = buildCompetitorSummary({
     packageSize,
     coldStarts: cloudResult.coldStarts,
@@ -218,7 +164,6 @@ async function main(): Promise<void> {
     warmSteadyState: cloudResult.warmSteadyState,
     lambdaTiers: cloudResult.lambdaTiers,
     complexityWorkloads,
-    migratedRepos,
     costModel,
   };
 

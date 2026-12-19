@@ -188,10 +188,7 @@ function lambdaCost(p, P) {
 }
 
 function allWorkloads(report) {
-  return [
-    ...report.complexityWorkloads,
-    ...report.migratedRepos.map((r) => ({ ...r.benchmark, repo: r })),
-  ];
+  return [...report.complexityWorkloads];
 }
 
 function findCompetitor(report, id) {
@@ -351,7 +348,6 @@ function buildFacts(r) {
   if (maxCold) f["max.speedupCold"] = maxCold.speedupCold;
   f["count.workloads"] = all.length;
   f["count.tiers"] = r.complexityWorkloads.length;
-  f["count.repos"] = r.migratedRepos.length;
   f["count.previews"] = all.length * 3;
   f["count.wins.warm"] = all.filter((w) => w.speedupWarm > 1).length;
   for (const c of r.costModel) {
@@ -1130,45 +1126,6 @@ function renderDiffHtml(diffText) {
   }).join("\n");
 }
 
-function renderCases(report) {
-  const el = document.getElementById("cases");
-  if (!el) return;
-  el.innerHTML = report.migratedRepos.map((r, i) => {
-    const b = r.benchmark;
-    const warmWin = b.speedupWarm >= 1;
-    const coldWin = b.speedupCold >= 1;
-    const codeId = `case-diff-${i}`;
-    return `<article class="case" id="case-${escHtml(r.id)}">
-      <div class="case-head">
-        <div><h3><a href="${escHtml(safeUrl(r.repoUrl))}" target="_blank" rel="noopener noreferrer">${escHtml(r.repoName)}</a></h3>
-        <div class="case-domain">${escHtml(r.domain)}</div></div>
-        <div class="case-badges">
-          <span class="badge">★ ${fmtInt(r.stars)}</span>
-          <span class="badge">${escHtml(r.license)}</span>
-          <span class="badge">${fmtInt(r.linesChanged)} lines changed</span>
-        </div>
-      </div>
-      <div class="case-body">
-        <div class="case-info">
-          <div class="cmp-stats">
-            <div class="cmp-stat"><div class="k">Warm p50</div><div class="v ${warmWin ? "win" : ""}">${fmtNum(b.lambdaPdf.warmP50Ms, 1)} vs ${fmtNum(b.chromium.warmP50Ms, 1)} ms</div></div>
-            <div class="cmp-stat"><div class="k">Warm result</div><div class="v ${warmWin ? "win" : ""}">${warmWin ? `${fmtX(b.speedupWarm)} faster` : `Puppeteer ${fmtX(1 / b.speedupWarm)} faster`}</div></div>
-            <div class="cmp-stat"><div class="k">Cold start</div><div class="v ${coldWin ? "win" : ""}">${coldWin ? `${fmtX(b.speedupCold)} faster` : `${fmtX(1 / b.speedupCold)} slower`}</div></div>
-            <div class="cmp-stat"><div class="k">Bundle</div><div class="v win">${fmtNum(r.originalBundleMb, 0)} → ${fmtNum(r.migratedBundleMb, 2)} MB</div></div>
-          </div>
-          <div class="case-deps">
-            <div><span class="lbl">Before</span>${r.originalDeps.map((d) => `<span class="dep del">${escHtml(d)}</span>`).join(" ")}</div>
-            <div><span class="lbl">After</span>${r.migratedDeps.map((d) => `<span class="dep ${d === "@pdfs/lambda-pdf" ? "add" : ""}">${escHtml(d)}</span>`).join(" ")}</div>
-          </div>
-          <p>${escHtml(r.migrationNotes)}</p>
-          <p class="tbl-note">Text Jaccard ${fmtNum(b.comparison.textJaccard, 3)}, visual SSIM ${fmtNum(b.comparison.visualSsim, 3)}, ${b.lambdaPdf.pdf.pages} / ${b.chromium.pdf.pages} pages.</p>
-        </div>
-        <div class="case-diff"><div class="code-card"><div class="code-card-header"><span>migration diff</span><button class="copy-btn" type="button" data-copy-target="${codeId}">Copy</button></div><pre><code id="${codeId}">${renderDiffHtml(r.diffSnippet)}</code></pre></div></div>
-      </div>
-    </article>`;
-  }).join("");
-}
-
 /* ------------------------------------------------------------------------ */
 /* Calculator                                                               */
 /* ------------------------------------------------------------------------ */
@@ -1207,8 +1164,8 @@ function setupCalculator(root, report) {
 
   const sel = q('[data-c="workload"]');
   if (sel) {
-    const opt = (w) => `<option value="${escHtml(w.id)}">${escHtml(w.repo ? w.repo.repoName : `Tier ${w.tier}: ${w.name}`)}</option>`;
-    sel.innerHTML = `<optgroup label="Complexity tiers">${report.complexityWorkloads.map(opt).join("")}</optgroup><optgroup label="Migrated public repos">${allWorkloads(report).filter((w) => w.repo).map(opt).join("")}</optgroup>`;
+    const opt = (w) => `<option value="${escHtml(w.id)}">${escHtml(`Tier ${w.tier}: ${w.name}`)}</option>`;
+    sel.innerHTML = report.complexityWorkloads.map(opt).join("");
     sel.value = s.workloadId;
     sel.addEventListener("change", () => { s.workloadId = sel.value; update(); });
   }
@@ -1371,8 +1328,8 @@ function setupComparator(root, report) {
   const metaEl = root.querySelector("[data-cmp-meta]");
   const gridEl = root.querySelector("[data-cmp-grid]");
 
-  const filtered = () => list.filter((w) => st.filter === "all" || (st.filter === "repos" ? !!w.repo : !w.repo));
-  const short = (w) => (w.repo ? w.repo.repoName.split("/")[0] : `T${w.tier} ${w.name.split(" ").slice(0, 2).join(" ")}`);
+  const filtered = () => list;
+  const short = (w) => `T${w.tier} ${w.name.split(" ").slice(0, 2).join(" ")}`;
 
   function renderPills() {
     const items = filtered();
@@ -1387,7 +1344,7 @@ function setupComparator(root, report) {
     const w = list.find((x) => x.id === st.id);
     const warmWin = w.speedupWarm >= 1;
     const coldWin = w.speedupCold >= 1;
-    const title = w.repo ? w.repo.repoName : `Tier ${w.tier}: ${w.name}`;
+    const title = `Tier ${w.tier}: ${w.name}`;
     metaEl.innerHTML = `<h3>${escHtml(title)}</h3><p>${escHtml(w.description)}</p>
       <div class="cmp-stats">
         <div class="cmp-stat"><div class="k">Warm p50, λ / P</div><div class="v ${warmWin ? "win" : ""}">${fmtNum(w.lambdaPdf.warmP50Ms, 1)} / ${fmtNum(w.chromium.warmP50Ms, 1)} ms</div></div>
@@ -1603,7 +1560,6 @@ function hydrate(report) {
   applyBindings();
 
   const tiers = report.complexityWorkloads;
-  const repos = allWorkloads(report).filter((w) => w.repo);
 
   registerChart(document.getElementById("chart-economics"), (w) => chartEconomics(report, w));
   registerChart(document.getElementById("chart-package"), (w) => chartPackage(report, w));
@@ -1612,8 +1568,6 @@ function hydrate(report) {
   registerChart(document.getElementById("chart-sparks"), (w) => renderSparks(report, w));
   const tierChart = document.getElementById("chart-tiers");
   registerChart(tierChart, (w) => chartWorkloads(tiers, tierChart.dataset.metric || "warm", w));
-  const repoChart = document.getElementById("chart-repos");
-  registerChart(repoChart, (w) => chartWorkloads(repos, repoChart.dataset.metric || "warm", w));
   setupMetricToggles(report);
 
   renderCompetitorTable(report, document.getElementById("tbl-economics"), "economics");
@@ -1623,8 +1577,6 @@ function hydrate(report) {
   renderWarmTable(report);
   renderTierMatrix(report);
   renderWorkloadTable(tiers, document.getElementById("tbl-tiers"));
-  renderWorkloadTable(repos, document.getElementById("tbl-repos"));
-  renderCases(report);
 
   document.querySelectorAll("[data-calc]").forEach((root) => setupCalculator(root, report));
   document.querySelectorAll("[data-comparator]").forEach((root) => setupComparator(root, report));

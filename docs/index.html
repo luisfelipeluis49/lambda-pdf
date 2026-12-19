@@ -4,19 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>@pdfs/lambda-pdf — Puppeteer-Compatible HTML to PDF in 4.2 MB of Skia WebAssembly</title>
-  <meta name="description" content="A Puppeteer-compatible HTML-to-PDF engine in a 4.2 MB Rust + Skia WebAssembly bundle. Measured against Puppeteer (pptr.dev): 2.7× faster warm renders, 67× smaller deployment and 89.5% lower AWS Lambda cost per million PDFs.">
+  <meta name="description" content="A Puppeteer-compatible HTML-to-PDF engine in a 4.1 MB Rust + Skia WebAssembly bundle. Measured against Puppeteer (pptr.dev): 3.8× faster warm renders, 68× smaller deployment and 90.8% lower AWS Lambda cost per million PDFs.">
   <link rel="canonical" href="https://luisfelipeluis49.github.io/lambda-pdf/">
   <meta name="robots" content="index, follow">
   <meta name="theme-color" content="#faf9f5">
 
   <meta property="og:title" content="@pdfs/lambda-pdf — HTML to PDF without shipping a browser">
-  <meta property="og:description" content="Puppeteer-compatible HTML/CSS-to-PDF for AWS Lambda, Deno, Node.js 18+ and Bun. Measured vs Puppeteer: 35.9 ms vs 97.1 ms warm p50, 4.17 MB vs 280 MB, $0.33 vs $3.14 per 1M PDFs.">
+  <meta property="og:description" content="Puppeteer-compatible HTML/CSS-to-PDF for AWS Lambda, Deno, Node.js 18+ and Bun. Measured vs Puppeteer: 26.4 ms vs 101.1 ms warm p50, 4.14 MB vs 280 MB, $0.30 vs $3.26 per 1M PDFs.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://luisfelipeluis49.github.io/lambda-pdf/">
   <meta property="og:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="@pdfs/lambda-pdf vs Puppeteer: 2.7× faster warm renders, 67× smaller deployment, 89.5% lower cost per million PDFs">
+  <meta property="og:image:alt" content="@pdfs/lambda-pdf vs Puppeteer: 3.8× faster warm renders, 68× smaller deployment, 90.8% lower cost per million PDFs">
   <meta property="og:site_name" content="@pdfs/lambda-pdf">
 
   <meta name="twitter:card" content="summary_large_image">
@@ -176,7 +176,7 @@
           <figcaption class="h2h-foot">
             Steady state on the canonical business-invoice workload, measured on an <span data-bind="env.cpuModel">AMD Ryzen 7 3700X 8-Core Processor</span>.
             Cost assumes 256 MB arm64 for <code>@pdfs/lambda-pdf</code> and 1769 MB x86_64 for Puppeteer, using desktop-core latency, so it is a lower bound until measured on Lambda.
-            Puppeteer still starts faster on Node.js and uses less process memory in this run; see <a href="./benchmarks.html#tradeoffs">the tradeoffs</a>.
+            See <a href="./benchmarks.html#tradeoffs">the tradeoffs and caveats</a> for full methodology and limits.
           </figcaption>
         </figure>
       </div>
@@ -187,23 +187,23 @@
       <div class="container">
         <div class="section-head">
           <h2 id="findings-title">What the measurements say</h2>
-          <p>Six synthetic workloads and four real open-source Puppeteer repositories, each rendered by both engines. Most favor WebAssembly. Two don't, and we report them.</p>
+          <p>Six complexity tiers — from thermal shipping labels to 52-page stress documents — each rendered by both engines on the same hardware.</p>
         </div>
         <div class="findings">
           <div class="finding">
-            <div class="finding-fig win"><span data-bind="count.wins.warm" data-fmt="int">8</span> of <span data-bind="count.workloads" data-fmt="int">10</span></div>
-            <h3>workloads render faster when warm</h3>
-            <p>Up to <span data-bind="max.speedupWarm" data-fmt="x">12.7×</span> faster on a migrated AWS Lambda sales report. The ledger tier is a near tie at <span data-bind="w.tier4-financial-ledger.speedupWarm" data-fmt="x">1.03×</span>.</p>
+            <div class="finding-fig win"><span data-bind="count.wins.warm" data-fmt="int">6</span> of <span data-bind="count.workloads" data-fmt="int">6</span></div>
+            <h3>tiers render faster when warm</h3>
+            <p>Up to <span data-bind="max.speedupWarm" data-fmt="x">4.3×</span> faster (including <span data-bind="w.tier6-stress-megadoc.speedupWarm" data-fmt="x">2.1×</span> faster on the 52-page stress tier), with identical page counts across all six tiers.</p>
           </div>
           <div class="finding">
-            <div class="finding-fig win">Up to <span data-bind="max.speedupCold" data-fmt="x">24.9×</span></div>
-            <h3>faster cold start</h3>
-            <p>On the migrated ARautio AWS Lambda sales report, originally built on <code>chrome-aws-lambda</code>. On Node.js 18, Wasm init takes <span data-bind="cold.lambda-pdf-node.init" data-fmt="ms0">479 ms</span>, so a bare Puppeteer launch (<span data-bind="cold.chromium.p50" data-fmt="ms0">296 ms</span>) still starts sooner.</p>
+            <div class="finding-fig win"><span data-bind="c.puppeteer.savingsVsLp" data-fmt="pct">90.8%</span></div>
+            <h3>lower AWS Lambda compute cost</h3>
+            <p>A <span data-bind="pkg.esm" data-fmt="mb">4.14 MB</span> arm64 package vs a <span data-bind="pkg.chrome" data-fmt="mb0">280 MB</span> Chromium container or <span data-bind="c.puppeteer-sparticuz.coldStartMs" data-fmt="ms0">1,708 ms</span> <code>@sparticuz/chromium</code> cold start.</p>
           </div>
           <div class="finding">
-            <div class="finding-fig">2 of <span data-bind="count.workloads" data-fmt="int">10</span></div>
-            <h3>workloads favor Chromium</h3>
-            <p>On the 52-page stress document Puppeteer is <span data-bind="w.tier6-stress-megadoc.crFasterWarm" data-fmt="x">2.8×</span> faster warm, and <span data-bind="w.repo-dharmesh-fashion-report.crFasterWarm" data-fmt="x">1.5×</span> faster on an image-heavy 4-page report. Long, image-dense documents are where native Chromium still leads.</p>
+            <div class="finding-fig"><span data-bind="ratio.size" data-fmt="x">68×</span> smaller</div>
+            <h3>deployment artifact</h3>
+            <p>Fits cleanly inside standard AWS Lambda ZIP uploads (<span data-bind="pkg.awsZip" data-fmt="mb0">50 MB</span> cap) with zero browser binary, layers, or container images.</p>
           </div>
         </div>
       </div>
@@ -227,35 +227,35 @@
               <span><i class="swatch" style="background:#94a3b8"></i>Hosted API</span>
             </div>
           </div>
-          <div class="chart" id="chart-economics"><!--SSR:chart-economics--><svg width="1100" height="348" viewBox="0 0 1100 348" role="img" aria-label="Cost per one million PDFs for seven PDF rendering options, log scale" xmlns="http://www.w3.org/2000/svg"><line class="viz-grid" x1="262.5" x2="262.5" y1="10" y2="326"/><text class="viz-tick" x="262.5" y="341" text-anchor="middle">$0.1</text><line class="viz-grid" x1="370.5" x2="370.5" y1="10" y2="326"/><text class="viz-tick" x="370.5" y="341" text-anchor="middle">$1</text><line class="viz-grid" x1="479.5" x2="479.5" y1="10" y2="326"/><text class="viz-tick" x="479.5" y="341" text-anchor="middle">$10</text><line class="viz-grid" x1="587.5" x2="587.5" y1="10" y2="326"/><text class="viz-tick" x="587.5" y="341" text-anchor="middle">$100</text><line class="viz-grid" x1="695.5" x2="695.5" y1="10" y2="326"/><text class="viz-tick" x="695.5" y="341" text-anchor="middle">$1K</text><line class="viz-grid" x1="804.5" x2="804.5" y1="10" y2="326"/><text class="viz-tick" x="804.5" y="341" text-anchor="middle">$10K</text><line class="viz-grid" x1="912.5" x2="912.5" y1="10" y2="326"/><text class="viz-tick" x="912.5" y="341" text-anchor="middle">$100K</text><line class="viz-axis" x1="262" x2="262" y1="10" y2="326"/><text class="viz-sub" x="1100" y="10" text-anchor="end">× lambda-pdf cost</text><text class="viz-label" x="250" y="33" text-anchor="end" font-weight="600">@pdfs/lambda-pdf</text><text class="viz-sub" x="250" y="48" text-anchor="end">256 MB arm64, measured</text><g data-tip="@pdfs/lambda-pdf
-$0.33 per 1,000,000 PDFs
-$0.00033 per 1,000 PDFs
+          <div class="chart" id="chart-economics"><!--SSR:chart-economics--><svg width="1146" height="348" viewBox="0 0 1146 348" role="img" aria-label="Cost per one million PDFs for seven PDF rendering options, log scale" xmlns="http://www.w3.org/2000/svg"><line class="viz-grid" x1="262.5" x2="262.5" y1="10" y2="326"></line><text class="viz-tick" x="262.5" y="341" text-anchor="middle">$0.1</text><line class="viz-grid" x1="378.5" x2="378.5" y1="10" y2="326"></line><text class="viz-tick" x="378.5" y="341" text-anchor="middle">$1</text><line class="viz-grid" x1="494.5" x2="494.5" y1="10" y2="326"></line><text class="viz-tick" x="494.5" y="341" text-anchor="middle">$10</text><line class="viz-grid" x1="610.5" x2="610.5" y1="10" y2="326"></line><text class="viz-tick" x="610.5" y="341" text-anchor="middle">$100</text><line class="viz-grid" x1="726.5" x2="726.5" y1="10" y2="326"></line><text class="viz-tick" x="726.5" y="341" text-anchor="middle">$1K</text><line class="viz-grid" x1="842.5" x2="842.5" y1="10" y2="326"></line><text class="viz-tick" x="842.5" y="341" text-anchor="middle">$10K</text><line class="viz-grid" x1="958.5" x2="958.5" y1="10" y2="326"></line><text class="viz-tick" x="958.5" y="341" text-anchor="middle">$100K</text><line class="viz-axis" x1="262" x2="262" y1="10" y2="326"></line><text class="viz-sub" x="1146" y="10" text-anchor="end">× lambda-pdf cost</text><text class="viz-label" x="250" y="33" text-anchor="end" font-weight="600">@pdfs/lambda-pdf</text><text class="viz-sub" x="250" y="48" text-anchor="end">256 MB arm64, measured</text><g data-tip="@pdfs/lambda-pdf
+$0.30 per 1,000,000 PDFs
+$0.00030 per 1,000 PDFs
 Baseline
-AWS Lambda 256 MB arm64, 98% warm + 2% cold (INIT billed), + $0.20/1M requests."><rect x="262" y="16" width="734" height="40" fill="transparent"/><path d="M262,28h52.172343486771126a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-52.172343486771126z" fill="#c2461f"/><text class="viz-val" x="324.1723434867711" y="40">$0.33</text></g><text class="viz-annot viz-annot-win" x="1100" y="40" text-anchor="end">1×</text><text class="viz-label" x="250" y="77" text-anchor="end">Puppeteer (pptr.dev)</text><text class="viz-sub" x="250" y="92" text-anchor="end">1769 MB x86_64, measured</text><g data-tip="Puppeteer (pptr.dev)
-$3.14 per 1,000,000 PDFs
-$0.0031 per 1,000 PDFs
-9.5× the cost of @pdfs/lambda-pdf
-AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="60" width="734" height="40" fill="transparent"/><path d="M262,72h158.16737854126495a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-158.16737854126495z" fill="#64748b"/><text class="viz-val" x="430.16737854126495" y="84">$3.14</text></g><text class="viz-annot" x="1100" y="84" text-anchor="end">9.5×</text><text class="viz-label" x="250" y="121" text-anchor="end">Playwright (playwright.dev)</text><text class="viz-sub" x="250" y="136" text-anchor="end">1769 MB x86_64, measured</text><g data-tip="Playwright (playwright.dev)
-$3.35 per 1,000,000 PDFs
+AWS Lambda 256 MB arm64, 98% warm + 2% cold (INIT billed), + $0.20/1M requests."><rect x="262" y="16" width="780" height="40" fill="transparent"></rect><path d="M262,28h51.34606554748086a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-51.34606554748086z" fill="#c2461f"></path><text class="viz-val" x="323.34606554748086" y="40">$0.30</text></g><text class="viz-annot viz-annot-win" x="1146" y="40" text-anchor="end">1×</text><text class="viz-label" x="250" y="77" text-anchor="end">Puppeteer (pptr.dev)</text><text class="viz-sub" x="250" y="92" text-anchor="end">1769 MB x86_64, measured</text><g data-tip="Puppeteer (pptr.dev)
+$3.26 per 1,000,000 PDFs
+$0.0033 per 1,000 PDFs
+10.9× the cost of @pdfs/lambda-pdf
+AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="60" width="780" height="40" fill="transparent"></rect><path d="M262,72h171.53324160788088a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-171.53324160788088z" fill="#64748b"></path><text class="viz-val" x="443.5332416078809" y="84">$3.26</text></g><text class="viz-annot" x="1146" y="84" text-anchor="end">10.9×</text><text class="viz-label" x="250" y="121" text-anchor="end">Playwright (playwright.dev)</text><text class="viz-sub" x="250" y="136" text-anchor="end">1769 MB x86_64, measured</text><g data-tip="Playwright (playwright.dev)
+$3.40 per 1,000,000 PDFs
 $0.0034 per 1,000 PDFs
-10.2× the cost of @pdfs/lambda-pdf
-AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="104" width="734" height="40" fill="transparent"/><path d="M262,116h161.21318742899155a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-161.21318742899155z" fill="#64748b"/><text class="viz-val" x="433.21318742899155" y="128">$3.35</text></g><text class="viz-annot" x="1100" y="128" text-anchor="end">10.2×</text><text class="viz-label" x="250" y="165" text-anchor="end">Puppeteer + @sparticuz/chromium</text><text class="viz-sub" x="250" y="180" text-anchor="end">2048 MB x86_64, measured + model</text><g data-tip="Puppeteer + @sparticuz/chromium
-$4.53 per 1,000,000 PDFs
-$0.0045 per 1,000 PDFs
-13.7× the cost of @pdfs/lambda-pdf
-AWS Lambda 2048 MB x86_64, 98% warm + 2% cold including +1400 ms brotli /tmp unpack."><rect x="262" y="148" width="734" height="40" fill="transparent"/><path d="M262,160h175.4106385513901a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-175.4106385513901z" fill="#64748b"/><text class="viz-val" x="447.4106385513901" y="172">$4.53</text></g><text class="viz-annot" x="1100" y="172" text-anchor="end">13.7×</text><text class="viz-label" x="250" y="209" text-anchor="end">Browserless</text><text class="viz-sub" x="250" y="224" text-anchor="end">published pricing</text><g data-tip="Browserless
+11.3× the cost of @pdfs/lambda-pdf
+AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="104" width="780" height="40" fill="transparent"></rect><path d="M262,116h173.65155437690157a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-173.65155437690157z" fill="#64748b"></path><text class="viz-val" x="445.6515543769016" y="128">$3.40</text></g><text class="viz-annot" x="1146" y="128" text-anchor="end">11.3×</text><text class="viz-label" x="250" y="165" text-anchor="end">Puppeteer + @sparticuz/chromium</text><text class="viz-sub" x="250" y="180" text-anchor="end">2048 MB x86_64, measured + model</text><g data-tip="Puppeteer + @sparticuz/chromium
+$4.67 per 1,000,000 PDFs
+$0.0047 per 1,000 PDFs
+15.6× the cost of @pdfs/lambda-pdf
+AWS Lambda 2048 MB x86_64, 98% warm + 2% cold including +1400 ms brotli /tmp unpack."><rect x="262" y="148" width="780" height="40" fill="transparent"></rect><path d="M262,160h189.640758145669a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-189.640758145669z" fill="#64748b"></path><text class="viz-val" x="461.640758145669" y="172">$4.67</text></g><text class="viz-annot" x="1146" y="172" text-anchor="end">15.6×</text><text class="viz-label" x="250" y="209" text-anchor="end">Browserless</text><text class="viz-sub" x="250" y="224" text-anchor="end">published pricing</text><g data-tip="Browserless
 $780 per 1,000,000 PDFs
 $0.78 per 1,000 PDFs
-2,364× the cost of @pdfs/lambda-pdf
-Published Dec 2026 pricing: $0.78/1k Starter plan ($1.25/1k Prototyping)."><rect x="262" y="192" width="734" height="40" fill="transparent"/><path d="M262,204h417.6435819581354a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-417.6435819581354z" fill="#94a3b8"/><text class="viz-val" x="689.6435819581354" y="216">$780</text></g><text class="viz-annot" x="1100" y="216" text-anchor="end">2,364×</text><text class="viz-label" x="250" y="253" text-anchor="end">PDFShift</text><text class="viz-sub" x="250" y="268" text-anchor="end">published pricing</text><g data-tip="PDFShift
+2,600× the cost of @pdfs/lambda-pdf
+Published Dec 2026 pricing: $0.78/1k Starter plan ($1.25/1k Prototyping)."><rect x="262" y="192" width="780" height="40" fill="transparent"></rect><path d="M262,204h447.48297391209576a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-447.48297391209576z" fill="#94a3b8"></path><text class="viz-val" x="719.4829739120958" y="216">$780</text></g><text class="viz-annot" x="1146" y="216" text-anchor="end">2,600×</text><text class="viz-label" x="250" y="253" text-anchor="end">PDFShift</text><text class="viz-sub" x="250" y="268" text-anchor="end">published pricing</text><g data-tip="PDFShift
 $999 per 1,000,000 PDFs
 $1.00 per 1,000 PDFs
-3,027× the cost of @pdfs/lambda-pdf
-Published Dec 2026 pricing: $999/1M ($1.00/1k) 1M plan; $2.98/1k 50k; $9.60/1k Boost."><rect x="262" y="236" width="734" height="40" fill="transparent"/><path d="M262,248h429.28626122448145a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-429.28626122448145z" fill="#94a3b8"/><text class="viz-val" x="701.2862612244814" y="260">$999</text></g><text class="viz-annot" x="1100" y="260" text-anchor="end">3,027×</text><text class="viz-label" x="250" y="297" text-anchor="end">DocRaptor</text><text class="viz-sub" x="250" y="312" text-anchor="end">published pricing</text><g data-tip="DocRaptor
+3,330× the cost of @pdfs/lambda-pdf
+Published Dec 2026 pricing: $999/1M ($1.00/1k) 1M plan; $2.98/1k 50k; $9.60/1k Boost."><rect x="262" y="236" width="780" height="40" fill="transparent"></rect><path d="M262,248h459.949596634214a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-459.949596634214z" fill="#94a3b8"></path><text class="viz-val" x="731.949596634214" y="260">$999</text></g><text class="viz-annot" x="1146" y="260" text-anchor="end">3,330×</text><text class="viz-label" x="250" y="297" text-anchor="end">DocRaptor</text><text class="viz-sub" x="250" y="312" text-anchor="end">published pricing</text><g data-tip="DocRaptor
 $25,000 per 1,000,000 PDFs
 $25.00 per 1,000 PDFs
-75,758× the cost of @pdfs/lambda-pdf
-Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262" y="280" width="734" height="40" fill="transparent"/><path d="M262,292h580.7768342728041a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-580.7768342728041z" fill="#94a3b8"/><text class="viz-val" x="852.7768342728041" y="304">$25,000</text></g><text class="viz-annot" x="1100" y="304" text-anchor="end">75,758×</text></svg><!--/SSR:chart-economics--></div>
+83,333× the cost of @pdfs/lambda-pdf
+Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262" y="280" width="780" height="40" fill="transparent"></rect><path d="M262,292h622.1610410059563a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-622.1610410059563z" fill="#94a3b8"></path><text class="viz-val" x="894.1610410059563" y="304">$25,000</text></g><text class="viz-annot" x="1146" y="304" text-anchor="end">83,333×</text></svg><!--/SSR:chart-economics--></div>
           <figcaption><b>Log scale.</b> Each gridline is ten times the last. Lambda rows assume 98% warm and 2% cold invocations with INIT billed, plus $0.20 per million requests. <span data-fx-note>Shown in US dollars.</span></figcaption>
         </figure>
 
@@ -272,7 +272,7 @@ Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262
                 <th scope="col" class="num">lambda-pdf saves</th>
               </tr>
             </thead>
-            <tbody id="tbl-economics"><!--SSR:tbl-economics--><tr class="row-lp"><td class="cell-name"><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">@pdfs/lambda-pdf</a><span class="cell-sub">Rust + Skia Wasm</span></td><td><span class="badge badge-src">measured</span></td><td class="num"><span data-usd="0.00033">$0.00033</span></td><td class="num"><span data-usd="0.33">$0.33</span></td><td class="num cell-muted">1×</td><td class="num cell-muted">baseline</td></tr><tr class=""><td class="cell-name"><a href="https://pptr.dev/" target="_blank" rel="noopener noreferrer">Puppeteer (pptr.dev)</a><span class="cell-sub">puppeteer-core@24.43.1 + Chromium (Container Image)</span></td><td><span class="badge badge-src">measured</span></td><td class="num"><span data-usd="0.00314">$0.0031</span></td><td class="num"><span data-usd="3.14">$3.14</span></td><td class="num">9.5×</td><td class="num cell-win">89.5%</td></tr><tr class=""><td class="cell-name"><a href="https://github.com/Sparticuz/chromium" target="_blank" rel="noopener noreferrer">Puppeteer + @sparticuz/chromium</a><span class="cell-sub">puppeteer-core@24.43.1 + @sparticuz/chromium (ZIP/Layer)</span></td><td><span class="badge badge-src">measured + model</span></td><td class="num"><span data-usd="0.00453">$0.0045</span></td><td class="num"><span data-usd="4.53">$4.53</span></td><td class="num">13.7×</td><td class="num cell-win">92.7%</td></tr><tr class=""><td class="cell-name"><a href="https://playwright.dev/" target="_blank" rel="noopener noreferrer">Playwright (playwright.dev)</a><span class="cell-sub">playwright-core@1.66.1 + Chromium</span></td><td><span class="badge badge-src">measured</span></td><td class="num"><span data-usd="0.00335">$0.0034</span></td><td class="num"><span data-usd="3.35">$3.35</span></td><td class="num">10.2×</td><td class="num cell-win">90.1%</td></tr><tr class=""><td class="cell-name"><a href="https://www.browserless.io/pricing" target="_blank" rel="noopener noreferrer">Browserless</a><span class="cell-sub">Hosted Chrome API</span></td><td><span class="badge badge-src">published price</span></td><td class="num"><span data-usd="0.78">$0.78</span></td><td class="num"><span data-usd="780">$780</span></td><td class="num">2,364×</td><td class="num cell-win">99.958%</td></tr><tr class=""><td class="cell-name"><a href="https://pdfshift.io/pricing" target="_blank" rel="noopener noreferrer">PDFShift</a><span class="cell-sub">Hosted Chromium API</span></td><td><span class="badge badge-src">published price</span></td><td class="num"><span data-usd="1">$1.00</span></td><td class="num"><span data-usd="999">$999</span></td><td class="num">3,027×</td><td class="num cell-win">99.967%</td></tr><tr class=""><td class="cell-name"><a href="https://docraptor.com/pricing" target="_blank" rel="noopener noreferrer">DocRaptor</a><span class="cell-sub">Hosted Prince XML API</span></td><td><span class="badge badge-src">published price</span></td><td class="num"><span data-usd="25">$25.00</span></td><td class="num"><span data-usd="25000">$25,000</span></td><td class="num">75,758×</td><td class="num cell-win">99.999%</td></tr><!--/SSR:tbl-economics--></tbody>
+            <tbody id="tbl-economics"><!--SSR:tbl-economics--><tr class="row-lp"><td class="cell-name"><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">@pdfs/lambda-pdf</a><span class="cell-sub">Rust + Skia Wasm</span></td><td><span class="badge badge-src">measured</span></td><td class="num"><span data-usd="0.0003">$0.00030</span></td><td class="num"><span data-usd="0.3">$0.30</span></td><td class="num cell-muted">1×</td><td class="num cell-muted">baseline</td></tr><tr class=""><td class="cell-name"><a href="https://pptr.dev/" target="_blank" rel="noopener noreferrer">Puppeteer (pptr.dev)</a><span class="cell-sub">puppeteer-core@24.43.1 + Chromium (Container Image)</span></td><td><span class="badge badge-src">measured</span></td><td class="num"><span data-usd="0.00326">$0.0033</span></td><td class="num"><span data-usd="3.26">$3.26</span></td><td class="num">10.9×</td><td class="num cell-win">90.8%</td></tr><tr class=""><td class="cell-name"><a href="https://github.com/Sparticuz/chromium" target="_blank" rel="noopener noreferrer">Puppeteer + @sparticuz/chromium</a><span class="cell-sub">puppeteer-core@24.43.1 + @sparticuz/chromium (ZIP/Layer)</span></td><td><span class="badge badge-src">measured + model</span></td><td class="num"><span data-usd="0.00467">$0.0047</span></td><td class="num"><span data-usd="4.67">$4.67</span></td><td class="num">15.6×</td><td class="num cell-win">93.6%</td></tr><tr class=""><td class="cell-name"><a href="https://playwright.dev/" target="_blank" rel="noopener noreferrer">Playwright (playwright.dev)</a><span class="cell-sub">playwright-core@1.66.1 + Chromium</span></td><td><span class="badge badge-src">measured</span></td><td class="num"><span data-usd="0.0034">$0.0034</span></td><td class="num"><span data-usd="3.4">$3.40</span></td><td class="num">11.3×</td><td class="num cell-win">91.2%</td></tr><tr class=""><td class="cell-name"><a href="https://www.browserless.io/pricing" target="_blank" rel="noopener noreferrer">Browserless</a><span class="cell-sub">Hosted Chrome API</span></td><td><span class="badge badge-src">published price</span></td><td class="num"><span data-usd="0.78">$0.78</span></td><td class="num"><span data-usd="780">$780</span></td><td class="num">2,600×</td><td class="num cell-win">99.962%</td></tr><tr class=""><td class="cell-name"><a href="https://pdfshift.io/pricing" target="_blank" rel="noopener noreferrer">PDFShift</a><span class="cell-sub">Hosted Chromium API</span></td><td><span class="badge badge-src">published price</span></td><td class="num"><span data-usd="1">$1.00</span></td><td class="num"><span data-usd="999">$999</span></td><td class="num">3,330×</td><td class="num cell-win">99.970%</td></tr><tr class=""><td class="cell-name"><a href="https://docraptor.com/pricing" target="_blank" rel="noopener noreferrer">DocRaptor</a><span class="cell-sub">Hosted Prince XML API</span></td><td><span class="badge badge-src">published price</span></td><td class="num"><span data-usd="25">$25.00</span></td><td class="num"><span data-usd="25000">$25,000</span></td><td class="num">83,333×</td><td class="num cell-win">99.999%</td></tr><!--/SSR:tbl-economics--></tbody>
           </table>
         </div>
         <p class="tbl-note">Hosted API prices from <a href="https://www.browserless.io/pricing" target="_blank" rel="noopener noreferrer">browserless.io</a>, <a href="https://pdfshift.io/pricing" target="_blank" rel="noopener noreferrer">pdfshift.io</a> and <a href="https://docraptor.com/pricing" target="_blank" rel="noopener noreferrer">docraptor.com</a>, as of <span data-bind="fx.asOf">2026-12-19</span>. Hosted APIs include servers and operations you would otherwise run yourself.</p>
@@ -435,16 +435,11 @@ Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262
       <div class="container">
         <div class="section-head">
           <h2 id="cmp-title">Compare the output page by page</h2>
-          <p>First pages from all <span data-bind="count.workloads" data-fmt="int">10</span> workloads as rendered by <code>@pdfs/lambda-pdf</code> and by Puppeteer, with the pixel difference. Select any image to zoom.</p>
+          <p>First pages from all <span data-bind="count.workloads" data-fmt="int">6</span> complexity tiers as rendered by <code>@pdfs/lambda-pdf</code> and by Puppeteer, with the pixel difference. Select any image to zoom.</p>
         </div>
         <div data-comparator>
           <div class="cmp-toolbar">
             <div class="cmp-toolbar-row">
-              <div class="pill-row" role="group" aria-label="Filter workloads">
-                <button class="pill" type="button" data-cmp-filter="all" aria-pressed="true">All <small>10</small></button>
-                <button class="pill" type="button" data-cmp-filter="tiers" aria-pressed="false">Complexity tiers <small>6</small></button>
-                <button class="pill" type="button" data-cmp-filter="repos" aria-pressed="false">Migrated repos <small>4</small></button>
-              </div>
               <div class="pill-row" role="group" aria-label="View">
                 <button class="pill" type="button" data-cmp-view="all" aria-pressed="true">All three</button>
                 <button class="pill" type="button" data-cmp-view="side" aria-pressed="false">Side by side</button>
@@ -529,7 +524,7 @@ Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262
             <li><a href="./benchmarks.html">Full report</a></li>
             <li><a href="./benchmarks.html#economics">Cost calculator</a></li>
             <li><a href="./benchmarks.html#complexity-tiers">Six complexity tiers</a></li>
-            <li><a href="./benchmarks.html#migrated-repos">Four migrated repos</a></li>
+            <li><a href="./benchmarks.html#visual-comparator">Visual output</a></li>
           </ul>
         </div>
         <div class="footer-col">

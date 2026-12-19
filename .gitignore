@@ -15,7 +15,7 @@
 /coverage/
 /benchmarks/.tmp/
 /benchmarks/artifacts/
-/migrations/*/.tmp/
+/migrations/
 
 # Node / tooling caches
 /node_modules/

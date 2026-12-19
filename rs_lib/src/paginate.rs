@@ -161,15 +161,20 @@ pub fn compute_page_slices(
     let mut slices: Vec<PageSlice> = Vec::new();
     let mut cursor_y: f32 = 0.0;
     let max_pages = 2000usize;
+    let mut fb_idx: usize = 0;
+    let mut start_idx: usize = 0;
 
     while slices.len() < max_pages {
         // Check if we're continuing inside a table that has a repeatable `<thead>`.
         let active_header = if cursor_y > 0.5 {
-            table_headers.iter().find(|th| {
-                cursor_y >= th.thead_top + th.thead_height - 0.5
-                    && cursor_y < th.table_bottom - 0.5
-                    && th.thead_height < page_h * 0.5
-            }).cloned()
+            table_headers
+                .iter()
+                .find(|th| {
+                    cursor_y >= th.thead_top + th.thead_height - 0.5
+                        && cursor_y < th.table_bottom - 0.5
+                        && th.thead_height < page_h * 0.5
+                })
+                .cloned()
         } else {
             None
         };
@@ -178,25 +183,29 @@ pub fn compute_page_slices(
         let usable_h = (page_h - header_h).max(1.0);
         let mut proposed_end = cursor_y + usable_h;
 
+        // Advance monotonic cursors past `cursor_y + 0.5`.
+        while fb_idx < forced_breaks.len() && forced_breaks[fb_idx] <= cursor_y + 0.5 {
+            fb_idx += 1;
+        }
+        while start_idx < atomics.len() && atomics[start_idx].y_top <= cursor_y + 0.5 {
+            start_idx += 1;
+        }
+
         // 1. Honor the earliest forced break strictly inside (cursor_y, proposed_end].
-        if let Some(&fb) = forced_breaks
-            .iter()
-            .find(|&&y| y > cursor_y + 0.5 && y <= proposed_end + 0.5)
-        {
-            proposed_end = fb;
+        if fb_idx < forced_breaks.len() && forced_breaks[fb_idx] <= proposed_end + 0.5 {
+            proposed_end = forced_breaks[fb_idx];
         } else if proposed_end < total_content_height - 0.5 {
             // 2. Avoid slicing any atomic item (line, table row, image, break-inside: avoid block)
             //    that straddles `proposed_end`.
             //    Iterate to settle if pulling `proposed_end` up crosses another atomic span.
             for _ in 0..4 {
                 let mut pulled = proposed_end;
-                for item in &atomics {
+                for item in &atomics[start_idx..] {
+                    if item.y_top >= pulled - 0.25 {
+                        break;
+                    }
                     let span_h = item.y_bottom - item.y_top;
-                    if item.y_top < pulled - 0.25
-                        && item.y_bottom > pulled + 0.25
-                        && item.y_top > cursor_y + 0.5
-                        && span_h <= usable_h
-                    {
+                    if item.y_bottom > pulled + 0.25 && span_h <= usable_h {
                         pulled = pulled.min(item.y_top);
                     }
                 }

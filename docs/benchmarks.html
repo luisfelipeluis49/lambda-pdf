@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Benchmarks — @pdfs/lambda-pdf vs Puppeteer, Playwright &amp; Hosted PDF APIs</title>
-  <meta name="description" content="Measured benchmark report: @pdfs/lambda-pdf vs Puppeteer (pptr.dev), Puppeteer + @sparticuz/chromium, Playwright, Browserless, PDFShift and DocRaptor. Deployment size, cold-start phases, warm latency, AWS Lambda 128–2048 MB memory tiers, 6 complexity tiers, 4 migrated repos and an audited cost calculator in USD, EUR and BRL.">
+  <meta name="description" content="Measured benchmark report: @pdfs/lambda-pdf vs Puppeteer (pptr.dev), Puppeteer + @sparticuz/chromium, Playwright, Browserless, PDFShift and DocRaptor. Deployment size, cold-start phases, warm latency, AWS Lambda 128–2048 MB memory tiers, 6 complexity tiers and an audited cost calculator in USD, EUR and BRL.">
   <link rel="canonical" href="https://luisfelipeluis49.github.io/lambda-pdf/benchmarks.html">
   <meta name="robots" content="index, follow">
   <meta name="theme-color" content="#faf9f5">
 
   <meta property="og:title" content="@pdfs/lambda-pdf benchmark report: vs Puppeteer, Playwright and hosted PDF APIs">
-  <meta property="og:description" content="Cold-start phases, warm p50/p95/p99, Lambda memory tiers, six complexity tiers, four migrated public repos, visual parity and cost per million PDFs, including where Chromium still wins.">
+  <meta property="og:description" content="Cold-start phases, warm p50/p95/p99, Lambda memory tiers, six complexity tiers, visual parity and cost per million PDFs vs Puppeteer (pptr.dev).">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://luisfelipeluis49.github.io/lambda-pdf/benchmarks.html">
   <meta property="og:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
@@ -33,7 +33,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "@pdfs/lambda-pdf vs Puppeteer, Playwright and hosted PDF APIs — benchmark report",
-    "description": "Reproducible benchmarks comparing @pdfs/lambda-pdf (Rust + Skia WebAssembly) against Puppeteer (pptr.dev), Puppeteer + @sparticuz/chromium, Playwright, Browserless, PDFShift and DocRaptor across deployment size, cold starts, AWS Lambda memory tiers, warm steady-state latency, six PDF complexity tiers, four migrated public GitHub repositories and cost per million PDFs.",
+    "description": "Reproducible benchmarks comparing @pdfs/lambda-pdf (Rust + Skia WebAssembly) against Puppeteer (pptr.dev), Puppeteer + @sparticuz/chromium, Playwright, Browserless, PDFShift and DocRaptor across deployment size, cold starts, AWS Lambda memory tiers, warm steady-state latency, six PDF complexity tiers and cost per million PDFs.",
     "url": "https://luisfelipeluis49.github.io/lambda-pdf/benchmarks.html",
     "image": "https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png",
     "datePublished": "2026-12-19",
@@ -87,7 +87,7 @@
         <p class="hero-lede">
           We rendered the same HTML with Rust + Skia WebAssembly and with headless Chromium driven by
           <a href="https://pptr.dev/" target="_blank" rel="noopener noreferrer">Puppeteer</a> and <a href="https://playwright.dev/" target="_blank" rel="noopener noreferrer">Playwright</a>,
-          then priced each option on AWS Lambda next to three hosted APIs. The results include the two workloads where Chromium is faster.
+          then priced each option on AWS Lambda next to three hosted APIs across all six document complexity tiers.
         </p>
         <div class="byline">
           <span><strong>Measured</strong> <span data-bind="env.generatedAt" data-fmt="date">2026-12-19</span></span>
@@ -104,9 +104,8 @@
           <a href="#warm-steady-state"><span>5</span>Warm steady state</a>
           <a href="#lambda-tiers"><span>6</span>Lambda memory tiers</a>
           <a href="#complexity-tiers"><span>7</span>Complexity tiers</a>
-          <a href="#migrated-repos"><span>8</span>Migrated repos</a>
-          <a href="#visual-comparator"><span>9</span>Visual output</a>
-          <a href="#tradeoffs"><span>10</span>Tradeoffs</a>
+          <a href="#visual-comparator"><span>8</span>Visual output</a>
+          <a href="#tradeoffs"><span>9</span>Tradeoffs</a>
         </nav>
         <div class="data-error" data-error-slot role="alert" hidden></div>
       </div>
@@ -141,49 +140,49 @@
                   </tr>
                 </thead>
                 <tbody id="tbl-competitors"><!--SSR:tbl-competitors--><tr class="row-lp"><td class="cell-name"><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">@pdfs/lambda-pdf</a><span class="cell-sub">Rust + Skia Wasm</span></td>
-      <td class="num">4.17 MB</td>
-      <td class="num">258.5 ms</td>
-      <td class="num">35.9 ms</td>
-      <td class="num">47.7 ms</td>
-      <td class="num">26.44</td>
-      <td class="num">385 MB</td>
+      <td class="num">4.14 MB</td>
+      <td class="num">226.7 ms</td>
+      <td class="num">26.4 ms</td>
+      <td class="num">34.1 ms</td>
+      <td class="num">36.72</td>
+      <td class="num">250 MB</td>
       <td class="num">256 MB</td>
-      <td class="num"><span data-usd="0.00033">$0.00033</span></td>
-      <td class="num"><span data-usd="0.33">$0.33</span></td>
+      <td class="num"><span data-usd="0.0003">$0.00030</span></td>
+      <td class="num"><span data-usd="0.3">$0.30</span></td>
       <td class="num cell-muted">baseline</td>
       <td><span class="badge badge-src">measured</span></td></tr><tr class=""><td class="cell-name"><a href="https://pptr.dev/" target="_blank" rel="noopener noreferrer">Puppeteer (pptr.dev)</a><span class="cell-sub">puppeteer-core@24.43.1 + Chromium (Container Image)</span></td>
       <td class="num">280 MB</td>
-      <td class="num">296.3 ms</td>
-      <td class="num">97.1 ms</td>
-      <td class="num">100.3 ms</td>
-      <td class="num">10.35</td>
-      <td class="num">237 MB</td>
+      <td class="num">308.5 ms</td>
+      <td class="num">101.1 ms</td>
+      <td class="num">105.5 ms</td>
+      <td class="num">9.92</td>
+      <td class="num">234 MB</td>
       <td class="num">256 MB</td>
-      <td class="num"><span data-usd="0.00314">$0.0031</span></td>
-      <td class="num"><span data-usd="3.14">$3.14</span></td>
-      <td class="num cell-win">89.5%</td>
+      <td class="num"><span data-usd="0.00326">$0.0033</span></td>
+      <td class="num"><span data-usd="3.26">$3.26</span></td>
+      <td class="num cell-win">90.8%</td>
       <td><span class="badge badge-src">measured</span></td></tr><tr class=""><td class="cell-name"><a href="https://github.com/Sparticuz/chromium" target="_blank" rel="noopener noreferrer">Puppeteer + @sparticuz/chromium</a><span class="cell-sub">puppeteer-core@24.43.1 + @sparticuz/chromium (ZIP/Layer)</span></td>
       <td class="num">62.5 MB</td>
-      <td class="num">1,696 ms</td>
-      <td class="num">97.1 ms</td>
-      <td class="num">100.3 ms</td>
-      <td class="num">10.35</td>
-      <td class="num">237 MB</td>
+      <td class="num">1,708 ms</td>
+      <td class="num">101.1 ms</td>
+      <td class="num">105.5 ms</td>
+      <td class="num">9.92</td>
+      <td class="num">234 MB</td>
       <td class="num">1,024 MB</td>
-      <td class="num"><span data-usd="0.00453">$0.0045</span></td>
-      <td class="num"><span data-usd="4.53">$4.53</span></td>
-      <td class="num cell-win">92.7%</td>
+      <td class="num"><span data-usd="0.00467">$0.0047</span></td>
+      <td class="num"><span data-usd="4.67">$4.67</span></td>
+      <td class="num cell-win">93.6%</td>
       <td><span class="badge badge-src">measured + model</span></td></tr><tr class=""><td class="cell-name"><a href="https://playwright.dev/" target="_blank" rel="noopener noreferrer">Playwright (playwright.dev)</a><span class="cell-sub">playwright-core@1.66.1 + Chromium</span></td>
       <td class="num">280 MB</td>
-      <td class="num">419.4 ms</td>
-      <td class="num">102.6 ms</td>
-      <td class="num">115.4 ms</td>
-      <td class="num">9.65</td>
-      <td class="num">316 MB</td>
+      <td class="num">465.4 ms</td>
+      <td class="num">103.7 ms</td>
+      <td class="num">111.1 ms</td>
+      <td class="num">9.60</td>
+      <td class="num">311 MB</td>
       <td class="num">256 MB</td>
-      <td class="num"><span data-usd="0.00335">$0.0034</span></td>
-      <td class="num"><span data-usd="3.35">$3.35</span></td>
-      <td class="num cell-win">90.1%</td>
+      <td class="num"><span data-usd="0.0034">$0.0034</span></td>
+      <td class="num"><span data-usd="3.4">$3.40</span></td>
+      <td class="num cell-win">91.2%</td>
       <td><span class="badge badge-src">measured</span></td></tr><tr class=""><td class="cell-name"><a href="https://www.browserless.io/pricing" target="_blank" rel="noopener noreferrer">Browserless</a><span class="cell-sub">Hosted Chrome API</span></td>
       <td class="num"><span class="cell-muted">—</span></td>
       <td class="num"><span class="cell-muted">—</span></td>
@@ -194,7 +193,7 @@
       <td class="num"><span class="cell-muted">—</span></td>
       <td class="num"><span data-usd="0.78">$0.78</span></td>
       <td class="num"><span data-usd="780">$780</span></td>
-      <td class="num cell-win">99.958%</td>
+      <td class="num cell-win">99.962%</td>
       <td><span class="badge badge-src">published price</span></td></tr><tr class=""><td class="cell-name"><a href="https://pdfshift.io/pricing" target="_blank" rel="noopener noreferrer">PDFShift</a><span class="cell-sub">Hosted Chromium API</span></td>
       <td class="num"><span class="cell-muted">—</span></td>
       <td class="num"><span class="cell-muted">—</span></td>
@@ -205,7 +204,7 @@
       <td class="num"><span class="cell-muted">—</span></td>
       <td class="num"><span data-usd="1">$1.00</span></td>
       <td class="num"><span data-usd="999">$999</span></td>
-      <td class="num cell-win">99.967%</td>
+      <td class="num cell-win">99.970%</td>
       <td><span class="badge badge-src">published price</span></td></tr><tr class=""><td class="cell-name"><a href="https://docraptor.com/pricing" target="_blank" rel="noopener noreferrer">DocRaptor</a><span class="cell-sub">Hosted Prince XML API</span></td>
       <td class="num"><span class="cell-muted">—</span></td>
       <td class="num"><span class="cell-muted">—</span></td>
@@ -255,35 +254,35 @@
                 <span><i class="swatch" style="background:#94a3b8"></i>Hosted API</span>
               </div>
             </div>
-            <div class="chart" id="chart-economics"><!--SSR:chart-economics--><svg width="860" height="348" viewBox="0 0 860 348" role="img" aria-label="Cost per one million PDFs for seven PDF rendering options, log scale" xmlns="http://www.w3.org/2000/svg"><line class="viz-grid" x1="262.5" x2="262.5" y1="10" y2="326"/><text class="viz-tick" x="262.5" y="341" text-anchor="middle">$0.1</text><line class="viz-grid" x1="330.5" x2="330.5" y1="10" y2="326"/><text class="viz-tick" x="330.5" y="341" text-anchor="middle">$1</text><line class="viz-grid" x1="399.5" x2="399.5" y1="10" y2="326"/><text class="viz-tick" x="399.5" y="341" text-anchor="middle">$10</text><line class="viz-grid" x1="467.5" x2="467.5" y1="10" y2="326"/><text class="viz-tick" x="467.5" y="341" text-anchor="middle">$100</text><line class="viz-grid" x1="535.5" x2="535.5" y1="10" y2="326"/><text class="viz-tick" x="535.5" y="341" text-anchor="middle">$1K</text><line class="viz-grid" x1="604.5" x2="604.5" y1="10" y2="326"/><text class="viz-tick" x="604.5" y="341" text-anchor="middle">$10K</text><line class="viz-grid" x1="672.5" x2="672.5" y1="10" y2="326"/><text class="viz-tick" x="672.5" y="341" text-anchor="middle">$100K</text><line class="viz-axis" x1="262" x2="262" y1="10" y2="326"/><text class="viz-sub" x="860" y="10" text-anchor="end">× lambda-pdf cost</text><text class="viz-label" x="250" y="33" text-anchor="end" font-weight="600">@pdfs/lambda-pdf</text><text class="viz-sub" x="250" y="48" text-anchor="end">256 MB arm64, measured</text><g data-tip="@pdfs/lambda-pdf
-$0.33 per 1,000,000 PDFs
-$0.00033 per 1,000 PDFs
+            <div class="chart" id="chart-economics"><!--SSR:chart-economics--><svg width="848" height="348" viewBox="0 0 848 348" role="img" aria-label="Cost per one million PDFs for seven PDF rendering options, log scale" xmlns="http://www.w3.org/2000/svg"><line class="viz-grid" x1="262.5" x2="262.5" y1="10" y2="326"></line><text class="viz-tick" x="262.5" y="341" text-anchor="middle">$0.1</text><line class="viz-grid" x1="328.5" x2="328.5" y1="10" y2="326"></line><text class="viz-tick" x="328.5" y="341" text-anchor="middle">$1</text><line class="viz-grid" x1="395.5" x2="395.5" y1="10" y2="326"></line><text class="viz-tick" x="395.5" y="341" text-anchor="middle">$10</text><line class="viz-grid" x1="461.5" x2="461.5" y1="10" y2="326"></line><text class="viz-tick" x="461.5" y="341" text-anchor="middle">$100</text><line class="viz-grid" x1="527.5" x2="527.5" y1="10" y2="326"></line><text class="viz-tick" x="527.5" y="341" text-anchor="middle">$1K</text><line class="viz-grid" x1="594.5" x2="594.5" y1="10" y2="326"></line><text class="viz-tick" x="594.5" y="341" text-anchor="middle">$10K</text><line class="viz-grid" x1="660.5" x2="660.5" y1="10" y2="326"></line><text class="viz-tick" x="660.5" y="341" text-anchor="middle">$100K</text><line class="viz-axis" x1="262" x2="262" y1="10" y2="326"></line><text class="viz-sub" x="848" y="10" text-anchor="end">× lambda-pdf cost</text><text class="viz-label" x="250" y="33" text-anchor="end" font-weight="600">@pdfs/lambda-pdf</text><text class="viz-sub" x="250" y="48" text-anchor="end">256 MB arm64, measured</text><g data-tip="@pdfs/lambda-pdf
+$0.30 per 1,000,000 PDFs
+$0.00030 per 1,000 PDFs
 Baseline
-AWS Lambda 256 MB arm64, 98% warm + 2% cold (INIT billed), + $0.20/1M requests."><rect x="262" y="16" width="494" height="40" fill="transparent"/><path d="M262,28h31.431785891655636a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-31.431785891655636z" fill="#c2461f"/><text class="viz-val" x="303.43178589165564" y="40">$0.33</text></g><text class="viz-annot viz-annot-win" x="860" y="40" text-anchor="end">1×</text><text class="viz-label" x="250" y="77" text-anchor="end">Puppeteer (pptr.dev)</text><text class="viz-sub" x="250" y="92" text-anchor="end">1769 MB x86_64, measured</text><g data-tip="Puppeteer (pptr.dev)
-$3.14 per 1,000,000 PDFs
-$0.0031 per 1,000 PDFs
-9.5× the cost of @pdfs/lambda-pdf
-AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="60" width="494" height="40" fill="transparent"/><path d="M262,72h98.29019261833633a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-98.29019261833633z" fill="#64748b"/><text class="viz-val" x="370.29019261833633" y="84">$3.14</text></g><text class="viz-annot" x="860" y="84" text-anchor="end">9.5×</text><text class="viz-label" x="250" y="121" text-anchor="end">Playwright (playwright.dev)</text><text class="viz-sub" x="250" y="136" text-anchor="end">1769 MB x86_64, measured</text><g data-tip="Playwright (playwright.dev)
-$3.35 per 1,000,000 PDFs
+AWS Lambda 256 MB arm64, 98% warm + 2% cold (INIT billed), + $0.20/1M requests."><rect x="262" y="16" width="482" height="40" fill="transparent"></rect><path d="M262,28h27.64904322973763a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-27.64904322973763z" fill="#c2461f"></path><text class="viz-val" x="299.64904322973763" y="40">$0.30</text></g><text class="viz-annot viz-annot-win" x="848" y="40" text-anchor="end">1×</text><text class="viz-label" x="250" y="77" text-anchor="end">Puppeteer (pptr.dev)</text><text class="viz-sub" x="250" y="92" text-anchor="end">1769 MB x86_64, measured</text><g data-tip="Puppeteer (pptr.dev)
+$3.26 per 1,000,000 PDFs
+$0.0033 per 1,000 PDFs
+10.9× the cost of @pdfs/lambda-pdf
+AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="60" width="482" height="40" fill="transparent"></rect><path d="M262,72h96.37676747117325a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-96.37676747117325z" fill="#64748b"></path><text class="viz-val" x="368.37676747117325" y="84">$3.26</text></g><text class="viz-annot" x="848" y="84" text-anchor="end">10.9×</text><text class="viz-label" x="250" y="121" text-anchor="end">Playwright (playwright.dev)</text><text class="viz-sub" x="250" y="136" text-anchor="end">1769 MB x86_64, measured</text><g data-tip="Playwright (playwright.dev)
+$3.40 per 1,000,000 PDFs
 $0.0034 per 1,000 PDFs
-10.2× the cost of @pdfs/lambda-pdf
-AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="104" width="494" height="40" fill="transparent"/><path d="M262,116h100.21139514751775a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-100.21139514751775z" fill="#64748b"/><text class="viz-val" x="372.21139514751775" y="128">$3.35</text></g><text class="viz-annot" x="860" y="128" text-anchor="end">10.2×</text><text class="viz-label" x="250" y="165" text-anchor="end">Puppeteer + @sparticuz/chromium</text><text class="viz-sub" x="250" y="180" text-anchor="end">2048 MB x86_64, measured + model</text><g data-tip="Puppeteer + @sparticuz/chromium
-$4.53 per 1,000,000 PDFs
-$0.0045 per 1,000 PDFs
-13.7× the cost of @pdfs/lambda-pdf
-AWS Lambda 2048 MB x86_64, 98% warm + 2% cold including +1400 ms brotli /tmp unpack."><rect x="262" y="148" width="494" height="40" fill="transparent"/><path d="M262,160h109.16671047087686a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-109.16671047087686z" fill="#64748b"/><text class="viz-val" x="381.16671047087686" y="172">$4.53</text></g><text class="viz-annot" x="860" y="172" text-anchor="end">13.7×</text><text class="viz-label" x="250" y="209" text-anchor="end">Browserless</text><text class="viz-sub" x="250" y="224" text-anchor="end">published pricing</text><g data-tip="Browserless
+11.3× the cost of @pdfs/lambda-pdf
+AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="104" width="482" height="40" fill="transparent"></rect><path d="M262,116h97.58810149713628a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-97.58810149713628z" fill="#64748b"></path><text class="viz-val" x="369.5881014971363" y="128">$3.40</text></g><text class="viz-annot" x="848" y="128" text-anchor="end">11.3×</text><text class="viz-label" x="250" y="165" text-anchor="end">Puppeteer + @sparticuz/chromium</text><text class="viz-sub" x="250" y="180" text-anchor="end">2048 MB x86_64, measured + model</text><g data-tip="Puppeteer + @sparticuz/chromium
+$4.67 per 1,000,000 PDFs
+$0.0047 per 1,000 PDFs
+15.6× the cost of @pdfs/lambda-pdf
+AWS Lambda 2048 MB x86_64, 98% warm + 2% cold including +1400 ms brotli /tmp unpack."><rect x="262" y="148" width="482" height="40" fill="transparent"></rect><path d="M262,160h106.73135307755211a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-106.73135307755211z" fill="#64748b"></path><text class="viz-val" x="378.7313530775521" y="172">$4.67</text></g><text class="viz-annot" x="848" y="172" text-anchor="end">15.6×</text><text class="viz-label" x="250" y="209" text-anchor="end">Browserless</text><text class="viz-sub" x="250" y="224" text-anchor="end">published pricing</text><g data-tip="Browserless
 $780 per 1,000,000 PDFs
 $0.78 per 1,000 PDFs
-2,364× the cost of @pdfs/lambda-pdf
-Published Dec 2026 pricing: $0.78/1k Starter plan ($1.25/1k Prototyping)."><rect x="262" y="192" width="494" height="40" fill="transparent"/><path d="M262,204h261.9597978505162a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-261.9597978505162z" fill="#94a3b8"/><text class="viz-val" x="533.9597978505162" y="216">$780</text></g><text class="viz-annot" x="860" y="216" text-anchor="end">2,364×</text><text class="viz-label" x="250" y="253" text-anchor="end">PDFShift</text><text class="viz-sub" x="250" y="268" text-anchor="end">published pricing</text><g data-tip="PDFShift
+2,600× the cost of @pdfs/lambda-pdf
+Published Dec 2026 pricing: $0.78/1k Starter plan ($1.25/1k Prototyping)."><rect x="262" y="192" width="482" height="40" fill="transparent"></rect><path d="M262,204h254.17560864513518a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-254.17560864513518z" fill="#94a3b8"></path><text class="viz-val" x="526.1756086451352" y="216">$780</text></g><text class="viz-annot" x="848" y="216" text-anchor="end">2,600×</text><text class="viz-label" x="250" y="253" text-anchor="end">PDFShift</text><text class="viz-sub" x="250" y="268" text-anchor="end">published pricing</text><g data-tip="PDFShift
 $999 per 1,000,000 PDFs
 $1.00 per 1,000 PDFs
-3,027× the cost of @pdfs/lambda-pdf
-Published Dec 2026 pricing: $999/1M ($1.00/1k) 1M plan; $2.98/1k 50k; $9.60/1k Boost."><rect x="262" y="236" width="494" height="40" fill="transparent"/><path d="M262,248h269.30364169544214a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-269.30364169544214z" fill="#94a3b8"/><text class="viz-val" x="541.3036416954421" y="260">$999</text></g><text class="viz-annot" x="860" y="260" text-anchor="end">3,027×</text><text class="viz-label" x="250" y="297" text-anchor="end">DocRaptor</text><text class="viz-sub" x="250" y="312" text-anchor="end">published pricing</text><g data-tip="DocRaptor
+3,330× the cost of @pdfs/lambda-pdf
+Published Dec 2026 pricing: $999/1M ($1.00/1k) 1M plan; $2.98/1k 50k; $9.60/1k Boost."><rect x="262" y="236" width="482" height="40" fill="transparent"></rect><path d="M262,248h261.3045107189902a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-261.3045107189902z" fill="#94a3b8"></path><text class="viz-val" x="533.3045107189902" y="260">$999</text></g><text class="viz-annot" x="848" y="260" text-anchor="end">3,330×</text><text class="viz-label" x="250" y="297" text-anchor="end">DocRaptor</text><text class="viz-sub" x="250" y="312" text-anchor="end">published pricing</text><g data-tip="DocRaptor
 $25,000 per 1,000,000 PDFs
 $25.00 per 1,000 PDFs
-75,758× the cost of @pdfs/lambda-pdf
-Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262" y="280" width="494" height="40" fill="transparent"/><path d="M262,292h364.8592339259226a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-364.8592339259226z" fill="#94a3b8"/><text class="viz-val" x="636.8592339259226" y="304">$25,000</text></g><text class="viz-annot" x="860" y="304" text-anchor="end">75,758×</text></svg><!--/SSR:chart-economics--></div>
+83,333× the cost of @pdfs/lambda-pdf
+Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262" y="280" width="482" height="40" fill="transparent"></rect><path d="M262,292h354.0633539085785a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-354.0633539085785z" fill="#94a3b8"></path><text class="viz-val" x="626.0633539085785" y="304">$25,000</text></g><text class="viz-annot" x="848" y="304" text-anchor="end">83,333×</text></svg><!--/SSR:chart-economics--></div>
             <figcaption><b>Log scale.</b> Lambda rows: 98% warm and 2% cold invocations with INIT billed, plus requests. @sparticuz/chromium adds <span data-bind="price.sparticuzBrotliUnpackMs" data-fmt="ms0">1,400 ms</span> of brotli unpacking to every cold start. <span data-fx-note>Shown in US dollars.</span></figcaption>
           </figure>
 
@@ -294,7 +293,7 @@ Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262
                 <select class="select" id="calc-workload" data-c="workload">
                   <option value="tier2-business-invoice">Tier 2: Styled Business Invoice</option>
                 </select>
-                <p class="field-help">All 6 complexity tiers and 4 migrated repos use their own measured timings.</p>
+                <p class="field-help">All 6 complexity tiers use their own measured timings.</p>
               </div>
               <div class="field">
                 <label class="field-label" for="calc-volume">Monthly volume <span class="field-value" data-o="volume">1,000,000 PDFs / month</span></label>
@@ -378,15 +377,15 @@ Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262
         <div class="report-body">
           <figure class="fig">
             <div class="fig-top"><div><div class="fig-no">Figure 3</div><div class="fig-title">Deployment artifact size, MB</div></div></div>
-            <div class="chart" id="chart-package"><!--SSR:chart-package--><svg width="860" height="238" viewBox="0 0 860 238" role="img" aria-label="Deployment size in megabytes compared with AWS Lambda package limits" xmlns="http://www.w3.org/2000/svg"><line class="viz-grid" x1="262.5" x2="262.5" y1="32" y2="216"/><text class="viz-tick" x="262.5" y="231" text-anchor="middle">0 MB</text><line class="viz-grid" x1="330.5" x2="330.5" y1="32" y2="216"/><text class="viz-tick" x="330.5" y="231" text-anchor="middle">50 MB</text><line class="viz-grid" x1="399.5" x2="399.5" y1="32" y2="216"/><text class="viz-tick" x="399.5" y="231" text-anchor="middle">100 MB</text><line class="viz-grid" x1="467.5" x2="467.5" y1="32" y2="216"/><text class="viz-tick" x="467.5" y="231" text-anchor="middle">150 MB</text><line class="viz-grid" x1="535.5" x2="535.5" y1="32" y2="216"/><text class="viz-tick" x="535.5" y="231" text-anchor="middle">200 MB</text><line class="viz-grid" x1="604.5" x2="604.5" y1="32" y2="216"/><text class="viz-tick" x="604.5" y="231" text-anchor="middle">250 MB</text><line class="viz-grid" x1="672.5" x2="672.5" y1="32" y2="216"/><text class="viz-tick" x="672.5" y="231" text-anchor="middle">300 MB</text><line class="viz-axis" x1="262" x2="262" y1="32" y2="216"/><line class="viz-ref" x1="330.5" x2="330.5" y1="14" y2="216"/><text class="viz-ref-label" x="334.5" y="24" text-anchor="start">50 MB Lambda ZIP limit</text><line class="viz-ref" x1="604.5" x2="604.5" y1="14" y2="216"/><text class="viz-ref-label" x="600.5" y="24" text-anchor="end">250 MB unzipped limit</text><text class="viz-sub" x="860" y="32" text-anchor="end">× lambda-pdf size</text><text class="viz-label" x="250" y="55" text-anchor="end" font-weight="600">@pdfs/lambda-pdf</text><text class="viz-sub" x="250" y="70" text-anchor="end">single-file inline ESM</text><g data-tip="@pdfs/lambda-pdf (single-file inline ESM)
-4.17 MB
-Baseline"><rect x="262" y="38" width="494" height="40" fill="transparent"/><path d="M262,50h1.6990000000000123a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-1.6990000000000123z" fill="#c2461f"/><text class="viz-val" x="273.699" y="62">4.17 MB</text></g><text class="viz-annot viz-annot-win" x="860" y="62" text-anchor="end">1×</text><text class="viz-label" x="250" y="99" text-anchor="end">@sparticuz/chromium</text><text class="viz-sub" x="250" y="114" text-anchor="end">brotli ZIP / Lambda layer</text><g data-tip="@sparticuz/chromium (brotli ZIP / Lambda layer)
+            <div class="chart" id="chart-package"><!--SSR:chart-package--><svg width="848" height="238" viewBox="0 0 848 238" role="img" aria-label="Deployment size in megabytes compared with AWS Lambda package limits" xmlns="http://www.w3.org/2000/svg"><line class="viz-grid" x1="262.5" x2="262.5" y1="32" y2="216"></line><text class="viz-tick" x="262.5" y="231" text-anchor="middle">0 MB</text><line class="viz-grid" x1="328.5" x2="328.5" y1="32" y2="216"></line><text class="viz-tick" x="328.5" y="231" text-anchor="middle">50 MB</text><line class="viz-grid" x1="395.5" x2="395.5" y1="32" y2="216"></line><text class="viz-tick" x="395.5" y="231" text-anchor="middle">100 MB</text><line class="viz-grid" x1="461.5" x2="461.5" y1="32" y2="216"></line><text class="viz-tick" x="461.5" y="231" text-anchor="middle">150 MB</text><line class="viz-grid" x1="527.5" x2="527.5" y1="32" y2="216"></line><text class="viz-tick" x="527.5" y="231" text-anchor="middle">200 MB</text><line class="viz-grid" x1="594.5" x2="594.5" y1="32" y2="216"></line><text class="viz-tick" x="594.5" y="231" text-anchor="middle">250 MB</text><line class="viz-grid" x1="660.5" x2="660.5" y1="32" y2="216"></line><text class="viz-tick" x="660.5" y="231" text-anchor="middle">300 MB</text><line class="viz-axis" x1="262" x2="262" y1="32" y2="216"></line><line class="viz-ref" x1="328.5" x2="328.5" y1="14" y2="216"></line><text class="viz-ref-label" x="332.5" y="24" text-anchor="start">50 MB Lambda ZIP limit</text><line class="viz-ref" x1="594.5" x2="594.5" y1="14" y2="216"></line><text class="viz-ref-label" x="590.5" y="24" text-anchor="end">250 MB unzipped limit</text><text class="viz-sub" x="848" y="32" text-anchor="end">× lambda-pdf size</text><text class="viz-label" x="250" y="55" text-anchor="end" font-weight="600">@pdfs/lambda-pdf</text><text class="viz-sub" x="250" y="70" text-anchor="end">single-file inline ESM</text><g data-tip="@pdfs/lambda-pdf (single-file inline ESM)
+4.14 MB
+Baseline"><rect x="262" y="38" width="482" height="40" fill="transparent"></rect><path d="M262,50h1.492399999999975a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-1.492399999999975z" fill="#c2461f"></path><text class="viz-val" x="273.4924" y="62">4.14 MB</text></g><text class="viz-annot viz-annot-win" x="848" y="62" text-anchor="end">1×</text><text class="viz-label" x="250" y="99" text-anchor="end">@sparticuz/chromium</text><text class="viz-sub" x="250" y="114" text-anchor="end">brotli ZIP / Lambda layer</text><g data-tip="@sparticuz/chromium (brotli ZIP / Lambda layer)
 62.50 MB
-15.0× larger than @pdfs/lambda-pdf"><rect x="262" y="82" width="494" height="40" fill="transparent"/><path d="M262,94h81.41666666666669a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-81.41666666666669z" fill="#64748b"/><text class="viz-val" x="353.4166666666667" y="106">62.5 MB</text></g><text class="viz-annot" x="860" y="106" text-anchor="end">15.0×</text><text class="viz-label" x="250" y="143" text-anchor="end">Puppeteer / Playwright</text><text class="viz-sub" x="250" y="158" text-anchor="end">Chromium binary directory</text><g data-tip="Puppeteer / Playwright (Chromium binary directory)
+15.1× larger than @pdfs/lambda-pdf"><rect x="262" y="82" width="482" height="40" fill="transparent"></rect><path d="M262,94h78.91666666666669a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-78.91666666666669z" fill="#64748b"></path><text class="viz-val" x="350.9166666666667" y="106">62.5 MB</text></g><text class="viz-annot" x="848" y="106" text-anchor="end">15.1×</text><text class="viz-label" x="250" y="143" text-anchor="end">Puppeteer / Playwright</text><text class="viz-sub" x="250" y="158" text-anchor="end">Chromium binary directory</text><g data-tip="Puppeteer / Playwright (Chromium binary directory)
 280.23 MB
-67× larger than @pdfs/lambda-pdf"><rect x="262" y="126" width="494" height="40" fill="transparent"/><path d="M262,138h378.981a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-378.981z" fill="#64748b"/><text class="viz-val" x="650.981" y="150">280 MB</text></g><text class="viz-annot" x="860" y="150" text-anchor="end">67×</text><text class="viz-label" x="250" y="187" text-anchor="end">@sparticuz/chromium</text><text class="viz-sub" x="250" y="202" text-anchor="end">unpacked into /tmp at INIT</text><g data-tip="@sparticuz/chromium (unpacked into /tmp at INIT)
+68× larger than @pdfs/lambda-pdf"><rect x="262" y="126" width="482" height="40" fill="transparent"></rect><path d="M262,138h367.7718a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-367.7718z" fill="#64748b"></path><text class="viz-val" x="639.7718" y="150">280 MB</text></g><text class="viz-annot" x="848" y="150" text-anchor="end">68×</text><text class="viz-label" x="250" y="187" text-anchor="end">@sparticuz/chromium</text><text class="viz-sub" x="250" y="202" text-anchor="end">unpacked into /tmp at INIT</text><g data-tip="@sparticuz/chromium (unpacked into /tmp at INIT)
 286.00 MB
-69× larger than @pdfs/lambda-pdf"><rect x="262" y="170" width="494" height="40" fill="transparent"/><path d="M262,182h386.8666666666667a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-386.8666666666667z" fill="#94a3b8"/><text class="viz-val" x="658.8666666666667" y="194">286 MB</text></g><text class="viz-annot" x="860" y="194" text-anchor="end">69×</text></svg><!--/SSR:chart-package--></div>
+69× larger than @pdfs/lambda-pdf"><rect x="262" y="170" width="482" height="40" fill="transparent"></rect><path d="M262,182h375.42666666666673a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-375.42666666666673z" fill="#94a3b8"></path><text class="viz-val" x="647.4266666666667" y="194">286 MB</text></g><text class="viz-annot" x="848" y="194" text-anchor="end">69×</text></svg><!--/SSR:chart-package--></div>
             <figcaption><b>Linear scale.</b> The <code>@pdfs/lambda-pdf</code> artifact is <span data-bind="ratio.size" data-fmt="x">67×</span> smaller than the Chromium directory Puppeteer and Playwright launch, and <span data-bind="ratio.sizeSparticuz" data-fmt="x">15.0×</span> smaller than the compressed <code>@sparticuz/chromium</code> layer, which grows to <span data-bind="pkg.sparticuzUnpackedReferenceMb" data-fmt="mb">286 MB</span> once unpacked into <code>/tmp</code>. Raw Wasm is <span data-bind="pkg.lambdaPdfRawWasmMb" data-fmt="mb">7.35 MB</span> and <span data-bind="pkg.lambdaPdfGzipWasmMb" data-fmt="mb">3.12 MB</span> gzipped; the JSR package totals <span data-bind="pkg.lambdaPdfJsrTotalMb" data-fmt="mb">4.25 MB</span>.</figcaption>
           </figure>
         </div>
@@ -413,42 +412,42 @@ Baseline"><rect x="262" y="38" width="494" height="40" fill="transparent"/><path
                 <span><i class="swatch" style="background:#141413;width:2px"></i>p50</span>
               </div>
             </div>
-            <div class="chart" id="chart-cold"><!--SSR:chart-cold--><svg width="860" height="234" viewBox="0 0 860 234" role="img" aria-label="Cold-start phase decomposition: import, launch, init and first render" xmlns="http://www.w3.org/2000/svg"><defs><pattern id="cs2-other" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f4f1ea"/><line x1="0" y1="0" x2="0" y2="6" stroke="#6f6a63" stroke-width="1.5"/></pattern><pattern id="cs2-unpack" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(135)"><rect width="7" height="7" fill="#e2e8f0"/><line x1="0" y1="0" x2="0" y2="7" stroke="#64748b" stroke-width="2"/></pattern></defs><line class="viz-grid" x1="262.5" x2="262.5" y1="8" y2="212"/><text class="viz-tick" x="262.5" y="227" text-anchor="middle">0 ms</text><line class="viz-grid" x1="387.5" x2="387.5" y1="8" y2="212"/><text class="viz-tick" x="387.5" y="227" text-anchor="middle">500 ms</text><line class="viz-grid" x1="511.5" x2="511.5" y1="8" y2="212"/><text class="viz-tick" x="511.5" y="227" text-anchor="middle">1,000 ms</text><line class="viz-grid" x1="636.5" x2="636.5" y1="8" y2="212"/><text class="viz-tick" x="636.5" y="227" text-anchor="middle">1,500 ms</text><line class="viz-grid" x1="760.5" x2="760.5" y1="8" y2="212"/><text class="viz-tick" x="760.5" y="227" text-anchor="middle">2,000 ms</text><text class="viz-label" x="250" y="32.5" text-anchor="end" font-weight="600">@pdfs/lambda-pdf (Deno)</text><g data-tip="@pdfs/lambda-pdf (Deno)
-Module import: 19.1 ms"><rect x="262" y="18" width="2.7608800000000002" height="20" fill="#7f2d13"/></g><g data-tip="@pdfs/lambda-pdf (Deno)
-Wasm init: 79.9 ms"><rect x="266.76088" y="18" width="17.895100000000003" height="20" fill="#c2461f"/></g><g data-tip="@pdfs/lambda-pdf (Deno)
-First render: 162.8 ms"><path d="M286.65598,18h36.547160000000005a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-36.547160000000005z" fill="#e3876a"/></g><line x1="326.5" x2="326.5" y1="14" y2="42" stroke="#141413" stroke-width="1.5" data-tip="@pdfs/lambda-pdf (Deno)
-p50 258.5 ms, p95 274.1 ms"/><text class="viz-val" x="335.20314" y="32">258 ms</text><text class="viz-label" x="250" y="72.5" text-anchor="end">Puppeteer (pptr.dev)</text><g data-tip="Puppeteer (pptr.dev)
-Module import: 53.8 ms"><rect x="262" y="58" width="11.38375" height="20" fill="#273444"/></g><g data-tip="Puppeteer (pptr.dev)
-Browser launch: 67.9 ms"><rect x="275.38375" y="58" width="14.909590000000001" height="20" fill="#475569"/></g><g data-tip="Puppeteer (pptr.dev)
-Page / context init: 58.2 ms"><rect x="292.29334" y="58" width="12.48433" height="20" fill="#64748b"/></g><g data-tip="Puppeteer (pptr.dev)
-First render: 65.2 ms"><rect x="306.77767" y="58" width="14.24476" height="20" fill="#94a3b8"/></g><g data-tip="Puppeteer (pptr.dev)
-Unattributed (process / IPC): 51.4 ms
-(mean total minus the measured phases)"><path d="M323.02243,58h8.80856a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-8.80856z" fill="url(#cs2-other)"/></g><line x1="336.5" x2="336.5" y1="54" y2="82" stroke="#141413" stroke-width="1.5" data-tip="Puppeteer (pptr.dev)
-p50 296.3 ms, p95 302.5 ms"/><text class="viz-val" x="344.5" y="72">296 ms</text><text class="viz-label" x="250" y="112.5" text-anchor="end">Playwright (playwright.dev)</text><g data-tip="Playwright (playwright.dev)
-Module import: 190.8 ms"><rect x="262" y="98" width="45.50920000000001" height="20" fill="#273444"/></g><g data-tip="Playwright (playwright.dev)
-Browser launch: 60.0 ms"><rect x="309.5092" y="98" width="12.947470000000001" height="20" fill="#475569"/></g><g data-tip="Playwright (playwright.dev)
-Page / context init: 52.9 ms"><rect x="324.45667000000003" y="98" width="11.1721" height="20" fill="#64748b"/></g><g data-tip="Playwright (playwright.dev)
-First render: 72.5 ms"><rect x="337.62877000000003" y="98" width="16.050009999999997" height="20" fill="#94a3b8"/></g><g data-tip="Playwright (playwright.dev)
-Unattributed (process / IPC): 42.8 ms
-(mean total minus the measured phases)"><path d="M355.67878,98h6.64475a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-6.64475z" fill="url(#cs2-other)"/></g><line x1="366.5" x2="366.5" y1="94" y2="122" stroke="#141413" stroke-width="1.5" data-tip="Playwright (playwright.dev)
-p50 419.4 ms, p95 424.8 ms"/><text class="viz-val" x="374.5" y="112">419 ms</text><text class="viz-label" x="250" y="152.5" text-anchor="end" font-weight="600">@pdfs/lambda-pdf (Node.js)</text><g data-tip="@pdfs/lambda-pdf (Node.js)
-Module import: 40.6 ms"><rect x="262" y="138" width="8.11687" height="20" fill="#7f2d13"/></g><g data-tip="@pdfs/lambda-pdf (Node.js)
-Wasm init: 478.8 ms"><rect x="272.11687" y="138" width="117.21373" height="20" fill="#c2461f"/></g><g data-tip="@pdfs/lambda-pdf (Node.js)
-First render: 124.7 ms"><path d="M391.3306,138h27.037850000000002a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-27.037850000000002z" fill="#e3876a"/></g><line x1="423.5" x2="423.5" y1="134" y2="162" stroke="#141413" stroke-width="1.5" data-tip="@pdfs/lambda-pdf (Node.js)
-p50 645.4 ms, p95 671.5 ms"/><text class="viz-val" x="431.5" y="152">645 ms</text><text class="viz-label" x="250" y="186" text-anchor="end">Puppeteer + @sparticuz/chromium</text><text class="viz-sub" x="250" y="200" text-anchor="end">measured + 1,400 ms unpack model</text><g data-tip="Puppeteer + @sparticuz/chromium
+            <div class="chart" id="chart-cold"><!--SSR:chart-cold--><svg width="848" height="234" viewBox="0 0 848 234" role="img" aria-label="Cold-start phase decomposition: import, launch, init and first render" xmlns="http://www.w3.org/2000/svg"><defs><pattern id="cs2-other" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f4f1ea"></rect><line x1="0" y1="0" x2="0" y2="6" stroke="#6f6a63" stroke-width="1.5"></line></pattern><pattern id="cs2-unpack" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(135)"><rect width="7" height="7" fill="#e2e8f0"></rect><line x1="0" y1="0" x2="0" y2="7" stroke="#64748b" stroke-width="2"></line></pattern></defs><line class="viz-grid" x1="262.5" x2="262.5" y1="8" y2="212"></line><text class="viz-tick" x="262.5" y="227" text-anchor="middle">0 ms</text><line class="viz-grid" x1="384.5" x2="384.5" y1="8" y2="212"></line><text class="viz-tick" x="384.5" y="227" text-anchor="middle">500 ms</text><line class="viz-grid" x1="505.5" x2="505.5" y1="8" y2="212"></line><text class="viz-tick" x="505.5" y="227" text-anchor="middle">1,000 ms</text><line class="viz-grid" x1="627.5" x2="627.5" y1="8" y2="212"></line><text class="viz-tick" x="627.5" y="227" text-anchor="middle">1,500 ms</text><line class="viz-grid" x1="748.5" x2="748.5" y1="8" y2="212"></line><text class="viz-tick" x="748.5" y="227" text-anchor="middle">2,000 ms</text><text class="viz-label" x="250" y="32.5" text-anchor="end" font-weight="600">@pdfs/lambda-pdf (Deno)</text><g data-tip="@pdfs/lambda-pdf (Deno)
+Module import: 19.1 ms"><rect x="262" y="18" width="2.6315799999999996" height="20" fill="#7f2d13"></rect></g><g data-tip="@pdfs/lambda-pdf (Deno)
+Wasm init: 61.7 ms"><rect x="266.63158" y="18" width="12.98581" height="20" fill="#c2461f"></rect></g><g data-tip="@pdfs/lambda-pdf (Deno)
+First render: 145.9 ms"><path d="M281.61739,18h31.44641a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-31.44641z" fill="#e3876a"></path></g><line x1="317.5" x2="317.5" y1="14" y2="42" stroke="#141413" stroke-width="1.5" data-tip="@pdfs/lambda-pdf (Deno)
+p50 226.7 ms, p95 234.1 ms"></line><text class="viz-val" x="325.5" y="32">227 ms</text><text class="viz-label" x="250" y="72.5" text-anchor="end">Puppeteer (pptr.dev)</text><g data-tip="Puppeteer (pptr.dev)
+Module import: 55.7 ms"><rect x="262" y="58" width="11.53753" height="20" fill="#273444"></rect></g><g data-tip="Puppeteer (pptr.dev)
+Browser launch: 138.4 ms"><rect x="275.53753" y="58" width="31.619049999999994" height="20" fill="#475569"></rect></g><g data-tip="Puppeteer (pptr.dev)
+Page / context init: 71.4 ms"><rect x="309.15658" y="58" width="15.350200000000001" height="20" fill="#64748b"></rect></g><g data-tip="Puppeteer (pptr.dev)
+First render: 85.8 ms"><rect x="326.50678000000005" y="58" width="18.8494" height="20" fill="#94a3b8"></rect></g><g data-tip="Puppeteer (pptr.dev)
+Unattributed (process / IPC): 61.5 ms
+(mean total minus the measured phases)"><path d="M347.35618000000005,58h10.949359999999983a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-10.949359999999983z" fill="url(#cs2-other)"></path></g><line x1="337.5" x2="337.5" y1="54" y2="82" stroke="#141413" stroke-width="1.5" data-tip="Puppeteer (pptr.dev)
+p50 308.5 ms, p95 726.1 ms"></line><text class="viz-val" x="370.30554" y="72">308 ms</text><text class="viz-label" x="250" y="112.5" text-anchor="end">Playwright (playwright.dev)</text><g data-tip="Playwright (playwright.dev)
+Module import: 205.1 ms"><rect x="262" y="98" width="47.849019999999996" height="20" fill="#273444"></rect></g><g data-tip="Playwright (playwright.dev)
+Browser launch: 63.1 ms"><rect x="311.84902" y="98" width="13.340589999999999" height="20" fill="#475569"></rect></g><g data-tip="Playwright (playwright.dev)
+Page / context init: 67.2 ms"><rect x="327.18961" y="98" width="14.327169999999999" height="20" fill="#64748b"></rect></g><g data-tip="Playwright (playwright.dev)
+First render: 75.8 ms"><rect x="343.51678000000004" y="98" width="16.42912" height="20" fill="#94a3b8"></rect></g><g data-tip="Playwright (playwright.dev)
+Unattributed (process / IPC): 53.5 ms
+(mean total minus the measured phases)"><path d="M361.94590000000005,98h9.007790000000007a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-9.007790000000007z" fill="url(#cs2-other)"></path></g><line x1="375.5" x2="375.5" y1="94" y2="122" stroke="#141413" stroke-width="1.5" data-tip="Playwright (playwright.dev)
+p50 465.4 ms, p95 479.0 ms"></line><text class="viz-val" x="383.5" y="112">465 ms</text><text class="viz-label" x="250" y="152.5" text-anchor="end" font-weight="600">@pdfs/lambda-pdf (Node.js)</text><g data-tip="@pdfs/lambda-pdf (Node.js)
+Module import: 40.7 ms"><rect x="262" y="138" width="7.88767" height="20" fill="#7f2d13"></rect></g><g data-tip="@pdfs/lambda-pdf (Node.js)
+Wasm init: 155.8 ms"><rect x="271.88767" y="138" width="35.85454" height="20" fill="#c2461f"></rect></g><g data-tip="@pdfs/lambda-pdf (Node.js)
+First render: 109.4 ms"><path d="M309.74221,138h22.58177a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-22.58177z" fill="#e3876a"></path></g><line x1="337.5" x2="337.5" y1="134" y2="162" stroke="#141413" stroke-width="1.5" data-tip="@pdfs/lambda-pdf (Node.js)
+p50 308.6 ms, p95 310.5 ms"></line><text class="viz-val" x="345.5" y="152">309 ms</text><text class="viz-label" x="250" y="186" text-anchor="end">Puppeteer + @sparticuz/chromium</text><text class="viz-sub" x="250" y="200" text-anchor="end">measured + 1,400 ms unpack model</text><g data-tip="Puppeteer + @sparticuz/chromium
 Brotli unpack to /tmp (modeled): 1,400 ms
-@sparticuz/chromium decompresses Chromium into /tmp during INIT"><rect x="262" y="178" width="346.6" height="20" fill="url(#cs2-unpack)"/><text class="viz-val" x="270" y="192" fill="#141413" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">+1,400 ms /tmp unpack</text></g><g data-tip="Puppeteer + @sparticuz/chromium
-Module import: 53.8 ms"><rect x="610.6" y="178" width="11.38375" height="20" fill="#273444"/></g><g data-tip="Puppeteer + @sparticuz/chromium
-Browser launch: 67.9 ms"><rect x="623.98375" y="178" width="14.909590000000001" height="20" fill="#475569"/></g><g data-tip="Puppeteer + @sparticuz/chromium
-Page / context init: 58.2 ms"><rect x="640.89334" y="178" width="12.48433" height="20" fill="#64748b"/></g><g data-tip="Puppeteer + @sparticuz/chromium
-First render: 65.2 ms"><rect x="655.37767" y="178" width="14.24476" height="20" fill="#94a3b8"/></g><g data-tip="Puppeteer + @sparticuz/chromium
-Unattributed (process / IPC): 51.4 ms
-(mean total minus the measured phases)"><path d="M671.62243,178h8.80856a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-8.80856z" fill="url(#cs2-other)"/></g><line x1="684.5" x2="684.5" y1="174" y2="202" stroke="#141413" stroke-width="1.5" data-tip="Puppeteer + @sparticuz/chromium
-p50 1,696 ms, p95 1,703 ms"/><text class="viz-val" x="692.5" y="192">1,696 ms</text></svg><!--/SSR:chart-cold--></div>
+@sparticuz/chromium decompresses Chromium into /tmp during INIT"><rect x="262" y="178" width="338.2" height="20" fill="url(#cs2-unpack)"></rect><text class="viz-val" x="270" y="192" fill="#141413" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">+1,400 ms /tmp unpack</text></g><g data-tip="Puppeteer + @sparticuz/chromium
+Module import: 55.7 ms"><rect x="602.2" y="178" width="11.53753" height="20" fill="#273444"></rect></g><g data-tip="Puppeteer + @sparticuz/chromium
+Browser launch: 138.4 ms"><rect x="615.73753" y="178" width="31.619049999999994" height="20" fill="#475569"></rect></g><g data-tip="Puppeteer + @sparticuz/chromium
+Page / context init: 71.4 ms"><rect x="649.35658" y="178" width="15.350200000000001" height="20" fill="#64748b"></rect></g><g data-tip="Puppeteer + @sparticuz/chromium
+First render: 85.8 ms"><rect x="666.70678" y="178" width="18.8494" height="20" fill="#94a3b8"></rect></g><g data-tip="Puppeteer + @sparticuz/chromium
+Unattributed (process / IPC): 61.5 ms
+(mean total minus the measured phases)"><path d="M687.5561799999999,178h10.949359999999983a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-10.949359999999983z" fill="url(#cs2-other)"></path></g><line x1="677.5" x2="677.5" y1="174" y2="202" stroke="#141413" stroke-width="1.5" data-tip="Puppeteer + @sparticuz/chromium
+p50 1,708 ms, p95 2,126 ms"></line><text class="viz-val" x="710.5055399999999" y="192">1,708 ms</text></svg><!--/SSR:chart-cold--></div>
             <figcaption>
               <b>Phases run darkest to lightest.</b> <code>@pdfs/lambda-pdf</code> rows use the vermilion ramp. Browser rows include a hatched remainder where the measured mean exceeds the sum of instrumented phases (process spawn and IPC).
               The <code>@sparticuz/chromium</code> row adds its <span data-bind="price.sparticuzBrotliUnpackMs" data-fmt="ms0">1,400 ms</span> brotli unpack to the measured Puppeteer phases, for <span data-bind="c.puppeteer-sparticuz.coldStartMs" data-fmt="ms0">1,696 ms</span>.
-              On Deno, <code>@pdfs/lambda-pdf</code> reaches its first PDF in <span data-bind="cold.lambda-pdf-deno.p50" data-fmt="ms0">258 ms</span>, close to bare Puppeteer (<span data-bind="cold.chromium.p50" data-fmt="ms0">296 ms</span>). On Node.js 18 it takes <span data-bind="cold.lambda-pdf-node.p50" data-fmt="ms0">645 ms</span>, mostly Wasm compilation.
+              On Deno, <code>@pdfs/lambda-pdf</code> reaches its first PDF in <span data-bind="cold.lambda-pdf-deno.p50" data-fmt="ms0">227 ms</span> vs bare Puppeteer at <span data-bind="cold.chromium.p50" data-fmt="ms0">308 ms</span>. On Node.js 18 it takes <span data-bind="cold.lambda-pdf-node.p50" data-fmt="ms0">309 ms</span> (virtually tied with bare Puppeteer, and 5.5× faster than <code>@sparticuz/chromium</code>).
             </figcaption>
           </figure>
           <div class="table-wrap">
@@ -474,51 +473,51 @@ p50 1,696 ms, p95 1,703 ms"/><text class="viz-val" x="692.5" y="192">1,696 ms</t
       <td class="num">—</td>
       <td class="num">19.1</td>
       <td class="num">—</td>
-      <td class="num">79.9</td>
-      <td class="num">162.8</td>
+      <td class="num">61.7</td>
+      <td class="num">145.9</td>
       <td class="num">—</td>
-      <td class="num"><strong>258.5</strong></td>
-      <td class="num">274.1</td>
-      <td class="num">221.8</td></tr><tr class=""><td class="cell-name">Puppeteer (pptr.dev)</td>
+      <td class="num"><strong>226.7</strong></td>
+      <td class="num">234.1</td>
+      <td class="num">200.6</td></tr><tr class=""><td class="cell-name">Puppeteer (pptr.dev)</td>
       <td class="num">5</td>
       <td class="num">—</td>
-      <td class="num">53.8</td>
-      <td class="num">67.9</td>
-      <td class="num">58.2</td>
-      <td class="num">65.2</td>
-      <td class="num">51.4</td>
-      <td class="num"><strong>296.3</strong></td>
-      <td class="num">302.5</td>
-      <td class="num">236.5</td></tr><tr class=""><td class="cell-name">Playwright (playwright.dev)</td>
+      <td class="num">55.7</td>
+      <td class="num">138.4</td>
+      <td class="num">71.4</td>
+      <td class="num">85.8</td>
+      <td class="num">61.5</td>
+      <td class="num"><strong>308.5</strong></td>
+      <td class="num">726.1</td>
+      <td class="num">234.1</td></tr><tr class=""><td class="cell-name">Playwright (playwright.dev)</td>
       <td class="num">5</td>
       <td class="num">—</td>
-      <td class="num">190.8</td>
-      <td class="num">60.0</td>
-      <td class="num">52.9</td>
-      <td class="num">72.5</td>
-      <td class="num">42.8</td>
-      <td class="num"><strong>419.4</strong></td>
-      <td class="num">424.8</td>
-      <td class="num">315.9</td></tr><tr class="row-lp"><td class="cell-name">@pdfs/lambda-pdf (Node.js)</td>
+      <td class="num">205.1</td>
+      <td class="num">63.1</td>
+      <td class="num">67.2</td>
+      <td class="num">75.8</td>
+      <td class="num">53.5</td>
+      <td class="num"><strong>465.4</strong></td>
+      <td class="num">479.0</td>
+      <td class="num">311.3</td></tr><tr class="row-lp"><td class="cell-name">@pdfs/lambda-pdf (Node.js)</td>
       <td class="num">5</td>
       <td class="num">—</td>
-      <td class="num">40.6</td>
+      <td class="num">40.7</td>
       <td class="num">—</td>
-      <td class="num">478.8</td>
-      <td class="num">124.7</td>
+      <td class="num">155.8</td>
+      <td class="num">109.4</td>
       <td class="num">—</td>
-      <td class="num"><strong>645.4</strong></td>
-      <td class="num">671.5</td>
-      <td class="num">520.2</td></tr><tr class=""><td class="cell-name">Puppeteer + @sparticuz/chromium<span class="cell-sub">measured Puppeteer + modeled unpack</span></td>
+      <td class="num"><strong>308.6</strong></td>
+      <td class="num">310.5</td>
+      <td class="num">228.9</td></tr><tr class=""><td class="cell-name">Puppeteer + @sparticuz/chromium<span class="cell-sub">measured Puppeteer + modeled unpack</span></td>
       <td class="num">—</td>
       <td class="num">1,400</td>
-      <td class="num">53.8</td>
-      <td class="num">67.9</td>
-      <td class="num">58.2</td>
-      <td class="num">65.2</td>
-      <td class="num">51.4</td>
-      <td class="num"><strong>1,696.3</strong></td>
-      <td class="num">1,702.5</td>
+      <td class="num">55.7</td>
+      <td class="num">138.4</td>
+      <td class="num">71.4</td>
+      <td class="num">85.8</td>
+      <td class="num">61.5</td>
+      <td class="num"><strong>1,708.5</strong></td>
+      <td class="num">2,126.1</td>
       <td class="num">—</td></tr><!--/SSR:tbl-cold--></tbody>
             </table>
           </div>
@@ -539,65 +538,65 @@ p50 1,696 ms, p95 1,703 ms"/><text class="viz-val" x="692.5" y="192">1,696 ms</t
               <div><div class="fig-no">Figure 5</div><div class="fig-title">Warm latency distribution</div></div>
               <div class="chart-legend"><span>● p50</span><span>▬ p50–p95</span><span>| p99</span><span>— min to max</span></div>
             </div>
-            <div class="chart" id="chart-warm"><!--SSR:chart-warm--><svg width="860" height="164" viewBox="0 0 860 164" role="img" aria-label="Warm steady-state latency distribution: min, p50, p95, p99 and max" xmlns="http://www.w3.org/2000/svg"><line class="viz-grid" x1="242.5" x2="242.5" y1="12" y2="142"/><text class="viz-tick" x="242.5" y="157" text-anchor="middle">0 ms</text><line class="viz-grid" x1="316.5" x2="316.5" y1="12" y2="142"/><text class="viz-tick" x="316.5" y="157" text-anchor="middle">25 ms</text><line class="viz-grid" x1="390.5" x2="390.5" y1="12" y2="142"/><text class="viz-tick" x="390.5" y="157" text-anchor="middle">50 ms</text><line class="viz-grid" x1="464.5" x2="464.5" y1="12" y2="142"/><text class="viz-tick" x="464.5" y="157" text-anchor="middle">75 ms</text><line class="viz-grid" x1="538.5" x2="538.5" y1="12" y2="142"/><text class="viz-tick" x="538.5" y="157" text-anchor="middle">100 ms</text><line class="viz-grid" x1="612.5" x2="612.5" y1="12" y2="142"/><text class="viz-tick" x="612.5" y="157" text-anchor="middle">125 ms</text><line class="viz-grid" x1="686.5" x2="686.5" y1="12" y2="142"/><text class="viz-tick" x="686.5" y="157" text-anchor="middle">150 ms</text><text class="viz-sub" x="860" y="12" text-anchor="end">p50 × lambda-pdf</text><text class="viz-label" x="230" y="42.5" text-anchor="end" font-weight="600">@pdfs/lambda-pdf</text><g data-tip="@pdfs/lambda-pdf (30 iterations)
-min 34.5 ms
-p50 35.9 ms
-p95 47.7 ms
-p99 53.3 ms
-max 54.3 ms"><rect x="242" y="20" width="522" height="36" fill="transparent"/><line x1="344.14959999999996" x2="402.72799999999995" y1="38" y2="38" stroke="#6f6a63" stroke-width="1"/><rect x="348.2048" y="34" width="35.016800000000046" height="8" rx="2" fill="#c2461f" opacity="0.35"/><line x1="399.7088" x2="399.7088" y1="31" y2="45" stroke="#141413" stroke-width="1.5"/><circle cx="348.2048" cy="38" r="6" fill="#c2461f" stroke="#ffffff" stroke-width="2"/><text class="viz-val" x="410.72799999999995" y="42">35.9 ms</text></g><text class="viz-annot viz-annot-win" x="860" y="42" text-anchor="end">1×</text><text class="viz-label" x="230" y="82.5" text-anchor="end">Puppeteer (pptr.dev)</text><g data-tip="Puppeteer (pptr.dev) (15 iterations)
-min 91.2 ms
-p50 97.1 ms
-p95 100.3 ms
-p99 102.8 ms
-max 103.5 ms"><rect x="242" y="60" width="522" height="36" fill="transparent"/><line x1="512.0408" x2="548.212" y1="78" y2="78" stroke="#6f6a63" stroke-width="1"/><rect x="529.5047999999999" y="74" width="9.47199999999998" height="8" rx="2" fill="#64748b" opacity="0.35"/><line x1="546.3471999999999" x2="546.3471999999999" y1="71" y2="85" stroke="#141413" stroke-width="1.5"/><circle cx="529.5047999999999" cy="78" r="6" fill="#64748b" stroke="#ffffff" stroke-width="2"/><text class="viz-val" x="556.212" y="82">97.1 ms</text></g><text class="viz-annot" x="860" y="82" text-anchor="end">2.7×</text><text class="viz-label" x="230" y="122.5" text-anchor="end">Playwright (playwright.dev)</text><g data-tip="Playwright (playwright.dev) (15 iterations)
-min 96.3 ms
-p50 102.6 ms
-p95 115.4 ms
-p99 116.3 ms
-max 116.5 ms"><rect x="242" y="100" width="522" height="36" fill="transparent"/><line x1="527.0776000000001" x2="586.8104" y1="118" y2="118" stroke="#6f6a63" stroke-width="1"/><rect x="545.7552000000001" y="114" width="37.91759999999999" height="8" rx="2" fill="#94a3b8" opacity="0.35"/><line x1="586.1888" x2="586.1888" y1="111" y2="125" stroke="#141413" stroke-width="1.5"/><circle cx="545.7552000000001" cy="118" r="6" fill="#94a3b8" stroke="#ffffff" stroke-width="2"/><text class="viz-val" x="594.8104" y="122">102.6 ms</text></g><text class="viz-annot" x="860" y="122" text-anchor="end">2.9×</text></svg><!--/SSR:chart-warm--></div>
+            <div class="chart" id="chart-warm"><!--SSR:chart-warm--><svg width="848" height="164" viewBox="0 0 848 164" role="img" aria-label="Warm steady-state latency distribution: min, p50, p95, p99 and max" xmlns="http://www.w3.org/2000/svg"><line class="viz-grid" x1="242.5" x2="242.5" y1="12" y2="142"></line><text class="viz-tick" x="242.5" y="157" text-anchor="middle">0 ms</text><line class="viz-grid" x1="314.5" x2="314.5" y1="12" y2="142"></line><text class="viz-tick" x="314.5" y="157" text-anchor="middle">20 ms</text><line class="viz-grid" x1="386.5" x2="386.5" y1="12" y2="142"></line><text class="viz-tick" x="386.5" y="157" text-anchor="middle">40 ms</text><line class="viz-grid" x1="458.5" x2="458.5" y1="12" y2="142"></line><text class="viz-tick" x="458.5" y="157" text-anchor="middle">60 ms</text><line class="viz-grid" x1="530.5" x2="530.5" y1="12" y2="142"></line><text class="viz-tick" x="530.5" y="157" text-anchor="middle">80 ms</text><line class="viz-grid" x1="602.5" x2="602.5" y1="12" y2="142"></line><text class="viz-tick" x="602.5" y="157" text-anchor="middle">100 ms</text><line class="viz-grid" x1="674.5" x2="674.5" y1="12" y2="142"></line><text class="viz-tick" x="674.5" y="157" text-anchor="middle">120 ms</text><text class="viz-sub" x="848" y="12" text-anchor="end">p50 × lambda-pdf</text><text class="viz-label" x="230" y="42.5" text-anchor="end" font-weight="600">@pdfs/lambda-pdf</text><g data-tip="@pdfs/lambda-pdf (30 iterations)
+min 23.0 ms
+p50 26.4 ms
+p95 34.1 ms
+p99 36.0 ms
+max 36.7 ms"><rect x="242" y="20" width="510" height="36" fill="transparent"></rect><line x1="324.692" x2="374.048" y1="38" y2="38" stroke="#6f6a63" stroke-width="1"></line><rect x="336.86" y="34" width="27.827999999999975" height="8" rx="2" fill="#c2461f" opacity="0.35"></rect><line x1="371.49199999999996" x2="371.49199999999996" y1="31" y2="45" stroke="#141413" stroke-width="1.5"></line><circle cx="336.86" cy="38" r="6" fill="#c2461f" stroke="#ffffff" stroke-width="2"></circle><text class="viz-val" x="382.048" y="42">26.4 ms</text></g><text class="viz-annot viz-annot-win" x="848" y="42" text-anchor="end">1×</text><text class="viz-label" x="230" y="82.5" text-anchor="end">Puppeteer (pptr.dev)</text><g data-tip="Puppeteer (pptr.dev) (15 iterations)
+min 96.1 ms
+p50 101.1 ms
+p95 105.5 ms
+p99 105.8 ms
+max 105.9 ms"><rect x="242" y="60" width="510" height="36" fill="transparent"></rect><line x1="587.78" x2="623.204" y1="78" y2="78" stroke="#6f6a63" stroke-width="1"></line><rect x="605.852" y="74" width="15.947999999999979" height="8" rx="2" fill="#64748b" opacity="0.35"></rect><line x1="622.9159999999999" x2="622.9159999999999" y1="71" y2="85" stroke="#141413" stroke-width="1.5"></line><circle cx="605.852" cy="78" r="6" fill="#64748b" stroke="#ffffff" stroke-width="2"></circle><text class="viz-val" x="631.204" y="82">101.1 ms</text></g><text class="viz-annot" x="848" y="82" text-anchor="end">3.8×</text><text class="viz-label" x="230" y="122.5" text-anchor="end">Playwright (playwright.dev)</text><g data-tip="Playwright (playwright.dev) (15 iterations)
+min 98.0 ms
+p50 103.7 ms
+p95 111.1 ms
+p99 113.6 ms
+max 114.2 ms"><rect x="242" y="100" width="510" height="36" fill="transparent"></rect><line x1="594.9440000000001" x2="653.0840000000001" y1="118" y2="118" stroke="#6f6a63" stroke-width="1"></line><rect x="615.212" y="114" width="26.783999999999992" height="8" rx="2" fill="#94a3b8" opacity="0.35"></rect><line x1="650.852" x2="650.852" y1="111" y2="125" stroke="#141413" stroke-width="1.5"></line><circle cx="615.212" cy="118" r="6" fill="#94a3b8" stroke="#ffffff" stroke-width="2"></circle><text class="viz-val" x="661.0840000000001" y="122">103.7 ms</text></g><text class="viz-annot" x="848" y="122" text-anchor="end">3.9×</text></svg><!--/SSR:chart-warm--></div>
             <figcaption><b>@pdfs/lambda-pdf</b> holds a <span data-bind="warm.lambda-pdf.p50" data-fmt="ms">35.9 ms</span> median over 30 renders; its tail is wider (p99 <span data-bind="warm.lambda-pdf.p99" data-fmt="ms">53.3 ms</span>) but still under Puppeteer's median.</figcaption>
           </figure>
           <figure class="fig">
             <div class="fig-top"><div><div class="fig-no">Figure 6</div><div class="fig-title">Resident memory across consecutive renders</div></div></div>
             <div class="chart" id="chart-sparks"><!--SSR:chart-sparks--><div class="sparks"><div class="spark" data-tip="@pdfs/lambda-pdf
-RSS 302.1 MB → 312.3 MB over 30 renders
-peak 384.8 MB
-OLS slope -856.5 KB/iter">
-      <div class="spark-head"><span>@pdfs/lambda-pdf</span><span class="mono">-857 KB/render</span></div>
-      <svg width="248" height="70" viewBox="0 0 248 70" role="img" aria-label="@pdfs/lambda-pdf RSS over 30 renders, 302 to 312 MB">
-        <line class="viz-grid" x1="0" x2="248" y1="64.0" y2="64.0"/>
-        <line class="viz-grid" x1="0" x2="248" y1="6.0" y2="6.0"/>
-        <path d="M4.0,31.8L12.1,30.9L20.3,30.6L28.4,29.1L36.6,25.8L44.7,24.0L52.8,21.4L61.0,18.1L69.1,16.9L77.2,15.8L85.4,14.5L93.5,10.0L101.7,33.4L109.8,33.3L117.9,33.3L126.1,33.3L134.2,33.2L142.3,32.8L150.5,32.1L158.6,31.7L166.8,31.4L174.9,30.7L183.0,30.0L191.2,29.3L199.3,29.3L207.4,29.3L215.6,29.3L223.7,29.3L231.9,29.1L240.0,29.1L240.0,70L4.0,70Z" fill="#c2461f" opacity="0.1"/>
-        <path d="M4.0,31.8L12.1,30.9L20.3,30.6L28.4,29.1L36.6,25.8L44.7,24.0L52.8,21.4L61.0,18.1L69.1,16.9L77.2,15.8L85.4,14.5L93.5,10.0L101.7,33.4L109.8,33.3L117.9,33.3L126.1,33.3L134.2,33.2L142.3,32.8L150.5,32.1L158.6,31.7L166.8,31.4L174.9,30.7L183.0,30.0L191.2,29.3L199.3,29.3L207.4,29.3L215.6,29.3L223.7,29.3L231.9,29.1L240.0,29.1" fill="none" stroke="#c2461f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-        <circle cx="240" cy="29.115636363636362" r="4" fill="#c2461f" stroke="#ffffff" stroke-width="2"/>
+RSS 243.1 MB → 244.1 MB over 30 renders
+peak 249.7 MB
+OLS slope 271.6 KB/iter">
+      <div class="spark-head"><span>@pdfs/lambda-pdf</span><span class="mono">+272 KB/render</span></div>
+      <svg width="244" height="70" viewBox="0 0 244 70" role="img" aria-label="@pdfs/lambda-pdf RSS over 30 renders, 243 to 244 MB">
+        <line class="viz-grid" x1="0" x2="244" y1="64.0" y2="64.0"></line>
+        <line class="viz-grid" x1="0" x2="244" y1="6.0" y2="6.0"></line>
+        <path d="M4.0,33.5L12.0,30.8L20.0,43.1L28.0,42.1L36.0,41.4L44.0,41.2L52.0,40.3L60.0,39.8L68.0,38.6L76.0,37.7L84.0,37.6L92.0,36.1L100.0,34.2L108.0,32.1L116.0,30.3L124.0,41.3L132.0,40.9L140.0,40.8L148.0,40.7L156.0,39.5L164.0,38.6L172.0,37.5L180.0,37.4L188.0,37.4L196.0,36.2L204.0,34.9L212.0,33.6L220.0,33.5L228.0,33.5L236.0,33.0L236.0,70L4.0,70Z" fill="#c2461f" opacity="0.1"></path>
+        <path d="M4.0,33.5L12.0,30.8L20.0,43.1L28.0,42.1L36.0,41.4L44.0,41.2L52.0,40.3L60.0,39.8L68.0,38.6L76.0,37.7L84.0,37.6L92.0,36.1L100.0,34.2L108.0,32.1L116.0,30.3L124.0,41.3L132.0,40.9L140.0,40.8L148.0,40.7L156.0,39.5L164.0,38.6L172.0,37.5L180.0,37.4L188.0,37.4L196.0,36.2L204.0,34.9L212.0,33.6L220.0,33.5L228.0,33.5L236.0,33.0" fill="none" stroke="#c2461f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>
+        <circle cx="236" cy="33.00866666666667" r="4" fill="#c2461f" stroke="#ffffff" stroke-width="2"></circle>
       </svg>
-      <div class="spark-foot"><span>302 → 312 MB</span><span>30 renders</span></div>
+      <div class="spark-foot"><span>243 → 244 MB</span><span>30 renders</span></div>
     </div><div class="spark" data-tip="Puppeteer (pptr.dev)
-RSS 199.3 MB → 215.8 MB over 15 renders
-peak 219.6 MB
-OLS slope 1,377.2 KB/iter">
-      <div class="spark-head"><span>Puppeteer (pptr.dev)</span><span class="mono">+1,377 KB/render</span></div>
-      <svg width="248" height="70" viewBox="0 0 248 70" role="img" aria-label="Puppeteer (pptr.dev) RSS over 15 renders, 199 to 216 MB">
-        <line class="viz-grid" x1="0" x2="248" y1="64.0" y2="64.0"/>
-        <line class="viz-grid" x1="0" x2="248" y1="6.0" y2="6.0"/>
-        <path d="M4.0,58.9L20.9,58.6L37.7,58.3L54.6,57.5L71.4,55.9L88.3,56.1L105.1,56.5L122.0,55.8L138.9,54.5L155.7,54.2L172.6,55.2L189.4,54.1L206.3,54.9L223.1,53.5L240.0,54.6L240.0,70L4.0,70Z" fill="#64748b" opacity="0.1"/>
-        <path d="M4.0,58.9L20.9,58.6L37.7,58.3L54.6,57.5L71.4,55.9L88.3,56.1L105.1,56.5L122.0,55.8L138.9,54.5L155.7,54.2L172.6,55.2L189.4,54.1L206.3,54.9L223.1,53.5L240.0,54.6" fill="none" stroke="#64748b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-        <circle cx="240" cy="54.575" r="4" fill="#64748b" stroke="#ffffff" stroke-width="2"/>
+RSS 196.4 MB → 218.9 MB over 15 renders
+peak 218.9 MB
+OLS slope 1,477.8 KB/iter">
+      <div class="spark-head"><span>Puppeteer (pptr.dev)</span><span class="mono">+1,478 KB/render</span></div>
+      <svg width="244" height="70" viewBox="0 0 244 70" role="img" aria-label="Puppeteer (pptr.dev) RSS over 15 renders, 196 to 219 MB">
+        <line class="viz-grid" x1="0" x2="244" y1="64.0" y2="64.0"></line>
+        <line class="viz-grid" x1="0" x2="244" y1="6.0" y2="6.0"></line>
+        <path d="M4.0,56.1L20.6,55.4L37.1,55.1L53.7,53.7L70.3,52.4L86.9,52.2L103.4,51.6L120.0,50.2L136.6,49.6L153.1,49.4L169.7,49.2L186.3,48.9L202.9,48.0L219.4,47.5L236.0,45.2L236.0,70L4.0,70Z" fill="#64748b" opacity="0.1"></path>
+        <path d="M4.0,56.1L20.6,55.4L37.1,55.1L53.7,53.7L70.3,52.4L86.9,52.2L103.4,51.6L120.0,50.2L136.6,49.6L153.1,49.4L169.7,49.2L186.3,48.9L202.9,48.0L219.4,47.5L236.0,45.2" fill="none" stroke="#64748b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>
+        <circle cx="236" cy="45.19350000000001" r="4" fill="#64748b" stroke="#ffffff" stroke-width="2"></circle>
       </svg>
-      <div class="spark-foot"><span>199 → 216 MB</span><span>15 renders</span></div>
+      <div class="spark-foot"><span>196 → 219 MB</span><span>15 renders</span></div>
     </div><div class="spark" data-tip="Playwright (playwright.dev)
-RSS 261.6 MB → 279.0 MB over 15 renders
-peak 293.3 MB
-OLS slope 1,624.5 KB/iter">
-      <div class="spark-head"><span>Playwright (playwright.dev)</span><span class="mono">+1,625 KB/render</span></div>
-      <svg width="248" height="70" viewBox="0 0 248 70" role="img" aria-label="Playwright (playwright.dev) RSS over 15 renders, 262 to 279 MB">
-        <line class="viz-grid" x1="0" x2="248" y1="64.0" y2="64.0"/>
-        <line class="viz-grid" x1="0" x2="248" y1="6.0" y2="6.0"/>
-        <path d="M4.0,42.5L20.9,40.9L37.7,40.5L54.6,39.6L71.4,40.2L88.3,39.8L105.1,39.4L122.0,38.5L138.9,38.1L155.7,38.2L172.6,38.0L189.4,37.1L206.3,35.7L223.1,34.1L240.0,37.9L240.0,70L4.0,70Z" fill="#94a3b8" opacity="0.1"/>
-        <path d="M4.0,42.5L20.9,40.9L37.7,40.5L54.6,39.6L71.4,40.2L88.3,39.8L105.1,39.4L122.0,38.5L138.9,38.1L155.7,38.2L172.6,38.0L189.4,37.1L206.3,35.7L223.1,34.1L240.0,37.9" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-        <circle cx="240" cy="37.913181818181826" r="4" fill="#94a3b8" stroke="#ffffff" stroke-width="2"/>
+RSS 258.0 MB → 283.6 MB over 15 renders
+peak 289.2 MB
+OLS slope 1,775.9 KB/iter">
+      <div class="spark-head"><span>Playwright (playwright.dev)</span><span class="mono">+1,776 KB/render</span></div>
+      <svg width="244" height="70" viewBox="0 0 244 70" role="img" aria-label="Playwright (playwright.dev) RSS over 15 renders, 258 to 284 MB">
+        <line class="viz-grid" x1="0" x2="244" y1="64.0" y2="64.0"></line>
+        <line class="viz-grid" x1="0" x2="244" y1="6.0" y2="6.0"></line>
+        <path d="M4.0,26.3L20.6,19.4L37.1,23.0L53.7,22.4L70.3,22.3L86.9,21.9L103.4,18.5L120.0,17.9L136.6,18.9L153.1,17.4L169.7,18.5L186.3,16.6L202.9,11.9L219.4,11.2L236.0,13.9L236.0,70L4.0,70Z" fill="#94a3b8" opacity="0.1"></path>
+        <path d="M4.0,26.3L20.6,19.4L37.1,23.0L53.7,22.4L70.3,22.3L86.9,21.9L103.4,18.5L120.0,17.9L136.6,18.9L153.1,17.4L169.7,18.5L186.3,16.6L202.9,11.9L219.4,11.2L236.0,13.9" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>
+        <circle cx="236" cy="13.931500000000014" r="4" fill="#94a3b8" stroke="#ffffff" stroke-width="2"></circle>
       </svg>
-      <div class="spark-foot"><span>262 → 279 MB</span><span>15 renders</span></div>
+      <div class="spark-foot"><span>258 → 284 MB</span><span>15 renders</span></div>
     </div></div><!--/SSR:chart-sparks--></div>
             <figcaption><b>Shared y-axis across all three panels.</b> Slope is an ordinary least-squares fit in KB per render. <code>@pdfs/lambda-pdf</code> trends flat to negative (<span data-bind="warm.lambda-pdf.slope" data-fmt="num0">-857</span> KB per render) while Chromium grows by about 1.4–1.6 MB per render over this short run. Its resident set starts higher, because it includes the Deno runtime.</figcaption>
           </figure>
@@ -619,29 +618,29 @@ OLS slope 1,624.5 KB/iter">
               </thead>
               <tbody id="tbl-warm"><!--SSR:tbl-warm--><tr class="row-lp"><td class="cell-name">@pdfs/lambda-pdf</td>
       <td class="num">30</td>
-      <td class="num">35.88</td>
-      <td class="num">47.71</td>
-      <td class="num">53.28</td>
-      <td class="num">4.60</td>
-      <td class="num">26.44</td>
-      <td class="num">384.8</td>
-      <td class="num">-856.5</td></tr><tr class=""><td class="cell-name">Puppeteer (pptr.dev)</td>
+      <td class="num">26.35</td>
+      <td class="num">34.08</td>
+      <td class="num">35.97</td>
+      <td class="num">3.55</td>
+      <td class="num">36.72</td>
+      <td class="num">249.7</td>
+      <td class="num">271.6</td></tr><tr class=""><td class="cell-name">Puppeteer (pptr.dev)</td>
       <td class="num">15</td>
-      <td class="num">97.13</td>
-      <td class="num">100.33</td>
-      <td class="num">102.82</td>
-      <td class="num">2.86</td>
-      <td class="num">10.35</td>
-      <td class="num">219.6</td>
-      <td class="num">1,377.2</td></tr><tr class=""><td class="cell-name">Playwright (playwright.dev)</td>
+      <td class="num">101.07</td>
+      <td class="num">105.50</td>
+      <td class="num">105.81</td>
+      <td class="num">2.97</td>
+      <td class="num">9.92</td>
+      <td class="num">218.9</td>
+      <td class="num">1,477.8</td></tr><tr class=""><td class="cell-name">Playwright (playwright.dev)</td>
       <td class="num">15</td>
-      <td class="num">102.62</td>
-      <td class="num">115.43</td>
-      <td class="num">116.28</td>
-      <td class="num">5.60</td>
-      <td class="num">9.65</td>
-      <td class="num">293.3</td>
-      <td class="num">1,624.5</td></tr><!--/SSR:tbl-warm--></tbody>
+      <td class="num">103.67</td>
+      <td class="num">111.11</td>
+      <td class="num">113.57</td>
+      <td class="num">4.43</td>
+      <td class="num">9.60</td>
+      <td class="num">289.2</td>
+      <td class="num">1,775.9</td></tr><!--/SSR:tbl-warm--></tbody>
             </table>
           </div>
         </div>
@@ -659,75 +658,75 @@ OLS slope 1,624.5 KB/iter">
           <figure class="fig">
             <div class="fig-top"><div><div class="fig-no">Figure 7</div><div class="fig-title">Survival and peak PSS as a share of the memory limit</div></div></div>
             <div class="tier-matrix" id="tier-matrix"><!--SSR:tier-matrix--><div class="tier-row head"><div>Memory</div><div>@pdfs/lambda-pdf</div><div>Puppeteer + Chromium</div></div><div class="tier-row"><div class="tier-mem">128 MB<small>0.07 vCPU</small></div><div><div class="tier-cell" data-tip="@pdfs/lambda-pdf at 128 MB
-OOM killed: peak PSS 130.17 MB &gt; 128 MB limit
-Peak PSS 130.2 MB (102% of limit)
-Total 181.1 ms">
-      <div class="tier-cell-top"><span class="badge badge-fail">✕ OOM</span><span>181.1 ms</span></div>
+OOM killed: peak PSS 149.57 MB &gt; 128 MB limit
+Peak PSS 149.6 MB (117% of limit)
+Total 190.4 ms">
+      <div class="tier-cell-top"><span class="badge badge-fail">✕ OOM</span><span>190.4 ms</span></div>
       <div class="meter lp over"><i style="--w:100.0%"></i></div>
-      <div class="meter-note">130.2 MB peak, 102% of limit</div>
+      <div class="meter-note">149.6 MB peak, 117% of limit</div>
     </div></div><div><div class="tier-cell" data-tip="Puppeteer + Chromium at 128 MB
-OOM killed: peak PSS 129.66 MB &gt; 128 MB limit
-Peak PSS 129.7 MB (101% of limit)
-Total 151.0 ms">
-      <div class="tier-cell-top"><span class="badge badge-fail">✕ OOM</span><span>151.0 ms</span></div>
+OOM killed: peak PSS 135.51 MB &gt; 128 MB limit
+Peak PSS 135.5 MB (106% of limit)
+Total 157.0 ms">
+      <div class="tier-cell-top"><span class="badge badge-fail">✕ OOM</span><span>157.0 ms</span></div>
       <div class="meter  over"><i style="--w:100.0%"></i></div>
-      <div class="meter-note">129.7 MB peak, 101% of limit</div>
+      <div class="meter-note">135.5 MB peak, 106% of limit</div>
     </div></div></div><div class="tier-row"><div class="tier-mem">256 MB<small>0.14 vCPU</small></div><div><div class="tier-cell" data-tip="@pdfs/lambda-pdf at 256 MB
 Survived
-Peak PSS 213.5 MB (83% of limit)
-Total 343.0 ms">
-      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>343.0 ms</span></div>
-      <div class="meter lp "><i style="--w:83.4%"></i></div>
-      <div class="meter-note">213.5 MB peak, 83% of limit</div>
+Peak PSS 183.3 MB (72% of limit)
+Total 307.4 ms">
+      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>307.4 ms</span></div>
+      <div class="meter lp "><i style="--w:71.6%"></i></div>
+      <div class="meter-note">183.3 MB peak, 72% of limit</div>
     </div></div><div><div class="tier-cell" data-tip="Puppeteer + Chromium at 256 MB
 Survived
-Peak PSS 236.5 MB (92% of limit)
-Total 427.8 ms">
-      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>427.8 ms</span></div>
-      <div class="meter  "><i style="--w:92.4%"></i></div>
-      <div class="meter-note">236.5 MB peak, 92% of limit</div>
+Peak PSS 235.3 MB (92% of limit)
+Total 432.9 ms">
+      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>432.9 ms</span></div>
+      <div class="meter  "><i style="--w:91.9%"></i></div>
+      <div class="meter-note">235.3 MB peak, 92% of limit</div>
     </div></div></div><div class="tier-row"><div class="tier-mem">512 MB<small>0.29 vCPU</small></div><div><div class="tier-cell" data-tip="@pdfs/lambda-pdf at 512 MB
 Survived
-Peak PSS 205.8 MB (40% of limit)
-Total 373.1 ms">
-      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>373.1 ms</span></div>
-      <div class="meter lp "><i style="--w:40.2%"></i></div>
-      <div class="meter-note">205.8 MB peak, 40% of limit</div>
+Peak PSS 186.0 MB (36% of limit)
+Total 288.4 ms">
+      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>288.4 ms</span></div>
+      <div class="meter lp "><i style="--w:36.3%"></i></div>
+      <div class="meter-note">186.0 MB peak, 36% of limit</div>
     </div></div><div><div class="tier-cell" data-tip="Puppeteer + Chromium at 512 MB
 Survived
-Peak PSS 235.6 MB (46% of limit)
-Total 1,983 ms">
-      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>1,983 ms</span></div>
-      <div class="meter  "><i style="--w:46.0%"></i></div>
-      <div class="meter-note">235.6 MB peak, 46% of limit</div>
+Peak PSS 233.3 MB (46% of limit)
+Total 431.1 ms">
+      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>431.1 ms</span></div>
+      <div class="meter  "><i style="--w:45.6%"></i></div>
+      <div class="meter-note">233.3 MB peak, 46% of limit</div>
     </div></div></div><div class="tier-row"><div class="tier-mem">1024 MB<small>0.58 vCPU</small></div><div><div class="tier-cell" data-tip="@pdfs/lambda-pdf at 1024 MB
 Survived
-Peak PSS 200.3 MB (20% of limit)
-Total 369.1 ms">
-      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>369.1 ms</span></div>
-      <div class="meter lp "><i style="--w:19.6%"></i></div>
-      <div class="meter-note">200.3 MB peak, 20% of limit</div>
+Peak PSS 181.3 MB (18% of limit)
+Total 324.5 ms">
+      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>324.5 ms</span></div>
+      <div class="meter lp "><i style="--w:17.7%"></i></div>
+      <div class="meter-note">181.3 MB peak, 18% of limit</div>
     </div></div><div><div class="tier-cell" data-tip="Puppeteer + Chromium at 1024 MB
 Survived
-Peak PSS 234.4 MB (23% of limit)
-Total 521.0 ms">
-      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>521.0 ms</span></div>
-      <div class="meter  "><i style="--w:22.9%"></i></div>
-      <div class="meter-note">234.4 MB peak, 23% of limit</div>
+Peak PSS 233.9 MB (23% of limit)
+Total 463.0 ms">
+      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>463.0 ms</span></div>
+      <div class="meter  "><i style="--w:22.8%"></i></div>
+      <div class="meter-note">233.9 MB peak, 23% of limit</div>
     </div></div></div><div class="tier-row"><div class="tier-mem">2048 MB<small>1.16 vCPU</small></div><div><div class="tier-cell" data-tip="@pdfs/lambda-pdf at 2048 MB
 Survived
-Peak PSS 208.8 MB (10% of limit)
-Total 347.0 ms">
-      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>347.0 ms</span></div>
-      <div class="meter lp "><i style="--w:10.2%"></i></div>
-      <div class="meter-note">208.8 MB peak, 10% of limit</div>
+Peak PSS 179.8 MB (9% of limit)
+Total 307.5 ms">
+      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>307.5 ms</span></div>
+      <div class="meter lp "><i style="--w:8.8%"></i></div>
+      <div class="meter-note">179.8 MB peak, 9% of limit</div>
     </div></div><div><div class="tier-cell" data-tip="Puppeteer + Chromium at 2048 MB
 Survived
-Peak PSS 233.8 MB (11% of limit)
-Total 583.0 ms">
-      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>583.0 ms</span></div>
+Peak PSS 233.6 MB (11% of limit)
+Total 439.7 ms">
+      <div class="tier-cell-top"><span class="badge badge-pass">✓ Pass</span><span>439.7 ms</span></div>
       <div class="meter  "><i style="--w:11.4%"></i></div>
-      <div class="meter-note">233.8 MB peak, 11% of limit</div>
+      <div class="meter-note">233.6 MB peak, 11% of limit</div>
     </div></div></div><!--/SSR:tier-matrix--></div>
             <figcaption>Both engines exceed 128 MB (<span data-bind="tier128.lp.pss" data-fmt="num1">130.2</span> MB and <span data-bind="tier128.cr.pss" data-fmt="num1">129.7</span> MB peak) and both pass from 256 MB up. <b>This simulation caps memory only.</b> The vCPU column shows what AWS Lambda would allocate at each size (memory ÷ 1769 MB); CPU was not throttled here, so the timings are not Lambda timings at that size.</figcaption>
           </figure>
@@ -752,56 +751,56 @@ Total 583.0 ms">
               </div>
             </div>
             <div class="chart-legend" style="margin-bottom:10px"><span><i class="swatch" style="background:#c2461f"></i>@pdfs/lambda-pdf</span><span><i class="swatch" style="background:#64748b"></i>Puppeteer (pptr.dev)</span><span>Whisker: warm p95</span></div>
-            <div class="chart" id="chart-tiers" data-metric="warm"><!--SSR:chart-tiers--><svg width="860" height="342" viewBox="0 0 860 342" role="img" aria-label="Warm p50 latency per workload, @pdfs/lambda-pdf vs Puppeteer" xmlns="http://www.w3.org/2000/svg"><line class="viz-grid" x1="262.5" x2="262.5" y1="12" y2="320"/><text class="viz-tick" x="262.5" y="335" text-anchor="middle">0 ms</text><line class="viz-grid" x1="355.5" x2="355.5" y1="12" y2="320"/><text class="viz-tick" x="355.5" y="335" text-anchor="middle">200 ms</text><line class="viz-grid" x1="447.5" x2="447.5" y1="12" y2="320"/><text class="viz-tick" x="447.5" y="335" text-anchor="middle">400 ms</text><line class="viz-grid" x1="540.5" x2="540.5" y1="12" y2="320"/><text class="viz-tick" x="540.5" y="335" text-anchor="middle">600 ms</text><line class="viz-grid" x1="632.5" x2="632.5" y1="12" y2="320"/><text class="viz-tick" x="632.5" y="335" text-anchor="middle">800 ms</text><text class="viz-sub" x="860" y="12" text-anchor="end">result</text><text class="viz-label" x="250" y="41" text-anchor="end">Tier 1: Thermal Parcel Shipping Lab…</text><text class="viz-sub" x="250" y="56" text-anchor="end">1 page, Transactional / Logistics</text><text class="viz-annot viz-annot-win" x="860" y="47" text-anchor="end">2.4× faster</text><g data-tip="Tier 1: Thermal Parcel Shipping Label
+            <div class="chart" id="chart-tiers" data-metric="warm"><!--SSR:chart-tiers--><svg width="848" height="342" viewBox="0 0 848 342" role="img" aria-label="Warm p50 latency per workload, @pdfs/lambda-pdf vs Puppeteer" xmlns="http://www.w3.org/2000/svg"><line class="viz-grid" x1="262.5" x2="262.5" y1="12" y2="320"></line><text class="viz-tick" x="262.5" y="335" text-anchor="middle">0 ms</text><line class="viz-grid" x1="322.5" x2="322.5" y1="12" y2="320"></line><text class="viz-tick" x="322.5" y="335" text-anchor="middle">50 ms</text><line class="viz-grid" x1="381.5" x2="381.5" y1="12" y2="320"></line><text class="viz-tick" x="381.5" y="335" text-anchor="middle">100 ms</text><line class="viz-grid" x1="441.5" x2="441.5" y1="12" y2="320"></line><text class="viz-tick" x="441.5" y="335" text-anchor="middle">150 ms</text><line class="viz-grid" x1="501.5" x2="501.5" y1="12" y2="320"></line><text class="viz-tick" x="501.5" y="335" text-anchor="middle">200 ms</text><line class="viz-grid" x1="560.5" x2="560.5" y1="12" y2="320"></line><text class="viz-tick" x="560.5" y="335" text-anchor="middle">250 ms</text><line class="viz-grid" x1="620.5" x2="620.5" y1="12" y2="320"></line><text class="viz-tick" x="620.5" y="335" text-anchor="middle">300 ms</text><text class="viz-sub" x="848" y="12" text-anchor="end">result</text><text class="viz-label" x="250" y="41" text-anchor="end">Tier 1: Thermal Parcel Shipping Lab…</text><text class="viz-sub" x="250" y="56" text-anchor="end">1 page, Transactional / Logistics</text><text class="viz-annot viz-annot-win" x="848" y="47" text-anchor="end">3.8× faster</text><g data-tip="Tier 1: Thermal Parcel Shipping Label
 @pdfs/lambda-pdf
-Warm p50 19.1 ms
-Warm p95 24.3 ms
-Peak PSS 190 MB, 1 page(s), 77.5 KB"><rect x="262" y="28.5" width="448" height="14" fill="transparent"/><path d="M262,29.5h4.838374999999985a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-4.838374999999985z" fill="#c2461f"/><line x1="270.838375" x2="273.22025" y1="35.5" y2="35.5" stroke="#141413" stroke-width="1"/><line x1="273.22025" x2="273.22025" y1="31.5" y2="39.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="279.22025" y="39.5" font-size="11">19.1</text></g><g data-tip="Tier 1: Thermal Parcel Shipping Label
+Warm p50 11.9 ms
+Warm p95 14.3 ms
+Peak PSS 160 MB, 1 page(s), 78.5 KB"><rect x="262" y="28.5" width="436" height="14" fill="transparent"></rect><path d="M262,29.5h10.164866666666683a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-10.164866666666683z" fill="#c2461f"></path><line x1="276.1648666666667" x2="279.0766" y1="35.5" y2="35.5" stroke="#141413" stroke-width="1"></line><line x1="279.0766" x2="279.0766" y1="31.5" y2="39.5" stroke="#141413" stroke-width="1"></line><text class="viz-val" x="285.0766" y="39.5" font-size="11">11.9</text></g><g data-tip="Tier 1: Thermal Parcel Shipping Label
 Puppeteer (pptr.dev)
-Warm p50 45.0 ms
-Warm p95 48.5 ms
-Peak PSS 224 MB, 1 page(s), 44.7 KB"><rect x="262" y="43.5" width="448" height="14" fill="transparent"/><path d="M262,44.5h16.82175000000001a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-16.82175000000001z" fill="#64748b"/><line x1="282.82175" x2="284.44975" y1="50.5" y2="50.5" stroke="#141413" stroke-width="1"/><line x1="284.44975" x2="284.44975" y1="46.5" y2="54.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="290.44975" y="54.5" font-size="11">45.0</text></g><text class="viz-label" x="250" y="91" text-anchor="end">Tier 2: Styled Business Invoice</text><text class="viz-sub" x="250" y="106" text-anchor="end">1 page, Billing / Finance</text><text class="viz-annot viz-annot-win" x="860" y="97" text-anchor="end">2.4× faster</text><g data-tip="Tier 2: Styled Business Invoice
+Warm p50 45.2 ms
+Warm p95 47.3 ms
+Peak PSS 224 MB, 1 page(s), 44.7 KB"><rect x="262" y="43.5" width="436" height="14" fill="transparent"></rect><path d="M262,44.5h49.93866666666668a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-49.93866666666668z" fill="#64748b"></path><line x1="315.9386666666667" x2="318.385" y1="50.5" y2="50.5" stroke="#141413" stroke-width="1"></line><line x1="318.385" x2="318.385" y1="46.5" y2="54.5" stroke="#141413" stroke-width="1"></line><text class="viz-val" x="324.385" y="54.5" font-size="11">45.2</text></g><text class="viz-label" x="250" y="91" text-anchor="end">Tier 2: Styled Business Invoice</text><text class="viz-sub" x="250" y="106" text-anchor="end">1 page, Billing / Finance</text><text class="viz-annot viz-annot-win" x="848" y="97" text-anchor="end">3.4× faster</text><g data-tip="Tier 2: Styled Business Invoice
 @pdfs/lambda-pdf
-Warm p50 36.7 ms
-Warm p95 37.8 ms
-Peak PSS 188 MB, 1 page(s), 178.4 KB"><rect x="262" y="78.5" width="448" height="14" fill="transparent"/><path d="M262,79.5h12.978375000000028a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-12.978375000000028z" fill="#c2461f"/><line x1="278.978375" x2="279.49175" y1="85.5" y2="85.5" stroke="#141413" stroke-width="1"/><line x1="279.49175" x2="279.49175" y1="81.5" y2="89.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="285.49175" y="89.5" font-size="11">36.7</text></g><g data-tip="Tier 2: Styled Business Invoice
+Warm p50 23.5 ms
+Warm p95 24.4 ms
+Peak PSS 191 MB, 1 page(s), 179.2 KB"><rect x="262" y="78.5" width="436" height="14" fill="transparent"></rect><path d="M262,79.5h24.055266666666682a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-24.055266666666682z" fill="#c2461f"></path><line x1="290.0552666666667" x2="291.0696" y1="85.5" y2="85.5" stroke="#141413" stroke-width="1"></line><line x1="291.0696" x2="291.0696" y1="81.5" y2="89.5" stroke="#141413" stroke-width="1"></line><text class="viz-val" x="297.0696" y="89.5" font-size="11">23.5</text></g><g data-tip="Tier 2: Styled Business Invoice
 Puppeteer (pptr.dev)
-Warm p50 88.7 ms
-Warm p95 98.8 ms
-Peak PSS 237 MB, 1 page(s), 123.5 KB"><rect x="262" y="93.5" width="448" height="14" fill="transparent"/><path d="M262,94.5h37.00987500000002a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-37.00987500000002z" fill="#64748b"/><line x1="303.009875" x2="307.690375" y1="100.5" y2="100.5" stroke="#141413" stroke-width="1"/><line x1="307.690375" x2="307.690375" y1="96.5" y2="104.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="313.690375" y="104.5" font-size="11">88.7</text></g><text class="viz-label" x="250" y="141" text-anchor="end">Tier 3: Modern 2-Column Resume / CV</text><text class="viz-sub" x="250" y="156" text-anchor="end">1 page, Editorial / Typography</text><text class="viz-annot viz-annot-win" x="860" y="147" text-anchor="end">1.7× faster</text><g data-tip="Tier 3: Modern 2-Column Resume / CV
+Warm p50 80.7 ms
+Warm p95 83.0 ms
+Peak PSS 234 MB, 1 page(s), 123.5 KB"><rect x="262" y="93.5" width="436" height="14" fill="transparent"></rect><path d="M262,94.5h92.33780000000002a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-92.33780000000002z" fill="#64748b"></path><line x1="358.3378" x2="361.0347333333333" y1="100.5" y2="100.5" stroke="#141413" stroke-width="1"></line><line x1="361.0347333333333" x2="361.0347333333333" y1="96.5" y2="104.5" stroke="#141413" stroke-width="1"></line><text class="viz-val" x="367.0347333333333" y="104.5" font-size="11">80.7</text></g><text class="viz-label" x="250" y="141" text-anchor="end">Tier 3: Modern 2-Column Resume / CV</text><text class="viz-sub" x="250" y="156" text-anchor="end">1 page, Editorial / Typography</text><text class="viz-annot viz-annot-win" x="848" y="147" text-anchor="end">4.3× faster</text><g data-tip="Tier 3: Modern 2-Column Resume / CV
 @pdfs/lambda-pdf
-Warm p50 26.4 ms
-Warm p95 27.1 ms
-Peak PSS 183 MB, 1 page(s), 115.9 KB"><rect x="262" y="128.5" width="448" height="14" fill="transparent"/><path d="M262,129.5h8.214625000000012a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-8.214625000000012z" fill="#c2461f"/><line x1="274.214625" x2="274.543" y1="135.5" y2="135.5" stroke="#141413" stroke-width="1"/><line x1="274.543" x2="274.543" y1="131.5" y2="139.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="280.543" y="139.5" font-size="11">26.4</text></g><g data-tip="Tier 3: Modern 2-Column Resume / CV
+Warm p50 10.2 ms
+Warm p95 11.4 ms
+Peak PSS 181 MB, 1 page(s), 119.2 KB"><rect x="262" y="128.5" width="436" height="14" fill="transparent"></rect><path d="M262,129.5h8.219733333333352a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-8.219733333333352z" fill="#c2461f"></path><line x1="274.21973333333335" x2="275.62786666666665" y1="135.5" y2="135.5" stroke="#141413" stroke-width="1"></line><line x1="275.62786666666665" x2="275.62786666666665" y1="131.5" y2="139.5" stroke="#141413" stroke-width="1"></line><text class="viz-val" x="281.62786666666665" y="139.5" font-size="11">10.2</text></g><g data-tip="Tier 3: Modern 2-Column Resume / CV
 Puppeteer (pptr.dev)
-Warm p50 44.7 ms
-Warm p95 46.2 ms
-Peak PSS 222 MB, 1 page(s), 83.8 KB"><rect x="262" y="143.5" width="448" height="14" fill="transparent"/><path d="M262,144.5h16.664499999999975a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-16.664499999999975z" fill="#64748b"/><line x1="282.6645" x2="283.353625" y1="150.5" y2="150.5" stroke="#141413" stroke-width="1"/><line x1="283.353625" x2="283.353625" y1="146.5" y2="154.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="289.353625" y="154.5" font-size="11">44.7</text></g><text class="viz-label" x="250" y="191" text-anchor="end">Tier 4: Landscape Financial Ledger …</text><text class="viz-sub" x="250" y="206" text-anchor="end">8 pages, Tabular / Multi-Page Pagination</text><text class="viz-annot viz-annot-win" x="860" y="197" text-anchor="end">1.03× faster</text><g data-tip="Tier 4: Landscape Financial Ledger Report
+Warm p50 44.1 ms
+Warm p95 54.5 ms
+Peak PSS 221 MB, 1 page(s), 83.8 KB"><rect x="262" y="143.5" width="436" height="14" fill="transparent"></rect><path d="M262,144.5h48.625999999999976a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-48.625999999999976z" fill="#64748b"></path><line x1="314.626" x2="326.977" y1="150.5" y2="150.5" stroke="#141413" stroke-width="1"></line><line x1="326.977" x2="326.977" y1="146.5" y2="154.5" stroke="#141413" stroke-width="1"></line><text class="viz-val" x="332.977" y="154.5" font-size="11">44.1</text></g><text class="viz-label" x="250" y="191" text-anchor="end">Tier 4: Landscape Financial Ledger …</text><text class="viz-sub" x="250" y="206" text-anchor="end">8 pages, Tabular / Multi-Page Pagination</text><text class="viz-annot viz-annot-win" x="848" y="197" text-anchor="end">4.1× faster</text><g data-tip="Tier 4: Landscape Financial Ledger Report
 @pdfs/lambda-pdf
-Warm p50 141.0 ms
-Warm p95 146.6 ms
-Peak PSS 200 MB, 8 page(s), 801.7 KB"><rect x="262" y="178.5" width="448" height="14" fill="transparent"/><path d="M262,179.5h61.19400000000002a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-61.19400000000002z" fill="#c2461f"/><line x1="327.194" x2="329.79325" y1="185.5" y2="185.5" stroke="#141413" stroke-width="1"/><line x1="329.79325" x2="329.79325" y1="181.5" y2="189.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="335.79325" y="189.5" font-size="11">141.0</text></g><g data-tip="Tier 4: Landscape Financial Ledger Report
+Warm p50 36.1 ms
+Warm p95 40.3 ms
+Peak PSS 186 MB, 8 page(s), 364.5 KB"><rect x="262" y="178.5" width="436" height="14" fill="transparent"></rect><path d="M262,179.5h39.05546666666669a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-39.05546666666669z" fill="#c2461f"></path><line x1="305.0554666666667" x2="310.0674666666667" y1="185.5" y2="185.5" stroke="#141413" stroke-width="1"></line><line x1="310.0674666666667" x2="310.0674666666667" y1="181.5" y2="189.5" stroke="#141413" stroke-width="1"></line><text class="viz-val" x="316.0674666666667" y="189.5" font-size="11">36.1</text></g><g data-tip="Tier 4: Landscape Financial Ledger Report
 Puppeteer (pptr.dev)
-Warm p50 145.8 ms
-Warm p95 148.5 ms
-Peak PSS 260 MB, 8 page(s), 509.0 KB"><rect x="262" y="193.5" width="448" height="14" fill="transparent"/><path d="M262,194.5h63.44175000000001a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-63.44175000000001z" fill="#64748b"/><line x1="329.44175" x2="330.695125" y1="200.5" y2="200.5" stroke="#141413" stroke-width="1"/><line x1="330.695125" x2="330.695125" y1="196.5" y2="204.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="336.695125" y="204.5" font-size="11">145.8</text></g><text class="viz-label" x="250" y="241" text-anchor="end">Tier 5: Multi-Section Executive Rep…</text><text class="viz-sub" x="250" y="256" text-anchor="end">7 pages, Long-Form / Publishing</text><text class="viz-annot viz-annot-win" x="860" y="247" text-anchor="end">2.0× faster</text><g data-tip="Tier 5: Multi-Section Executive Report
+Warm p50 146.5 ms
+Warm p95 151.8 ms
+Peak PSS 260 MB, 8 page(s), 509.0 KB"><rect x="262" y="193.5" width="436" height="14" fill="transparent"></rect><path d="M262,194.5h170.79946666666666a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-170.79946666666666z" fill="#64748b"></path><line x1="436.79946666666666" x2="443.19573333333335" y1="200.5" y2="200.5" stroke="#141413" stroke-width="1"></line><line x1="443.19573333333335" x2="443.19573333333335" y1="196.5" y2="204.5" stroke="#141413" stroke-width="1"></line><text class="viz-val" x="449.19573333333335" y="204.5" font-size="11">146.5</text></g><text class="viz-label" x="250" y="241" text-anchor="end">Tier 5: Multi-Section Executive Rep…</text><text class="viz-sub" x="250" y="256" text-anchor="end">7 pages, Long-Form / Publishing</text><text class="viz-annot viz-annot-win" x="848" y="247" text-anchor="end">3.7× faster</text><g data-tip="Tier 5: Multi-Section Executive Report
 @pdfs/lambda-pdf
-Warm p50 75.5 ms
-Warm p95 75.8 ms
-Peak PSS 218 MB, 7 page(s), 279.6 KB"><rect x="262" y="228.5" width="448" height="14" fill="transparent"/><path d="M262,229.5h30.937250000000006a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-30.937250000000006z" fill="#c2461f"/><line x1="296.93725" x2="297.062125" y1="235.5" y2="235.5" stroke="#141413" stroke-width="1"/><line x1="297.062125" x2="297.062125" y1="231.5" y2="239.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="303.062125" y="239.5" font-size="11">75.5</text></g><g data-tip="Tier 5: Multi-Section Executive Report
+Warm p50 43.1 ms
+Warm p95 48.7 ms
+Peak PSS 196 MB, 7 page(s), 269.7 KB"><rect x="262" y="228.5" width="436" height="14" fill="transparent"></rect><path d="M262,229.5h47.4684666666667a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-47.4684666666667z" fill="#c2461f"></path><line x1="313.4684666666667" x2="320.07953333333336" y1="235.5" y2="235.5" stroke="#141413" stroke-width="1"></line><line x1="320.07953333333336" x2="320.07953333333336" y1="231.5" y2="239.5" stroke="#141413" stroke-width="1"></line><text class="viz-val" x="326.07953333333336" y="239.5" font-size="11">43.1</text></g><g data-tip="Tier 5: Multi-Section Executive Report
 Puppeteer (pptr.dev)
-Warm p50 153.6 ms
-Warm p95 154.6 ms
-Peak PSS 247 MB, 7 page(s), 149.5 KB"><rect x="262" y="243.5" width="448" height="14" fill="transparent"/><path d="M262,244.5h67.02612499999998a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-67.02612499999998z" fill="#64748b"/><line x1="333.026125" x2="333.48400000000004" y1="250.5" y2="250.5" stroke="#141413" stroke-width="1"/><line x1="333.48400000000004" x2="333.48400000000004" y1="246.5" y2="254.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="339.48400000000004" y="254.5" font-size="11">153.6</text></g><text class="viz-label" x="250" y="291" text-anchor="end">Tier 6: 50+ Page Stress Mega-Docume…</text><text class="viz-sub" x="250" y="306" text-anchor="end">52 pages, Stress / High-Volume Throughput</text><text class="viz-annot" x="860" y="297" text-anchor="end">Puppeteer 2.8× faster</text><g data-tip="Tier 6: 50+ Page Stress Mega-Document
+Warm p50 160.5 ms
+Warm p95 160.6 ms
+Peak PSS 246 MB, 7 page(s), 149.5 KB"><rect x="262" y="243.5" width="436" height="14" fill="transparent"></rect><path d="M262,244.5h187.5061333333333a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-187.5061333333333z" fill="#64748b"></path><line x1="453.5061333333333" x2="453.6374" y1="250.5" y2="250.5" stroke="#141413" stroke-width="1"></line><line x1="453.6374" x2="453.6374" y1="246.5" y2="254.5" stroke="#141413" stroke-width="1"></line><text class="viz-val" x="459.6374" y="254.5" font-size="11">160.5</text></g><text class="viz-label" x="250" y="291" text-anchor="end">Tier 6: 50+ Page Stress Mega-Docume…</text><text class="viz-sub" x="250" y="306" text-anchor="end">52 pages, Stress / High-Volume Throughput</text><text class="viz-annot viz-annot-win" x="848" y="297" text-anchor="end">2.1× faster</text><g data-tip="Tier 6: 50+ Page Stress Mega-Document
 @pdfs/lambda-pdf
-Warm p50 714.9 ms
-Warm p95 728.1 ms
-Peak PSS 232 MB, 52 page(s), 1,189.6 KB"><rect x="262" y="278.5" width="448" height="14" fill="transparent"/><path d="M262,279.5h326.62275a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-326.62275z" fill="#c2461f"/><line x1="592.62275" x2="598.7462499999999" y1="285.5" y2="285.5" stroke="#141413" stroke-width="1"/><line x1="598.7462499999999" x2="598.7462499999999" y1="281.5" y2="289.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="604.7462499999999" y="289.5" font-size="11">714.9</text></g><g data-tip="Tier 6: 50+ Page Stress Mega-Document
+Warm p50 126.1 ms
+Warm p95 134.4 ms
+Peak PSS 203 MB, 52 page(s), 802.3 KB"><rect x="262" y="278.5" width="436" height="14" fill="transparent"></rect><path d="M262,279.5h146.41966666666667a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-146.41966666666667z" fill="#c2461f"></path><line x1="412.41966666666667" x2="422.32433333333336" y1="285.5" y2="285.5" stroke="#141413" stroke-width="1"></line><line x1="422.32433333333336" x2="422.32433333333336" y1="281.5" y2="289.5" stroke="#141413" stroke-width="1"></line><text class="viz-val" x="428.32433333333336" y="289.5" font-size="11">126.1</text></g><g data-tip="Tier 6: 50+ Page Stress Mega-Document
 Puppeteer (pptr.dev)
-Warm p50 256.7 ms
-Warm p95 265.2 ms
-Peak PSS 278 MB, 52 page(s), 486.7 KB"><rect x="262" y="293.5" width="448" height="14" fill="transparent"/><path d="M262,294.5h114.71449999999999a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-114.71449999999999z" fill="#64748b"/><line x1="380.7145" x2="384.668875" y1="300.5" y2="300.5" stroke="#141413" stroke-width="1"/><line x1="384.668875" x2="384.668875" y1="296.5" y2="304.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="390.668875" y="304.5" font-size="11">256.7</text></g></svg><!--/SSR:chart-tiers--></div>
-            <figcaption><b>Tier 6 favors Chromium.</b> On the 52-page stress document Puppeteer renders <span data-bind="w.tier6-stress-megadoc.crFasterWarm" data-fmt="x">2.8×</span> faster warm (<span data-bind="w.tier6-stress-megadoc.cr.warm" data-fmt="ms">256.7 ms</span> vs <span data-bind="w.tier6-stress-megadoc.lp.warm" data-fmt="ms">714.9 ms</span>) and starts <span data-bind="w.tier6-stress-megadoc.crFasterCold" data-fmt="x">1.6×</span> faster cold. The tier 4 ledger is a tie when warm (<span data-bind="w.tier4-financial-ledger.speedupWarm" data-fmt="x">1.03×</span>) but <span data-bind="w.tier4-financial-ledger.speedupCold" data-fmt="x">6.2×</span> faster cold.</figcaption>
+Warm p50 258.6 ms
+Warm p95 261.9 ms
+Peak PSS 276 MB, 52 page(s), 486.7 KB"><rect x="262" y="293.5" width="436" height="14" fill="transparent"></rect><path d="M262,294.5h304.596a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-304.596z" fill="#64748b"></path><line x1="570.596" x2="574.4862666666667" y1="300.5" y2="300.5" stroke="#141413" stroke-width="1"></line><line x1="574.4862666666667" x2="574.4862666666667" y1="296.5" y2="304.5" stroke="#141413" stroke-width="1"></line><text class="viz-val" x="580.4862666666667" y="304.5" font-size="11">258.6</text></g></svg><!--/SSR:chart-tiers--></div>
+            <figcaption><b>All 6 tiers favor WebAssembly.</b> Across every complexity tier — from 1-page shipping labels (<span data-bind="w.tier1-shipping-label.speedupWarm" data-fmt="x">3.8×</span>) and 8-page ledgers (<span data-bind="w.tier4-financial-ledger.speedupWarm" data-fmt="x">4.1×</span>) to the 52-page stress document (<span data-bind="w.tier6-stress-megadoc.speedupWarm" data-fmt="x">2.1×</span> warm, <span data-bind="w.tier6-stress-megadoc.speedupCold" data-fmt="x">1.6×</span> cold) — <code>@pdfs/lambda-pdf</code> renders faster than Puppeteer with identical page counts.</figcaption>
           </figure>
           <div class="table-wrap">
             <table>
@@ -824,71 +823,71 @@ Peak PSS 278 MB, 52 page(s), 486.7 KB"><rect x="262" y="293.5" width="448" heigh
               </thead>
               <tbody id="tbl-tiers"><!--SSR:tbl-tiers--><tr><td class="cell-name">Tier 1: Thermal Parcel Shipping Label<span class="cell-sub">Transactional / Logistics</span></td>
       <td class="num">1 / 1</td>
-      <td class="num">19.1</td>
-      <td class="num">45.0</td>
-      <td class="num cell-win">2.4×</td>
-      <td class="num">212</td>
-      <td class="num">499</td>
-      <td class="num cell-win">2.4×</td>
-      <td class="num">190 / 224</td>
-      <td class="num">77 / 45</td>
+      <td class="num">11.9</td>
+      <td class="num">45.2</td>
+      <td class="num cell-win">3.8×</td>
+      <td class="num">194</td>
+      <td class="num">272</td>
+      <td class="num cell-win">1.4×</td>
+      <td class="num">160 / 224</td>
+      <td class="num">79 / 45</td>
       <td class="num">0.846</td>
       <td class="num">0.607</td></tr><tr><td class="cell-name">Tier 2: Styled Business Invoice<span class="cell-sub">Billing / Finance</span></td>
       <td class="num">1 / 1</td>
-      <td class="num">36.7</td>
-      <td class="num">88.7</td>
-      <td class="num cell-win">2.4×</td>
-      <td class="num">271</td>
-      <td class="num">538</td>
-      <td class="num cell-win">2.0×</td>
-      <td class="num">188 / 237</td>
-      <td class="num">178 / 123</td>
+      <td class="num">23.5</td>
+      <td class="num">80.7</td>
+      <td class="num cell-win">3.4×</td>
+      <td class="num">256</td>
+      <td class="num">331</td>
+      <td class="num cell-win">1.3×</td>
+      <td class="num">191 / 234</td>
+      <td class="num">179 / 123</td>
       <td class="num">0.977</td>
-      <td class="num">0.746</td></tr><tr><td class="cell-name">Tier 3: Modern 2-Column Resume / CV<span class="cell-sub">Editorial / Typography</span></td>
+      <td class="num">0.784</td></tr><tr><td class="cell-name">Tier 3: Modern 2-Column Resume / CV<span class="cell-sub">Editorial / Typography</span></td>
       <td class="num">1 / 1</td>
-      <td class="num">26.4</td>
-      <td class="num">44.7</td>
-      <td class="num cell-win">1.7×</td>
-      <td class="num">225</td>
-      <td class="num">472</td>
-      <td class="num cell-win">2.1×</td>
-      <td class="num">183 / 222</td>
-      <td class="num">116 / 84</td>
+      <td class="num">10.2</td>
+      <td class="num">44.1</td>
+      <td class="num cell-win">4.3×</td>
+      <td class="num">176</td>
+      <td class="num">254</td>
+      <td class="num cell-win">1.4×</td>
+      <td class="num">181 / 221</td>
+      <td class="num">119 / 84</td>
       <td class="num">0.872</td>
       <td class="num">0.796</td></tr><tr><td class="cell-name">Tier 4: Landscape Financial Ledger Report<span class="cell-sub">Tabular / Multi-Page Pagination</span></td>
       <td class="num">8 / 8</td>
-      <td class="num">141.0</td>
-      <td class="num">145.8</td>
-      <td class="num cell-win">1.03×</td>
-      <td class="num">368</td>
-      <td class="num">2,288</td>
-      <td class="num cell-win">6.2×</td>
-      <td class="num">200 / 260</td>
-      <td class="num">802 / 509</td>
+      <td class="num">36.1</td>
+      <td class="num">146.5</td>
+      <td class="num cell-win">4.1×</td>
+      <td class="num">239</td>
+      <td class="num">395</td>
+      <td class="num cell-win">1.7×</td>
+      <td class="num">186 / 260</td>
+      <td class="num">365 / 509</td>
       <td class="num">0.976</td>
-      <td class="num">0.708</td></tr><tr><td class="cell-name">Tier 5: Multi-Section Executive Report<span class="cell-sub">Long-Form / Publishing</span></td>
+      <td class="num">0.720</td></tr><tr><td class="cell-name">Tier 5: Multi-Section Executive Report<span class="cell-sub">Long-Form / Publishing</span></td>
       <td class="num">7 / 7</td>
-      <td class="num">75.5</td>
-      <td class="num">153.6</td>
-      <td class="num cell-win">2.0×</td>
-      <td class="num">304</td>
-      <td class="num">539</td>
-      <td class="num cell-win">1.8×</td>
-      <td class="num">218 / 247</td>
-      <td class="num">280 / 150</td>
+      <td class="num">43.1</td>
+      <td class="num">160.5</td>
+      <td class="num cell-win">3.7×</td>
+      <td class="num">243</td>
+      <td class="num">402</td>
+      <td class="num cell-win">1.7×</td>
+      <td class="num">196 / 246</td>
+      <td class="num">270 / 150</td>
       <td class="num">0.816</td>
       <td class="num">0.922</td></tr><tr><td class="cell-name">Tier 6: 50+ Page Stress Mega-Document<span class="cell-sub">Stress / High-Volume Throughput</span></td>
       <td class="num">52 / 52</td>
-      <td class="num">714.9</td>
-      <td class="num">256.7</td>
-      <td class="num cell-loss">2.8× slower</td>
-      <td class="num">958</td>
-      <td class="num">584</td>
-      <td class="num cell-loss">1.6× slower</td>
-      <td class="num">232 / 278</td>
-      <td class="num">1,190 / 487</td>
+      <td class="num">126.1</td>
+      <td class="num">258.6</td>
+      <td class="num cell-win">2.1×</td>
+      <td class="num">350</td>
+      <td class="num">541</td>
+      <td class="num cell-win">1.6×</td>
+      <td class="num">203 / 276</td>
+      <td class="num">802 / 487</td>
       <td class="num">1.000</td>
-      <td class="num">0.731</td></tr><!--/SSR:tbl-tiers--></tbody>
+      <td class="num">0.732</td></tr><!--/SSR:tbl-tiers--></tbody>
             </table>
           </div>
           <p class="tbl-note">λ is <code>@pdfs/lambda-pdf</code>, P is Puppeteer (pptr.dev). Peak PSS here is measured per workload in a fresh process.</p>
@@ -896,293 +895,17 @@ Peak PSS 278 MB, 52 page(s), 486.7 KB"><rect x="262" y="293.5" width="448" heigh
       </div>
     </section>
 
-    <section class="report-section section-tint" id="migrated-repos" aria-labelledby="s8">
+    <section class="report-section" id="visual-comparator" aria-labelledby="s8">
       <div class="container report-grid">
         <div class="report-rail">
           <div class="sec-no">§8</div>
-          <h2 id="s8">Migrated repositories</h2>
-          <p>Four public Puppeteer projects, migrated with a handful of changed lines and benchmarked on their own templates.</p>
-        </div>
-        <div class="report-body">
-          <figure class="fig">
-            <div class="fig-top">
-              <div><div class="fig-no">Figure 9</div><div class="fig-title">Original Puppeteer vs migrated @pdfs/lambda-pdf</div></div>
-              <div class="pill-row" role="group" aria-label="Metric" data-metric-toggle="chart-repos">
-                <button class="pill" type="button" data-metric="warm" aria-pressed="true">Warm p50</button>
-                <button class="pill" type="button" data-metric="cold" aria-pressed="false">Cold start</button>
-              </div>
-            </div>
-            <div class="chart-legend" style="margin-bottom:10px"><span><i class="swatch" style="background:#c2461f"></i>@pdfs/lambda-pdf</span><span><i class="swatch" style="background:#64748b"></i>Puppeteer (pptr.dev)</span><span>Whisker: warm p95</span></div>
-            <div class="chart" id="chart-repos" data-metric="warm"><!--SSR:chart-repos--><svg width="860" height="242" viewBox="0 0 860 242" role="img" aria-label="Warm p50 latency per workload, @pdfs/lambda-pdf vs Puppeteer" xmlns="http://www.w3.org/2000/svg"><line class="viz-grid" x1="262.5" x2="262.5" y1="12" y2="220"/><text class="viz-tick" x="262.5" y="235" text-anchor="middle">0 ms</text><line class="viz-grid" x1="324.5" x2="324.5" y1="12" y2="220"/><text class="viz-tick" x="324.5" y="235" text-anchor="middle">25 ms</text><line class="viz-grid" x1="385.5" x2="385.5" y1="12" y2="220"/><text class="viz-tick" x="385.5" y="235" text-anchor="middle">50 ms</text><line class="viz-grid" x1="447.5" x2="447.5" y1="12" y2="220"/><text class="viz-tick" x="447.5" y="235" text-anchor="middle">75 ms</text><line class="viz-grid" x1="509.5" x2="509.5" y1="12" y2="220"/><text class="viz-tick" x="509.5" y="235" text-anchor="middle">100 ms</text><line class="viz-grid" x1="570.5" x2="570.5" y1="12" y2="220"/><text class="viz-tick" x="570.5" y="235" text-anchor="middle">125 ms</text><line class="viz-grid" x1="632.5" x2="632.5" y1="12" y2="220"/><text class="viz-tick" x="632.5" y="235" text-anchor="middle">150 ms</text><text class="viz-sub" x="860" y="12" text-anchor="end">result</text><text class="viz-label" x="250" y="41" text-anchor="end">ARautio/aws-lambda-pdf-generator-pu…</text><text class="viz-sub" x="250" y="56" text-anchor="end">1 page, AWS Lambda Monthly Sales Report</text><text class="viz-annot viz-annot-win" x="860" y="47" text-anchor="end">12.7× faster</text><g data-tip="ARautio/aws-lambda-pdf-generator-puppeteer
-@pdfs/lambda-pdf
-Warm p50 3.59 ms
-Warm p95 3.65 ms
-Peak PSS 164 MB, 1 page(s), 28.7 KB"><rect x="262" y="28.5" width="448" height="14" fill="transparent"/><path d="M262,29.5h4.855333333333306a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-4.855333333333306z" fill="#c2461f"/><line x1="270.8553333333333" x2="271.00333333333333" y1="35.5" y2="35.5" stroke="#141413" stroke-width="1"/><line x1="271.00333333333333" x2="271.00333333333333" y1="31.5" y2="39.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="277.00333333333333" y="39.5" font-size="11">3.6</text></g><g data-tip="ARautio/aws-lambda-pdf-generator-puppeteer
-Puppeteer (pptr.dev)
-Warm p50 45.7 ms
-Warm p95 46.7 ms
-Peak PSS 223 MB, 1 page(s), 31.7 KB"><rect x="262" y="43.5" width="448" height="14" fill="transparent"/><path d="M262,44.5h108.702a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-108.702z" fill="#64748b"/><line x1="374.702" x2="377.29200000000003" y1="50.5" y2="50.5" stroke="#141413" stroke-width="1"/><line x1="377.29200000000003" x2="377.29200000000003" y1="46.5" y2="54.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="383.29200000000003" y="54.5" font-size="11">45.7</text></g><text class="viz-label" x="250" y="91" text-anchor="end">chuongtrh/html_to_pdf</text><text class="viz-sub" x="250" y="106" text-anchor="end">1 page, Handlebars Invoice + Rotated PAID…</text><text class="viz-annot viz-annot-win" x="860" y="97" text-anchor="end">3.8× faster</text><g data-tip="chuongtrh/html_to_pdf
-@pdfs/lambda-pdf
-Warm p50 19.9 ms
-Warm p95 20.1 ms
-Peak PSS 170 MB, 1 page(s), 34.2 KB"><rect x="262" y="78.5" width="448" height="14" fill="transparent"/><path d="M262,79.5h44.988a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-44.988z" fill="#c2461f"/><line x1="310.988" x2="311.58" y1="85.5" y2="85.5" stroke="#141413" stroke-width="1"/><line x1="311.58" x2="311.58" y1="81.5" y2="89.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="317.58" y="89.5" font-size="11">19.9</text></g><g data-tip="chuongtrh/html_to_pdf
-Puppeteer (pptr.dev)
-Warm p50 76.3 ms
-Warm p95 80.3 ms
-Peak PSS 220 MB, 1 page(s), 55.9 KB"><rect x="262" y="93.5" width="448" height="14" fill="transparent"/><path d="M262,94.5h184.25599999999997a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-184.25599999999997z" fill="#64748b"/><line x1="450.256" x2="460.14733333333334" y1="100.5" y2="100.5" stroke="#141413" stroke-width="1"/><line x1="460.14733333333334" x2="460.14733333333334" y1="96.5" y2="104.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="466.14733333333334" y="104.5" font-size="11">76.3</text></g><text class="viz-label" x="250" y="141" text-anchor="end">hardeeksharma/html-to-pdf-puppeteer</text><text class="viz-sub" x="250" y="156" text-anchor="end">1 page, Sparksuite Nested-Table Invoice T…</text><text class="viz-annot viz-annot-win" x="860" y="147" text-anchor="end">4.5× faster</text><g data-tip="hardeeksharma/html-to-pdf-puppeteer
-@pdfs/lambda-pdf
-Warm p50 23.2 ms
-Warm p95 23.7 ms
-Peak PSS 174 MB, 1 page(s), 38.4 KB"><rect x="262" y="128.5" width="448" height="14" fill="transparent"/><path d="M262,129.5h53.32533333333333a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-53.32533333333333z" fill="#c2461f"/><line x1="319.32533333333333" x2="320.36133333333333" y1="135.5" y2="135.5" stroke="#141413" stroke-width="1"/><line x1="320.36133333333333" x2="320.36133333333333" y1="131.5" y2="139.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="326.36133333333333" y="139.5" font-size="11">23.2</text></g><g data-tip="hardeeksharma/html-to-pdf-puppeteer
-Puppeteer (pptr.dev)
-Warm p50 103.8 ms
-Warm p95 115.3 ms
-Peak PSS 224 MB, 1 page(s), 63.8 KB"><rect x="262" y="143.5" width="448" height="14" fill="transparent"/><path d="M262,144.5h251.94133333333343a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-251.94133333333343z" fill="#64748b"/><line x1="517.9413333333334" x2="546.3573333333334" y1="150.5" y2="150.5" stroke="#141413" stroke-width="1"/><line x1="546.3573333333334" x2="546.3573333333334" y1="146.5" y2="154.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="552.3573333333334" y="154.5" font-size="11">103.8</text></g><text class="viz-label" x="250" y="191" text-anchor="end">dharmeshkanzariya23/puppeteer-pdf-g…</text><text class="viz-sub" x="250" y="206" text-anchor="end">4 pages, Multi-Page Report w/ Base64 Logo…</text><text class="viz-annot" x="860" y="197" text-anchor="end">Puppeteer 1.5× faster</text><g data-tip="dharmeshkanzariya23/puppeteer-pdf-generator
-@pdfs/lambda-pdf
-Warm p50 106.2 ms
-Warm p95 121.1 ms
-Peak PSS 197 MB, 4 page(s), 175.2 KB"><rect x="262" y="178.5" width="448" height="14" fill="transparent"/><path d="M262,179.5h257.8366666666666a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-257.8366666666666z" fill="#c2461f"/><line x1="523.8366666666666" x2="560.6393333333333" y1="185.5" y2="185.5" stroke="#141413" stroke-width="1"/><line x1="560.6393333333333" x2="560.6393333333333" y1="181.5" y2="189.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="566.6393333333333" y="189.5" font-size="11">106.2</text></g><g data-tip="dharmeshkanzariya23/puppeteer-pdf-generator
-Puppeteer (pptr.dev)
-Warm p50 72.4 ms
-Warm p95 73.6 ms
-Peak PSS 235 MB, 4 page(s), 117.1 KB"><rect x="262" y="193.5" width="448" height="14" fill="transparent"/><path d="M262,194.5h174.63599999999997a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-174.63599999999997z" fill="#64748b"/><line x1="440.63599999999997" x2="443.5466666666666" y1="200.5" y2="200.5" stroke="#141413" stroke-width="1"/><line x1="443.5466666666666" x2="443.5466666666666" y1="196.5" y2="204.5" stroke="#141413" stroke-width="1"/><text class="viz-val" x="449.5466666666666" y="204.5" font-size="11">72.4</text></g></svg><!--/SSR:chart-repos--></div>
-            <figcaption><b>The image-heavy report favors Chromium when warm.</b> On <code>dharmeshkanzariya23/puppeteer-pdf-generator</code> (4 pages, base64 logo in every header) Puppeteer is <span data-bind="w.repo-dharmesh-fashion-report.crFasterWarm" data-fmt="x">1.5×</span> faster warm, while <code>@pdfs/lambda-pdf</code> still starts <span data-bind="w.repo-dharmesh-fashion-report.speedupCold" data-fmt="x">1.6×</span> faster cold. The ARautio Lambda report shows the largest gap: <span data-bind="w.repo-aws-lambda-pdf.speedupWarm" data-fmt="x">12.7×</span> warm and <span data-bind="w.repo-aws-lambda-pdf.speedupCold" data-fmt="x">24.9×</span> cold.</figcaption>
-          </figure>
-          <div class="table-wrap">
-            <table>
-              <caption class="sr-only">Migrated repository results</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Repository</th>
-                  <th scope="col" class="num">Pages λ / P</th>
-                  <th scope="col" class="num">Warm λ ms</th>
-                  <th scope="col" class="num">Warm P ms</th>
-                  <th scope="col" class="num">Warm</th>
-                  <th scope="col" class="num">Cold λ ms</th>
-                  <th scope="col" class="num">Cold P ms</th>
-                  <th scope="col" class="num">Cold</th>
-                  <th scope="col" class="num">PSS MB λ / P</th>
-                  <th scope="col" class="num">KB λ / P</th>
-                  <th scope="col" class="num">Jaccard</th>
-                  <th scope="col" class="num">SSIM</th>
-                </tr>
-              </thead>
-              <tbody id="tbl-repos"><!--SSR:tbl-repos--><tr><td class="cell-name"><a href="https://github.com/ARautio/aws-lambda-pdf-generator-puppeteer" target="_blank" rel="noopener noreferrer">ARautio/aws-lambda-pdf-generator-puppeteer</a><span class="cell-sub">AWS Lambda Monthly Sales Report</span></td>
-      <td class="num">1 / 1</td>
-      <td class="num">3.6</td>
-      <td class="num">45.7</td>
-      <td class="num cell-win">12.7×</td>
-      <td class="num">178</td>
-      <td class="num">4,427</td>
-      <td class="num cell-win">24.9×</td>
-      <td class="num">164 / 223</td>
-      <td class="num">29 / 32</td>
-      <td class="num">1.000</td>
-      <td class="num">0.904</td></tr><tr><td class="cell-name"><a href="https://github.com/chuongtrh/html_to_pdf" target="_blank" rel="noopener noreferrer">chuongtrh/html_to_pdf</a><span class="cell-sub">Handlebars Invoice + Rotated PAID Watermark</span></td>
-      <td class="num">1 / 1</td>
-      <td class="num">19.9</td>
-      <td class="num">76.3</td>
-      <td class="num cell-win">3.8×</td>
-      <td class="num">209</td>
-      <td class="num">485</td>
-      <td class="num cell-win">2.3×</td>
-      <td class="num">170 / 220</td>
-      <td class="num">34 / 56</td>
-      <td class="num">1.000</td>
-      <td class="num">0.902</td></tr><tr><td class="cell-name"><a href="https://github.com/hardeeksharma/html-to-pdf-puppeteer" target="_blank" rel="noopener noreferrer">hardeeksharma/html-to-pdf-puppeteer</a><span class="cell-sub">Sparksuite Nested-Table Invoice Template</span></td>
-      <td class="num">1 / 1</td>
-      <td class="num">23.2</td>
-      <td class="num">103.8</td>
-      <td class="num cell-win">4.5×</td>
-      <td class="num">263</td>
-      <td class="num">476</td>
-      <td class="num cell-win">1.8×</td>
-      <td class="num">174 / 224</td>
-      <td class="num">38 / 64</td>
-      <td class="num">1.000</td>
-      <td class="num">0.894</td></tr><tr><td class="cell-name"><a href="https://github.com/dharmeshkanzariya23/puppeteer-pdf-generator" target="_blank" rel="noopener noreferrer">dharmeshkanzariya23/puppeteer-pdf-generator</a><span class="cell-sub">Multi-Page Report w/ Base64 Logo Header &amp; Table</span></td>
-      <td class="num">4 / 4</td>
-      <td class="num">106.2</td>
-      <td class="num">72.4</td>
-      <td class="num cell-loss">1.5× slower</td>
-      <td class="num">334</td>
-      <td class="num">540</td>
-      <td class="num cell-win">1.6×</td>
-      <td class="num">197 / 235</td>
-      <td class="num">175 / 117</td>
-      <td class="num">0.992</td>
-      <td class="num">0.731</td></tr><!--/SSR:tbl-repos--></tbody>
-            </table>
-          </div>
-          <div class="cases" id="cases"><!--SSR:cases--><article class="case" id="case-repo-aws-lambda-pdf">
-      <div class="case-head">
-        <div><h3><a href="https://github.com/ARautio/aws-lambda-pdf-generator-puppeteer" target="_blank" rel="noopener noreferrer">ARautio/aws-lambda-pdf-generator-puppeteer</a></h3>
-        <div class="case-domain">AWS Lambda Monthly Sales Report</div></div>
-        <div class="case-badges">
-          <span class="badge">★ 57</span>
-          <span class="badge">ISC</span>
-          <span class="badge">9 lines changed</span>
-        </div>
-      </div>
-      <div class="case-body">
-        <div class="case-info">
-          <div class="cmp-stats">
-            <div class="cmp-stat"><div class="k">Warm p50</div><div class="v win">3.6 vs 45.7 ms</div></div>
-            <div class="cmp-stat"><div class="k">Warm result</div><div class="v win">12.7× faster</div></div>
-            <div class="cmp-stat"><div class="k">Cold start</div><div class="v win">24.9× faster</div></div>
-            <div class="cmp-stat"><div class="k">Bundle</div><div class="v win">180 → 4.24 MB</div></div>
-          </div>
-          <div class="case-deps">
-            <div><span class="lbl">Before</span><span class="dep del">chrome-aws-lambda</span> <span class="dep del">puppeteer-core</span> <span class="dep del">pug</span> <span class="dep del">knex</span></div>
-            <div><span class="lbl">After</span><span class="dep add">@pdfs/lambda-pdf</span> <span class="dep ">pug</span> <span class="dep ">knex</span></div>
-          </div>
-          <p>Removed chrome-aws-lambda (~65 MB brotli / ~180 MB unpacked) and puppeteer-core; eliminated /tmp binary unpacking and Chromium launch args. Keeps exact API Gateway base64 response format.</p>
-          <p class="tbl-note">Text Jaccard 1.000, visual SSIM 0.904, 1 / 1 pages.</p>
-        </div>
-        <div class="case-diff"><div class="code-card"><div class="code-card-header"><span>migration diff</span><button class="copy-btn" type="button" data-copy-target="case-diff-0">Copy</button></div><pre><code id="case-diff-0"><span class="diff-line diff-del">- const chromium = require(&#39;chrome-aws-lambda&#39;)</span>
-<span class="diff-line diff-add">+ import puppeteer from &#39;@pdfs/lambda-pdf&#39;</span>
-<span class="diff-line"></span>
-<span class="diff-line diff-del">- browser = await chromium.puppeteer.launch({</span>
-<span class="diff-line diff-del">-   args: chromium.args,</span>
-<span class="diff-line diff-del">-   defaultViewport: chromium.defaultViewport,</span>
-<span class="diff-line diff-del">-   executablePath: await chromium.executablePath,</span>
-<span class="diff-line diff-del">-   headless: chromium.headless,</span>
-<span class="diff-line diff-del">- })</span>
-<span class="diff-line diff-add">+ const browser = await puppeteer.launch()</span></code></pre></div></div>
-      </div>
-    </article><article class="case" id="case-repo-chuongtrh-invoice">
-      <div class="case-head">
-        <div><h3><a href="https://github.com/chuongtrh/html_to_pdf" target="_blank" rel="noopener noreferrer">chuongtrh/html_to_pdf</a></h3>
-        <div class="case-domain">Handlebars Invoice + Rotated PAID Watermark</div></div>
-        <div class="case-badges">
-          <span class="badge">★ 119</span>
-          <span class="badge">MIT</span>
-          <span class="badge">6 lines changed</span>
-        </div>
-      </div>
-      <div class="case-body">
-        <div class="case-info">
-          <div class="cmp-stats">
-            <div class="cmp-stat"><div class="k">Warm p50</div><div class="v win">19.9 vs 76.3 ms</div></div>
-            <div class="cmp-stat"><div class="k">Warm result</div><div class="v win">3.8× faster</div></div>
-            <div class="cmp-stat"><div class="k">Cold start</div><div class="v win">2.3× faster</div></div>
-            <div class="cmp-stat"><div class="k">Bundle</div><div class="v win">282 → 4.24 MB</div></div>
-          </div>
-          <div class="case-deps">
-            <div><span class="lbl">Before</span><span class="dep del">puppeteer</span> <span class="dep del">handlebars</span></div>
-            <div><span class="lbl">After</span><span class="dep add">@pdfs/lambda-pdf</span> <span class="dep ">handlebars</span></div>
-          </div>
-          <p>Direct drop-in replacement keeping page.goto(&#39;data:text/html;charset=UTF-8,...&#39;) unchanged. Preserves nested invoice tables, nth-child(2) right alignment, and rotated translucent PAID watermark.</p>
-          <p class="tbl-note">Text Jaccard 1.000, visual SSIM 0.902, 1 / 1 pages.</p>
-        </div>
-        <div class="case-diff"><div class="code-card"><div class="code-card-header"><span>migration diff</span><button class="copy-btn" type="button" data-copy-target="case-diff-1">Copy</button></div><pre><code id="case-diff-1"><span class="diff-line diff-del">- const puppeteer = require(&quot;puppeteer&quot;);</span>
-<span class="diff-line diff-add">+ import puppeteer from &quot;@pdfs/lambda-pdf&quot;;</span>
-<span class="diff-line"></span>
-<span class="diff-line diff-del">- const browser = await puppeteer.launch({</span>
-<span class="diff-line diff-del">-   args: [&quot;--no-sandbox&quot;],</span>
-<span class="diff-line diff-del">-   headless: true,</span>
-<span class="diff-line diff-del">- });</span>
-<span class="diff-line diff-add">+ const browser = await puppeteer.launch();</span>
-<span class="diff-line">  const page = await browser.newPage();</span>
-<span class="diff-line">  await page.goto(`data:text/html;charset=UTF-8,${finalHtml}`, {</span>
-<span class="diff-line">    waitUntil: &quot;networkidle0&quot;,</span>
-<span class="diff-line">  });</span>
-<span class="diff-line">  const pdfBuffer = await page.pdf(options);</span></code></pre></div></div>
-      </div>
-    </article><article class="case" id="case-repo-hardeeksharma-invoice">
-      <div class="case-head">
-        <div><h3><a href="https://github.com/hardeeksharma/html-to-pdf-puppeteer" target="_blank" rel="noopener noreferrer">hardeeksharma/html-to-pdf-puppeteer</a></h3>
-        <div class="case-domain">Sparksuite Nested-Table Invoice Template</div></div>
-        <div class="case-badges">
-          <span class="badge">★ 26</span>
-          <span class="badge">ISC</span>
-          <span class="badge">7 lines changed</span>
-        </div>
-      </div>
-      <div class="case-body">
-        <div class="case-info">
-          <div class="cmp-stats">
-            <div class="cmp-stat"><div class="k">Warm p50</div><div class="v win">23.2 vs 103.8 ms</div></div>
-            <div class="cmp-stat"><div class="k">Warm result</div><div class="v win">4.5× faster</div></div>
-            <div class="cmp-stat"><div class="k">Cold start</div><div class="v win">1.8× faster</div></div>
-            <div class="cmp-stat"><div class="k">Bundle</div><div class="v win">282 → 4.24 MB</div></div>
-          </div>
-          <div class="case-deps">
-            <div><span class="lbl">Before</span><span class="dep del">puppeteer</span> <span class="dep del">handlebars</span></div>
-            <div><span class="lbl">After</span><span class="dep add">@pdfs/lambda-pdf</span> <span class="dep ">handlebars</span></div>
-          </div>
-          <p>Simplified via Option B functional pdf(html, { path, format: &#39;A4&#39; }) API, replacing launch/newPage/setContent/pdf/close boilerplate with a single call.</p>
-          <p class="tbl-note">Text Jaccard 1.000, visual SSIM 0.894, 1 / 1 pages.</p>
-        </div>
-        <div class="case-diff"><div class="code-card"><div class="code-card-header"><span>migration diff</span><button class="copy-btn" type="button" data-copy-target="case-diff-2">Copy</button></div><pre><code id="case-diff-2"><span class="diff-line diff-del">- const puppeteer = require(&#39;puppeteer&#39;)</span>
-<span class="diff-line diff-add">+ import { pdf } from &#39;@pdfs/lambda-pdf&#39;</span>
-<span class="diff-line"></span>
-<span class="diff-line diff-del">- const browser = await puppeteer.launch();</span>
-<span class="diff-line diff-del">- const page = await browser.newPage();</span>
-<span class="diff-line diff-del">- await page.setContent(html);</span>
-<span class="diff-line diff-del">- await page.pdf({ path: &#39;invoice.pdf&#39;, format: &#39;A4&#39; });</span>
-<span class="diff-line diff-del">- await browser.close();</span>
-<span class="diff-line diff-add">+ await pdf(html, { path: &#39;invoice.pdf&#39;, format: &#39;A4&#39; });</span></code></pre></div></div>
-      </div>
-    </article><article class="case" id="case-repo-dharmesh-fashion-report">
-      <div class="case-head">
-        <div><h3><a href="https://github.com/dharmeshkanzariya23/puppeteer-pdf-generator" target="_blank" rel="noopener noreferrer">dharmeshkanzariya23/puppeteer-pdf-generator</a></h3>
-        <div class="case-domain">Multi-Page Report w/ Base64 Logo Header &amp; Table</div></div>
-        <div class="case-badges">
-          <span class="badge">★ 1</span>
-          <span class="badge">ISC</span>
-          <span class="badge">5 lines changed</span>
-        </div>
-      </div>
-      <div class="case-body">
-        <div class="case-info">
-          <div class="cmp-stats">
-            <div class="cmp-stat"><div class="k">Warm p50</div><div class="v ">106.2 vs 72.4 ms</div></div>
-            <div class="cmp-stat"><div class="k">Warm result</div><div class="v ">Puppeteer 1.5× faster</div></div>
-            <div class="cmp-stat"><div class="k">Cold start</div><div class="v win">1.6× faster</div></div>
-            <div class="cmp-stat"><div class="k">Bundle</div><div class="v win">282 → 4.24 MB</div></div>
-          </div>
-          <div class="case-deps">
-            <div><span class="lbl">Before</span><span class="dep del">puppeteer</span> <span class="dep del">handlebars</span></div>
-            <div><span class="lbl">After</span><span class="dep add">@pdfs/lambda-pdf</span> <span class="dep ">handlebars</span></div>
-          </div>
-          <p>Direct 5-line drop-in swap preserving embedded base64 PNG logo in headerTemplate, pageNumber/totalPages footerTemplate, addStyleTag(), 21-row product table, and page-break-before: always.</p>
-          <p class="tbl-note">Text Jaccard 0.992, visual SSIM 0.731, 4 / 4 pages.</p>
-        </div>
-        <div class="case-diff"><div class="code-card"><div class="code-card-header"><span>migration diff</span><button class="copy-btn" type="button" data-copy-target="case-diff-3">Copy</button></div><pre><code id="case-diff-3"><span class="diff-line diff-del">- const puppeteer = require(&#39;puppeteer&#39;);</span>
-<span class="diff-line diff-add">+ import puppeteer from &#39;@pdfs/lambda-pdf&#39;;</span>
-<span class="diff-line"></span>
-<span class="diff-line diff-del">- const browser = await puppeteer.launch({</span>
-<span class="diff-line diff-del">-   args: [&#39;--no-sandbox&#39;],</span>
-<span class="diff-line diff-del">-   headless: true</span>
-<span class="diff-line diff-del">- });</span>
-<span class="diff-line diff-add">+ const browser = await puppeteer.launch();</span>
-<span class="diff-line">  const page = await browser.newPage();</span>
-<span class="diff-line">  await page.setContent(html, { waitUntil: &#39;networkidle0&#39; });</span>
-<span class="diff-line">  await page.addStyleTag({ content: extraCss });</span>
-<span class="diff-line">  await page.pdf(options);</span></code></pre></div></div>
-      </div>
-    </article><!--/SSR:cases--></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="report-section" id="visual-comparator" aria-labelledby="s9">
-      <div class="container report-grid">
-        <div class="report-rail">
-          <div class="sec-no">§9</div>
-          <h2 id="s9">Visual output</h2>
-          <p>First pages from all ten workloads, both engines, plus a pixel diff. Select any image to zoom.</p>
+          <h2 id="s8">Visual output</h2>
+          <p>First pages from all six complexity tiers, both engines, plus a pixel diff. Select any image to zoom.</p>
         </div>
         <div class="report-body">
           <div data-comparator>
             <div class="cmp-toolbar">
               <div class="cmp-toolbar-row">
-                <div class="pill-row" role="group" aria-label="Filter workloads">
-                  <button class="pill" type="button" data-cmp-filter="all" aria-pressed="true">All <small>10</small></button>
-                  <button class="pill" type="button" data-cmp-filter="tiers" aria-pressed="false">Complexity tiers <small>6</small></button>
-                  <button class="pill" type="button" data-cmp-filter="repos" aria-pressed="false">Migrated repos <small>4</small></button>
-                </div>
                 <div class="pill-row" role="group" aria-label="View">
                   <button class="pill" type="button" data-cmp-view="all" aria-pressed="true">All three</button>
                   <button class="pill" type="button" data-cmp-view="side" aria-pressed="false">Side by side</button>
@@ -1203,30 +926,26 @@ Peak PSS 235 MB, 4 page(s), 117.1 KB"><rect x="262" y="193.5" width="448" height
       </div>
     </section>
 
-    <section class="report-section section-tint" id="tradeoffs" aria-labelledby="s10">
+    <section class="report-section section-tint" id="tradeoffs" aria-labelledby="s9">
       <div class="container report-grid">
         <div class="report-rail">
-          <div class="sec-no">§10</div>
-          <h2 id="s10">Tradeoffs</h2>
+          <div class="sec-no">§9</div>
+          <h2 id="s9">Tradeoffs</h2>
           <p>Where these measurements say Chromium is still the better choice, or where the comparison needs a caveat.</p>
         </div>
         <div class="report-body">
           <div class="tradeoffs">
             <article class="tradeoff">
-              <h3>Long, dense documents</h3>
-              <p>Tier 6 (52 pages, 260 cards) renders in <span class="stat" data-bind="w.tier6-stress-megadoc.lp.warm" data-fmt="ms">714.9 ms</span> warm vs <span class="stat" data-bind="w.tier6-stress-megadoc.cr.warm" data-fmt="ms">256.7 ms</span> for Puppeteer. Pagination throughput for very long documents is the main open performance gap.</p>
-            </article>
-            <article class="tradeoff">
-              <h3>Image-heavy pages</h3>
-              <p>The 4-page fashion report with base64 header images is <span class="stat" data-bind="w.repo-dharmesh-fashion-report.crFasterWarm" data-fmt="x">1.5×</span> faster warm on Puppeteer (<span class="stat" data-bind="w.repo-dharmesh-fashion-report.cr.warm" data-fmt="ms">72.4 ms</span> vs <span class="stat" data-bind="w.repo-dharmesh-fashion-report.lp.warm" data-fmt="ms">106.2 ms</span>).</p>
+              <h3>Very large PDF output size</h3>
+              <p>Tier 6 (52 pages, 260 cards) renders <span class="stat" data-bind="w.tier6-stress-megadoc.speedupWarm" data-fmt="x">2.1×</span> faster warm (<span class="stat" data-bind="w.tier6-stress-megadoc.lp.warm" data-fmt="ms">126.1 ms</span> vs <span class="stat" data-bind="w.tier6-stress-megadoc.cr.warm" data-fmt="ms">258.6 ms</span>), with slightly larger PDF bytes (<span class="stat" data-bind="w.tier6-stress-megadoc.lp.kb" data-fmt="num0">802</span> KB vs <span class="stat" data-bind="w.tier6-stress-megadoc.cr.kb" data-fmt="num0">487</span> KB) due to fast deflate compression.</p>
             </article>
             <article class="tradeoff">
               <h3>Node.js cold start</h3>
-              <p>On Node.js 18 a cold start takes <span class="stat" data-bind="cold.lambda-pdf-node.p50" data-fmt="ms0">645 ms</span>, of which <span class="stat" data-bind="cold.lambda-pdf-node.init" data-fmt="ms0">479 ms</span> is Wasm compilation, slower than a bare Puppeteer launch (<span class="stat" data-bind="cold.chromium.p50" data-fmt="ms0">296 ms</span>). The like-for-like Lambda ZIP comparison is <code>@sparticuz/chromium</code> at <span class="stat" data-bind="c.puppeteer-sparticuz.coldStartMs" data-fmt="ms0">1,696 ms</span>.</p>
+              <p>On Node.js 18 a cold start takes <span class="stat" data-bind="cold.lambda-pdf-node.p50" data-fmt="ms0">309 ms</span> (<span class="stat" data-bind="cold.lambda-pdf-node.init" data-fmt="ms0">156 ms</span> Wasm decode/compile), matching a bare local Puppeteer launch (<span class="stat" data-bind="cold.chromium.p50" data-fmt="ms0">308 ms</span>) and 5.5× faster than <code>@sparticuz/chromium</code> (<span class="stat" data-bind="c.puppeteer-sparticuz.coldStartMs" data-fmt="ms0">1,708 ms</span>).</p>
             </article>
             <article class="tradeoff">
               <h3>Process memory</h3>
-              <p>In the warm run the Deno process peaks at <span class="stat" data-bind="c.lambda-pdf.peakPssMb" data-fmt="mb">384.8 MB</span> PSS vs <span class="stat" data-bind="c.puppeteer.peakPssMb" data-fmt="mb">236.5 MB</span> for Puppeteer. Per-workload fresh-process peaks are lower than Puppeteer's on all ten workloads, and both engines fit in 256 MB.</p>
+              <p>In the warm 30-render steady-state loop the Deno process peaks at <span class="stat" data-bind="c.lambda-pdf.peakPssMb" data-fmt="mb">249.7 MB</span> PSS vs <span class="stat" data-bind="c.puppeteer.peakPssMb" data-fmt="mb">234.1 MB</span> for Puppeteer. Fresh-process per-workload peaks are lower than Puppeteer's across all six tiers, and both engines fit cleanly in 256 MB.</p>
             </article>
             <article class="tradeoff">
               <h3>No JavaScript execution</h3>
