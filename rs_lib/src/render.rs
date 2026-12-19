@@ -956,7 +956,20 @@ fn paint_inline_run(
         _ => baseline_y,
     };
 
-    if run.style.letter_spacing.abs() > 0.001 || run.style.word_spacing.abs() > 0.001 {
+    if let Some(shaped) = &run.shaped {
+        if !shaped.glyphs.is_empty() {
+            let mut builder = TextBlobBuilder::new();
+            let (glyphs, positions) =
+                builder.alloc_run_pos(&cached.font, shaped.glyphs.len(), None);
+            for (i, g) in shaped.glyphs.iter().enumerate() {
+                glyphs[i] = g.glyph_id;
+                positions[i] = Point::new(g.x_pos, g.y_pos);
+            }
+            if let Some(blob) = builder.make() {
+                canvas.draw_text_blob(&blob, Point::new(draw_x, draw_y), &text_paint);
+            }
+        }
+    } else if run.style.letter_spacing.abs() > 0.001 || run.style.word_spacing.abs() > 0.001 {
         let char_count = run.text.chars().count();
         let mut builder = TextBlobBuilder::new();
         let (glyphs, xs) = builder.alloc_run_pos_h(&cached.font, char_count, draw_y, None);

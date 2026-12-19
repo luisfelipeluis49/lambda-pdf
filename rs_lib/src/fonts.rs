@@ -1,41 +1,75 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::io::Cursor;
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use base64::Engine;
 use skia_safe::{Font, FontMgr, Typeface};
 
 use crate::request::CustomFontPayload;
 
-static SANS_REGULAR: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Regular.ttf");
-static SANS_BOLD: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Bold.ttf");
-static SANS_ITALIC: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Italic.ttf");
-static SANS_BOLD_ITALIC: &[u8] = include_bytes!("../../assets/fonts/OpenSans-BoldItalic.ttf");
-static SERIF_REGULAR: &[u8] = include_bytes!("../../assets/fonts/LiberationSerif-Regular.ttf");
-static SERIF_BOLD: &[u8] = include_bytes!("../../assets/fonts/LiberationSerif-Bold.ttf");
-static MONO_REGULAR: &[u8] = include_bytes!("../../assets/fonts/LiberationMono-Regular.ttf");
+static SANS_REGULAR_BR: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Regular.ttf.br");
+static SANS_BOLD_BR: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Bold.ttf.br");
+static SANS_ITALIC_BR: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Italic.ttf.br");
+static SANS_BOLD_ITALIC_BR: &[u8] =
+    include_bytes!("../../assets/fonts/OpenSans-BoldItalic.ttf.br");
+static SERIF_REGULAR_BR: &[u8] =
+    include_bytes!("../../assets/fonts/LiberationSerif-Regular.ttf.br");
+static MONO_REGULAR_BR: &[u8] =
+    include_bytes!("../../assets/fonts/LiberationMono-Regular.ttf.br");
 
 thread_local! {
     static FONT_MGR: FontMgr = FontMgr::custom_empty().unwrap_or_else(FontMgr::new);
 }
 
-static SANS_REGULAR_TF: OnceLock<Typeface> = OnceLock::new();
-static SANS_BOLD_TF: OnceLock<Typeface> = OnceLock::new();
-static SANS_ITALIC_TF: OnceLock<Typeface> = OnceLock::new();
-static SANS_BOLD_ITALIC_TF: OnceLock<Typeface> = OnceLock::new();
-static SERIF_REGULAR_TF: OnceLock<Typeface> = OnceLock::new();
-static SERIF_BOLD_TF: OnceLock<Typeface> = OnceLock::new();
-static MONO_REGULAR_TF: OnceLock<Typeface> = OnceLock::new();
+struct EmbeddedFontData {
+    typeface: Typeface,
+    raw_bytes: Arc<Vec<u8>>,
+}
 
-fn load_embedded_tf(slot: &OnceLock<Typeface>, bytes: &[u8], name: &str) -> Typeface {
-    slot.get_or_init(|| {
-        FONT_MGR.with(|mgr| {
-            mgr.new_from_data(bytes, None)
+static SANS_REGULAR_TF: OnceLock<EmbeddedFontData> = OnceLock::new();
+static SANS_BOLD_TF: OnceLock<EmbeddedFontData> = OnceLock::new();
+static SANS_ITALIC_TF: OnceLock<EmbeddedFontData> = OnceLock::new();
+static SANS_BOLD_ITALIC_TF: OnceLock<EmbeddedFontData> = OnceLock::new();
+static SERIF_REGULAR_TF: OnceLock<EmbeddedFontData> = OnceLock::new();
+static MONO_REGULAR_TF: OnceLock<EmbeddedFontData> = OnceLock::new();
+
+fn load_embedded_font(
+    slot: &OnceLock<EmbeddedFontData>,
+    br_bytes: &[u8],
+    name: &str,
+) -> (Typeface, Arc<Vec<u8>>) {
+    let data = slot.get_or_init(|| {
+        let mut decompressed = Vec::with_capacity(br_bytes.len() * 2);
+        let mut reader = Cursor::new(br_bytes);
+        brotli_decompressor::BrotliDecompress(&mut reader, &mut decompressed)
+            .unwrap_or_else(|e| panic!("Failed to decompress embedded font {name}: {e}"));
+        let typeface = FONT_MGR.with(|mgr| {
+            mgr.new_from_data(&decompressed, None)
                 .unwrap_or_else(|| panic!("Failed to load embedded font {name}"))
-        })
-    })
-    .clone()
+        });
+        EmbeddedFontData {
+            typeface,
+            raw_bytes: Arc::new(decompressed),
+        }
+    });
+    (data.typeface.clone(), Arc::clone(&data.raw_bytes))
+}
+
+#[cfg(test)]
+pub fn embedded_sans_regular_bytes() -> Arc<Vec<u8>> {
+    load_embedded_font(&SANS_REGULAR_TF, SANS_REGULAR_BR, "OpenSans-Regular").1
+}
+
+#[cfg(test)]
+pub fn embedded_serif_regular_bytes() -> Arc<Vec<u8>> {
+    load_embedded_font(
+        &SERIF_REGULAR_TF,
+        SERIF_REGULAR_BR,
+        "LiberationSerif-Regular",
+    )
+    .1
 }
 
 #[derive(Clone)]
@@ -44,6 +78,7 @@ pub struct CustomFontEntry {
     pub weight: u16,
     pub italic: bool,
     pub typeface: Typeface,
+    pub raw_bytes: Arc<Vec<u8>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,7 +95,6 @@ enum TypefaceSlot {
     SansItalic,
     SansBoldItalic,
     SerifRegular,
-    SerifBold,
     MonoRegular,
     Custom(usize),
 }
@@ -75,6 +109,8 @@ struct FontCacheKey {
 
 pub struct CachedFont {
     pub font: Font,
+    pub raw_bytes: Arc<Vec<u8>>,
+    pub size_px: f32,
     pub faux_bold: bool,
     pub faux_italic: bool,
     pub ascent: f32,
@@ -85,7 +121,13 @@ pub struct CachedFont {
 }
 
 impl CachedFont {
-    fn new(typeface: Typeface, size: f32, faux_bold: bool, faux_italic: bool) -> Self {
+    fn new(
+        typeface: Typeface,
+        raw_bytes: Arc<Vec<u8>>,
+        size: f32,
+        faux_bold: bool,
+        faux_italic: bool,
+    ) -> Self {
         let mut font = Font::from_typeface(typeface, size);
         if faux_bold {
             font.set_embolden(true);
@@ -108,6 +150,8 @@ impl CachedFont {
 
         Self {
             font,
+            raw_bytes,
+            size_px: size,
             faux_bold,
             faux_italic,
             ascent,
@@ -213,34 +257,28 @@ impl FontRegistry {
     pub fn register_bytes(&mut self, family: &str, weight: u16, italic: bool, bytes: &[u8]) {
         // Automatically decompress WOFF2 ("wOF2") and WOFF1 ("wOFf") web fonts
         // into standard TrueType/OpenType bytes before loading into Skia.
-        let decoded_owned: Vec<u8>;
-        let font_bytes: &[u8] = if bytes.len() >= 4 && &bytes[0..4] == b"wOF2" {
+        let owned_bytes: Vec<u8> = if bytes.len() >= 4 && &bytes[0..4] == b"wOF2" {
             match wuff::decompress_woff2(bytes) {
-                Ok(ttf) => {
-                    decoded_owned = ttf;
-                    &decoded_owned
-                }
+                Ok(ttf) => ttf,
                 Err(_) => return,
             }
         } else if bytes.len() >= 4 && &bytes[0..4] == b"wOFf" {
             match wuff::decompress_woff1(bytes) {
-                Ok(ttf) => {
-                    decoded_owned = ttf;
-                    &decoded_owned
-                }
+                Ok(ttf) => ttf,
                 Err(_) => return,
             }
         } else {
-            bytes
+            bytes.to_vec()
         };
 
-        let tf = FONT_MGR.with(|mgr| mgr.new_from_data(font_bytes, None));
+        let tf = FONT_MGR.with(|mgr| mgr.new_from_data(&owned_bytes, None));
         if let Some(tf) = tf {
             self.custom.push(CustomFontEntry {
                 family_lower: normalize_family_name(family),
                 weight,
                 italic,
                 typeface: tf,
+                raw_bytes: Arc::new(owned_bytes),
             });
             self.cache.borrow_mut().clear();
         }
@@ -275,34 +313,38 @@ impl FontRegistry {
             return Rc::clone(cached);
         }
 
-        let tf = match slot {
+        let (tf, raw_bytes) = match slot {
             TypefaceSlot::SansRegular => {
-                load_embedded_tf(&SANS_REGULAR_TF, SANS_REGULAR, "OpenSans-Regular")
+                load_embedded_font(&SANS_REGULAR_TF, SANS_REGULAR_BR, "OpenSans-Regular")
             }
             TypefaceSlot::SansBold => {
-                load_embedded_tf(&SANS_BOLD_TF, SANS_BOLD, "OpenSans-Bold")
+                load_embedded_font(&SANS_BOLD_TF, SANS_BOLD_BR, "OpenSans-Bold")
             }
             TypefaceSlot::SansItalic => {
-                load_embedded_tf(&SANS_ITALIC_TF, SANS_ITALIC, "OpenSans-Italic")
+                load_embedded_font(&SANS_ITALIC_TF, SANS_ITALIC_BR, "OpenSans-Italic")
             }
-            TypefaceSlot::SansBoldItalic => load_embedded_tf(
+            TypefaceSlot::SansBoldItalic => load_embedded_font(
                 &SANS_BOLD_ITALIC_TF,
-                SANS_BOLD_ITALIC,
+                SANS_BOLD_ITALIC_BR,
                 "OpenSans-BoldItalic",
             ),
-            TypefaceSlot::SerifRegular => {
-                load_embedded_tf(&SERIF_REGULAR_TF, SERIF_REGULAR, "LiberationSerif-Regular")
-            }
-            TypefaceSlot::SerifBold => {
-                load_embedded_tf(&SERIF_BOLD_TF, SERIF_BOLD, "LiberationSerif-Bold")
-            }
-            TypefaceSlot::MonoRegular => {
-                load_embedded_tf(&MONO_REGULAR_TF, MONO_REGULAR, "LiberationMono-Regular")
-            }
-            TypefaceSlot::Custom(idx) => self.custom[idx].typeface.clone(),
+            TypefaceSlot::SerifRegular => load_embedded_font(
+                &SERIF_REGULAR_TF,
+                SERIF_REGULAR_BR,
+                "LiberationSerif-Regular",
+            ),
+            TypefaceSlot::MonoRegular => load_embedded_font(
+                &MONO_REGULAR_TF,
+                MONO_REGULAR_BR,
+                "LiberationMono-Regular",
+            ),
+            TypefaceSlot::Custom(idx) => (
+                self.custom[idx].typeface.clone(),
+                Arc::clone(&self.custom[idx].raw_bytes),
+            ),
         };
 
-        let cached = Rc::new(CachedFont::new(tf, size, faux_bold, faux_italic));
+        let cached = Rc::new(CachedFont::new(tf, raw_bytes, size, faux_bold, faux_italic));
         self.cache.borrow_mut().insert(key, Rc::clone(&cached));
         cached
     }
@@ -350,12 +392,7 @@ impl FontRegistry {
                 (false, true) => (TypefaceSlot::SansItalic, false, false),
                 (true, true) => (TypefaceSlot::SansBoldItalic, false, false),
             },
-            GenericFamily::Serif => match (want_bold, italic) {
-                (false, false) => (TypefaceSlot::SerifRegular, false, false),
-                (true, false) => (TypefaceSlot::SerifBold, false, false),
-                (false, true) => (TypefaceSlot::SerifRegular, false, true),
-                (true, true) => (TypefaceSlot::SerifBold, false, true),
-            },
+            GenericFamily::Serif => (TypefaceSlot::SerifRegular, want_bold, italic),
             GenericFamily::Monospace => (TypefaceSlot::MonoRegular, want_bold, italic),
         }
     }

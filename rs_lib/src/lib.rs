@@ -7,6 +7,7 @@ pub mod layout;
 pub mod paginate;
 pub mod render;
 pub mod request;
+pub mod shaping;
 pub mod svg;
 
 use crate::render::render_document;

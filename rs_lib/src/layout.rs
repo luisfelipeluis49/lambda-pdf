@@ -1536,7 +1536,7 @@ fn build_taffy_tree<'a>(
         row_style.flex_direction = FlexDirection::Row;
         row_style.flex_wrap = FlexWrap::Wrap;
         row_style.align_items = AlignItems::Center;
-        row_style.justify_content = match parent_style.text_align {
+        row_style.justify_content = match parent_style.text_align.resolve(parent_style.direction) {
             TextAlign::Center => JustifyContent::Center,
             TextAlign::Right => JustifyContent::FlexEnd,
             _ => JustifyContent::FlexStart,
@@ -1994,6 +1994,8 @@ fn extract_laid_out_box(
                 prepared,
                 Some(content_w.max(1.0)),
                 st.text_align,
+                st.direction,
+                st.unicode_bidi,
                 st.white_space,
                 engine.fonts,
             );
@@ -2509,6 +2511,8 @@ fn layout_table(
                         &prepared,
                         Some(content_w.max(1.0)),
                         cs.text_align,
+                        cs.direction,
+                        cs.unicode_bidi,
                         cs.white_space,
                         engine.fonts,
                     );

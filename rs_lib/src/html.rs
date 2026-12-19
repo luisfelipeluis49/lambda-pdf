@@ -75,6 +75,7 @@ struct PreprocessedHtml {
 struct BuildState {
     styles: Vec<String>,
     lang: String,
+    html_dir: Option<String>,
     title: String,
     extracted_styles: Vec<String>,
     extracted_titles: Vec<String>,
@@ -86,6 +87,7 @@ pub fn parse_html(input: &str) -> ParsedDocument {
     let mut state = BuildState {
         styles: Vec::new(),
         lang: String::new(),
+        html_dir: None,
         title: String::new(),
         extracted_styles: pre.styles,
         extracted_titles: pre.titles,
@@ -119,7 +121,7 @@ pub fn parse_html(input: &str) -> ParsedDocument {
     normalize_siblings(&mut normalized);
 
     // If a <body> element exists, take ownership directly without cloning the DOM tree.
-    let body = match take_first_element(normalized, "body") {
+    let mut body = match take_first_element(normalized, "body") {
         Ok(mut body_node) => {
             filter_non_rendered_children(&mut body_node.children);
             body_node
@@ -143,6 +145,15 @@ pub fn parse_html(input: &str) -> ParsedDocument {
             }
         }
     };
+
+    // Propagate `<html dir="...">` onto `<body>` if `<body>` doesn't specify its own `dir`.
+    if let Some(html_dir) = state.html_dir {
+        if let DomNodeKind::Element(ref mut el) = body.kind {
+            if !el.attrs.iter().any(|(k, _)| k == "dir") {
+                el.attrs.push(("dir".to_string(), html_dir));
+            }
+        }
+    }
 
     ParsedDocument {
         title: state.title,
@@ -789,12 +800,22 @@ fn convert_tl_handle(
                 }
             }
 
-            // Capture <html lang="...">
-            if tag_name == "html" && state.lang.is_empty() {
-                if let Some((_, lang_val)) = attrs.iter().find(|(k, _)| k == "lang") {
-                    let trimmed = lang_val.trim();
-                    if !trimmed.is_empty() {
-                        state.lang = trimmed.to_string();
+            // Capture <html lang="..."> and <html dir="...">
+            if tag_name == "html" {
+                if state.lang.is_empty() {
+                    if let Some((_, lang_val)) = attrs.iter().find(|(k, _)| k == "lang") {
+                        let trimmed = lang_val.trim();
+                        if !trimmed.is_empty() {
+                            state.lang = trimmed.to_string();
+                        }
+                    }
+                }
+                if state.html_dir.is_none() {
+                    if let Some((_, dir_val)) = attrs.iter().find(|(k, _)| k == "dir") {
+                        let trimmed = dir_val.trim();
+                        if !trimmed.is_empty() {
+                            state.html_dir = Some(trimmed.to_string());
+                        }
                     }
                 }
             }

@@ -10,3 +10,27 @@ lto = "fat"
 opt-level = 3
 panic = "abort"
 strip = true
+
+[profile.release.package.brotli-decompressor]
+opt-level = "z"
+
+[profile.release.package.wuff]
+opt-level = "z"
+
+[profile.release.package.image-webp]
+opt-level = "z"
+
+[profile.release.package.rustybuzz]
+opt-level = "z"
+
+[profile.release.package.ttf-parser]
+opt-level = "z"
+
+[profile.release.package.unicode-bidi]
+opt-level = "z"
+
+[profile.release.package.serde_json]
+opt-level = "s"
+
+[profile.release.package.tl]
+opt-level = "s"

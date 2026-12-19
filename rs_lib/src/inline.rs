@@ -4,9 +4,14 @@ use std::sync::Arc;
 use skia_safe::Color;
 
 use crate::css::{
-    ComputedStyle, EdgeSizes, TextAlign, TextTransform, VerticalAlign, WhiteSpace,
+    ComputedStyle, Direction, EdgeSizes, TextAlign, TextTransform, UnicodeBidi, VerticalAlign,
+    WhiteSpace,
 };
 use crate::fonts::FontRegistry;
+use crate::shaping::{
+    compute_line_bidi_levels, measure_shaped_width, needs_complex_shaping, reorder_bidi_levels,
+    shape_run, shape_text_harfbuzz, ShapedRun,
+};
 
 /// A flattened inline text or break fragment collected from an inline formatting context.
 #[derive(Debug, Clone)]
@@ -38,6 +43,9 @@ pub struct LaidOutRun {
     pub inline_bg: Option<Color>,
     pub inline_pad: EdgeSizes,
     pub inline_radius: f32,
+    /// Optional HarfBuzz-shaped glyph sequence for BiDi / complex scripts / combining marks.
+    /// `None` on the fast LTR ASCII path for zero allocation overhead.
+    pub shaped: Option<ShapedRun>,
 }
 
 /// A single wrapped line inside an inline formatting context (indivisible during pagination).
@@ -92,6 +100,7 @@ pub struct PreparedInline {
     pub single_line_height: f32,
     pub has_hard_break: bool,
     pub has_inline_pad: bool,
+    pub has_complex_text: bool,
     last_measure: Cell<Option<(u32, f32, f32)>>,
 }
 
@@ -132,7 +141,20 @@ pub fn measure_text_width(
         style.font_weight,
         style.font_italic,
     );
-    let advance = cached.measure_str_fast(text, style.letter_spacing, style.word_spacing);
+    let advance = if needs_complex_shaping(text, style.direction, style.unicode_bidi) {
+        measure_shaped_width(
+            &cached.raw_bytes,
+            cached.size_px,
+            text,
+            style.direction,
+            style.unicode_bidi,
+            style.letter_spacing,
+            style.word_spacing,
+        )
+        .unwrap_or_else(|| cached.measure_str_fast(text, style.letter_spacing, style.word_spacing))
+    } else {
+        cached.measure_str_fast(text, style.letter_spacing, style.word_spacing)
+    };
     (advance, cached.ascent, cached.descent)
 }
 
@@ -149,6 +171,8 @@ fn styles_mergeable(a: &Arc<ComputedStyle>, b: &Arc<ComputedStyle>) -> bool {
         && a.text_underline == b.text_underline
         && a.text_line_through == b.text_line_through
         && a.vertical_align == b.vertical_align
+        && a.direction == b.direction
+        && a.unicode_bidi == b.unicode_bidi
         && (a.letter_spacing - b.letter_spacing).abs() < 0.01
         && (a.word_spacing - b.word_spacing).abs() < 0.01
 }
@@ -172,9 +196,14 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
     let mut prev_was_collapsible_space = true; // Trim leading collapsible whitespace in block.
     let mut has_hard_break = false;
     let mut has_inline_pad = false;
+    let mut has_complex_text = false;
 
     for (frag_i, frag) in fragments.iter().enumerate() {
         let frag_idx = frag_i as u32;
+        if frag.style.direction == Direction::Rtl || frag.style.unicode_bidi != UnicodeBidi::Normal
+        {
+            has_complex_text = true;
+        }
         if frag.inline_bg.is_some()
             && (frag.inline_pad.left > 0.0 || frag.inline_pad.right > 0.0)
         {
@@ -337,7 +366,25 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
             }
             if text_buf.len() > start {
                 let slice = &text_buf[start..];
-                let w = cached.measure_str_fast(slice, ls, ws_sp);
+                let complex =
+                    needs_complex_shaping(slice, frag.style.direction, frag.style.unicode_bidi);
+                if complex {
+                    has_complex_text = true;
+                }
+                let w = if complex {
+                    measure_shaped_width(
+                        &cached.raw_bytes,
+                        cached.size_px,
+                        slice,
+                        frag.style.direction,
+                        frag.style.unicode_bidi,
+                        ls,
+                        ws_sp,
+                    )
+                    .unwrap_or_else(|| cached.measure_str_fast(slice, ls, ws_sp))
+                } else {
+                    cached.measure_str_fast(slice, ls, ws_sp)
+                };
                 tokens.push(CompactToken {
                     frag_idx,
                     text_start: start as u32,
@@ -387,6 +434,7 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
         single_line_height,
         has_hard_break,
         has_inline_pad,
+        has_complex_text,
         last_measure: Cell::new(None),
     }
 }
@@ -676,6 +724,8 @@ pub fn layout_prepared_inline(
     prepared: &PreparedInline,
     max_width: Option<f32>,
     text_align: TextAlign,
+    block_direction: Direction,
+    block_unicode_bidi: UnicodeBidi,
     block_white_space: WhiteSpace,
     fonts: &FontRegistry,
 ) -> InlineLayout {
@@ -758,6 +808,10 @@ pub fn layout_prepared_inline(
 
     // Position runs inside each line and merge adjacent identical-style runs (including spaces!).
     let container_w = max_width.filter(|w| w.is_finite() && *w > 0.0);
+    let resolved_align = text_align.resolve(block_direction);
+    let block_is_complex =
+        block_direction == Direction::Rtl || block_unicode_bidi != UnicodeBidi::Normal;
+    let line_needs_complex = block_is_complex || prepared.has_complex_text;
     let mut lines = Vec::with_capacity(raw_lines.len());
     let mut y: f32 = 0.0;
     let mut max_line_w: f32 = 0.0;
@@ -783,18 +837,23 @@ pub fn layout_prepared_inline(
         let baseline = leading * 0.5 + max_asc;
 
         let avail = container_w.unwrap_or(total_w);
-        let (start_x, extra_space) = match text_align {
-            TextAlign::Left => (0.0, 0.0),
-            TextAlign::Center => (((avail - total_w) * 0.5).max(0.0), 0.0),
-            TextAlign::Right => ((avail - total_w).max(0.0), 0.0),
-            TextAlign::Justify => {
-                if !is_last_or_hard && space_count > 0 && avail > total_w {
-                    (0.0, (avail - total_w) / (space_count as f32))
-                } else {
-                    (0.0, 0.0)
+        let compute_start_x = |w_sum: f32| -> (f32, f32) {
+            match resolved_align {
+                TextAlign::Left | TextAlign::Start => (0.0, 0.0),
+                TextAlign::Center => (((avail - w_sum) * 0.5).max(0.0), 0.0),
+                TextAlign::Right | TextAlign::End => ((avail - w_sum).max(0.0), 0.0),
+                TextAlign::Justify => {
+                    if !is_last_or_hard && space_count > 0 && avail > w_sum {
+                        (0.0, (avail - w_sum) / (space_count as f32))
+                    } else if block_direction == Direction::Rtl {
+                        ((avail - w_sum).max(0.0), 0.0)
+                    } else {
+                        (0.0, 0.0)
+                    }
                 }
             }
         };
+        let (start_x, extra_space) = compute_start_x(total_w);
 
         let mut runs: Vec<LaidOutRun> = Vec::new();
         let mut x = start_x;
@@ -848,12 +907,27 @@ pub fn layout_prepared_inline(
                     inline_bg: frag.inline_bg,
                     inline_pad: frag.inline_pad,
                     inline_radius: frag.inline_radius,
+                    shaped: None,
                 });
                 x += run_w + pad_x;
             }
         }
 
-        let effective_w = (x - start_x).max(total_w);
+        let effective_w = if line_needs_complex && !runs.is_empty() {
+            shape_and_reorder_line_runs(
+                &mut runs,
+                block_direction,
+                block_unicode_bidi,
+                resolved_align,
+                avail,
+                is_last_or_hard,
+                extra_space,
+                fonts,
+            )
+        } else {
+            (x - start_x).max(total_w)
+        };
+
         max_line_w = max_line_w.max(effective_w);
         lines.push(LaidOutLine {
             y,
@@ -870,6 +944,234 @@ pub fn layout_prepared_inline(
         height: y,
         lines,
     }
+}
+
+/// Applies line-level UAX #9 BiDi visual reordering and HarfBuzz shaping to `runs`,
+/// updating each run's `shaped`, `width`, and `x` coordinates.
+#[allow(clippy::too_many_arguments)]
+fn shape_and_reorder_line_runs(
+    runs: &mut Vec<LaidOutRun>,
+    block_direction: Direction,
+    block_unicode_bidi: UnicodeBidi,
+    resolved_align: TextAlign,
+    avail: f32,
+    is_last_or_hard: bool,
+    justify_extra_space: f32,
+    fonts: &FontRegistry,
+) -> f32 {
+    let block_override = matches!(
+        block_unicode_bidi,
+        UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride
+    );
+
+    if runs.len() == 1 {
+        let run = &mut runs[0];
+        let eff_bidi = if run.style.unicode_bidi != UnicodeBidi::Normal {
+            run.style.unicode_bidi
+        } else {
+            block_unicode_bidi
+        };
+        let eff_dir = if block_override {
+            block_direction
+        } else {
+            run.style.direction
+        };
+        if needs_complex_shaping(&run.text, eff_dir, eff_bidi) {
+            let cached = fonts.resolve_cached(
+                &run.style.font_family,
+                run.style.font_size,
+                run.style.font_weight,
+                run.style.font_italic,
+            );
+            if let Some(shaped) = shape_run(
+                &cached.raw_bytes,
+                cached.size_px,
+                &run.text,
+                eff_dir,
+                eff_bidi,
+                run.style.letter_spacing,
+                run.style.word_spacing,
+            ) {
+                let pad_x = if run.inline_bg.is_some() {
+                    run.inline_pad.left + run.inline_pad.right
+                } else {
+                    0.0
+                };
+                run.width = shaped.advance_width + pad_x;
+                run.shaped = Some(shaped);
+            }
+        }
+        let total_w = run.width;
+        let start_x = match resolved_align {
+            TextAlign::Left | TextAlign::Start => 0.0,
+            TextAlign::Center => ((avail - total_w) * 0.5).max(0.0),
+            TextAlign::Right | TextAlign::End => (avail - total_w).max(0.0),
+            TextAlign::Justify => {
+                if !is_last_or_hard && justify_extra_space > 0.0 {
+                    0.0
+                } else if block_direction == Direction::Rtl {
+                    (avail - total_w).max(0.0)
+                } else {
+                    0.0
+                }
+            }
+        };
+        run.x = start_x;
+        return total_w;
+    }
+
+    // Multi-run line: compute line-level UAX #9 BiDi levels, split runs at level boundaries,
+    // reorder via Rule L2, shape each directional run with HarfBuzz, and lay out X positions.
+    let total_bytes: usize = runs.iter().map(|r| r.text.len()).sum();
+    let mut line_text = String::with_capacity(total_bytes);
+    let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(runs.len());
+    for r in runs.iter() {
+        let s = line_text.len();
+        line_text.push_str(&r.text);
+        ranges.push((s, line_text.len()));
+    }
+
+    let levels = compute_line_bidi_levels(&line_text, block_direction, block_unicode_bidi);
+    let mut leveled: Vec<(LaidOutRun, u8)> = Vec::with_capacity(runs.len());
+    let old_runs = std::mem::take(runs);
+
+    for (run, (r_start, r_end)) in old_runs.into_iter().zip(ranges.into_iter()) {
+        if r_start == r_end {
+            leveled.push((run, if block_direction == Direction::Rtl { 1 } else { 0 }));
+            continue;
+        }
+        let run_override = matches!(
+            run.style.unicode_bidi,
+            UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride
+        );
+        if block_override || run_override {
+            let dir = if run_override {
+                run.style.direction
+            } else {
+                block_direction
+            };
+            let lvl = match (block_direction, dir) {
+                (Direction::Rtl, Direction::Rtl) => 1u8,
+                (Direction::Rtl, Direction::Ltr) => 2u8,
+                (Direction::Ltr, Direction::Rtl) => 1u8,
+                (Direction::Ltr, Direction::Ltr) => 0u8,
+            };
+            leveled.push((run, lvl));
+            continue;
+        }
+
+        // Split `run` at BiDi level transitions within `r_start..r_end`.
+        let mut sub_start = 0usize;
+        let mut cur_lvl = levels[r_start];
+        let mut split_points: Vec<(usize, usize, u8)> = Vec::new();
+        for (rel_idx, _) in run.text.char_indices().skip(1) {
+            let lvl = levels[r_start + rel_idx];
+            if lvl != cur_lvl {
+                split_points.push((sub_start, rel_idx, cur_lvl));
+                sub_start = rel_idx;
+                cur_lvl = lvl;
+            }
+        }
+        split_points.push((sub_start, run.text.len(), cur_lvl));
+
+        if split_points.len() == 1 {
+            leveled.push((run, split_points[0].2));
+        } else {
+            for (a, b, lvl) in split_points {
+                let mut sub = run.clone();
+                sub.text = run.text[a..b].to_string();
+                sub.shaped = None;
+                leveled.push((sub, lvl));
+            }
+        }
+    }
+
+    reorder_bidi_levels(&mut leveled);
+
+    let mut total_w = 0.0f32;
+    for (run, lvl) in &mut leveled {
+        let is_rtl = (*lvl & 1) == 1;
+        let pad_x = if run.inline_bg.is_some() && run.text.trim().len() == run.text.len() {
+            run.inline_pad.left + run.inline_pad.right
+        } else if run.inline_bg.is_some() && !run.text.trim().is_empty() {
+            run.inline_pad.left + run.inline_pad.right
+        } else {
+            0.0
+        };
+        let eff_bidi = if run.style.unicode_bidi != UnicodeBidi::Normal {
+            run.style.unicode_bidi
+        } else {
+            block_unicode_bidi
+        };
+        if is_rtl || needs_complex_shaping(&run.text, run.style.direction, eff_bidi) {
+            let cached = fonts.resolve_cached(
+                &run.style.font_family,
+                run.style.font_size,
+                run.style.font_weight,
+                run.style.font_italic,
+            );
+            if let Some(shaped) = shape_text_harfbuzz(
+                &cached.raw_bytes,
+                cached.size_px,
+                &run.text,
+                is_rtl,
+                run.style.letter_spacing,
+                run.style.word_spacing,
+            ) {
+                let extra = if justify_extra_space > 0.0 && run.text == " " {
+                    justify_extra_space
+                } else {
+                    0.0
+                };
+                run.width = shaped.advance_width + pad_x + extra;
+                run.shaped = Some(shaped);
+            }
+        } else if run.shaped.is_none() {
+            // Re-measure split non-complex sub-run if it was split from a larger run.
+            let cached = fonts.resolve_cached(
+                &run.style.font_family,
+                run.style.font_size,
+                run.style.font_weight,
+                run.style.font_italic,
+            );
+            let extra = if justify_extra_space > 0.0 && run.text == " " {
+                justify_extra_space
+            } else {
+                0.0
+            };
+            run.width = cached.measure_str_fast(
+                &run.text,
+                run.style.letter_spacing,
+                run.style.word_spacing,
+            ) + pad_x
+                + extra;
+        }
+        total_w += run.width;
+    }
+
+    let start_x = match resolved_align {
+        TextAlign::Left | TextAlign::Start => 0.0,
+        TextAlign::Center => ((avail - total_w) * 0.5).max(0.0),
+        TextAlign::Right | TextAlign::End => (avail - total_w).max(0.0),
+        TextAlign::Justify => {
+            if !is_last_or_hard && justify_extra_space > 0.0 {
+                0.0
+            } else if block_direction == Direction::Rtl {
+                (avail - total_w).max(0.0)
+            } else {
+                0.0
+            }
+        }
+    };
+
+    let mut x = start_x;
+    for (mut run, _) in leveled {
+        run.x = x;
+        x += run.width;
+        runs.push(run);
+    }
+
+    total_w
 }
 
 /// Computes intrinsic minimum and maximum content widths for Taffy sizing.
@@ -889,6 +1191,20 @@ pub fn layout_inline(
     block_white_space: WhiteSpace,
     fonts: &FontRegistry,
 ) -> InlineLayout {
+    let block_dir = fragments
+        .first()
+        .map_or(Direction::Ltr, |f| f.style.direction);
+    let block_bidi = fragments
+        .first()
+        .map_or(UnicodeBidi::Normal, |f| f.style.unicode_bidi);
     let prepared = prepare_inline(fragments.to_vec(), fonts);
-    layout_prepared_inline(&prepared, max_width, text_align, block_white_space, fonts)
+    layout_prepared_inline(
+        &prepared,
+        max_width,
+        text_align,
+        block_dir,
+        block_bidi,
+        block_white_space,
+        fonts,
+    )
 }

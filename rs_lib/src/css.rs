@@ -156,10 +156,42 @@ pub enum JustifyContent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextAlign {
+    Start,
+    End,
     Left,
     Center,
     Right,
     Justify,
+}
+
+impl TextAlign {
+    /// Resolves logical `Start`/`End` into physical `Left`/`Right` based on writing direction.
+    #[inline]
+    pub fn resolve(self, direction: Direction) -> TextAlign {
+        match (self, direction) {
+            (TextAlign::Start, Direction::Ltr) => TextAlign::Left,
+            (TextAlign::Start, Direction::Rtl) => TextAlign::Right,
+            (TextAlign::End, Direction::Ltr) => TextAlign::Right,
+            (TextAlign::End, Direction::Rtl) => TextAlign::Left,
+            (other, _) => other,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Ltr,
+    Rtl,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnicodeBidi {
+    Normal,
+    Embed,
+    Isolate,
+    BidiOverride,
+    IsolateOverride,
+    Plaintext,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -385,6 +417,8 @@ pub struct ComputedStyle {
     pub font_italic: bool,
     pub line_height: f32,
     pub text_align: TextAlign,
+    pub direction: Direction,
+    pub unicode_bidi: UnicodeBidi,
     pub text_underline: bool,
     pub text_line_through: bool,
     pub text_transform: TextTransform,
@@ -457,7 +491,9 @@ impl Default for ComputedStyle {
             font_weight: 400,
             font_italic: false,
             line_height: DEFAULT_ROOT_FONT_SIZE * 1.2,
-            text_align: TextAlign::Left,
+            text_align: TextAlign::Start,
+            direction: Direction::Ltr,
+            unicode_bidi: UnicodeBidi::Normal,
             text_underline: false,
             text_line_through: false,
             text_transform: TextTransform::None,
@@ -533,6 +569,8 @@ impl ComputedStyle {
             font_italic: parent.font_italic,
             line_height: parent.line_height,
             text_align: parent.text_align,
+            direction: parent.direction,
+            unicode_bidi: UnicodeBidi::Normal,
             text_underline: parent.text_underline,
             text_line_through: parent.text_line_through,
             text_transform: parent.text_transform,
@@ -562,6 +600,12 @@ impl ComputedStyle {
             break_after: BreakValue::Auto,
             break_inside: BreakValue::Auto,
         }
+    }
+
+    fn for_text_child(parent: &ComputedStyle) -> Self {
+        let mut s = Self::inherit_from(parent);
+        s.unicode_bidi = parent.unicode_bidi;
+        s
     }
 }
 
@@ -1012,6 +1056,8 @@ tr { display: table-row; vertical-align: middle; }
 th, td { display: table-cell; vertical-align: middle; padding: 1px; }
 th { font-weight: bold; text-align: center; }
 span, img, svg, br { display: inline; }
+bdo { unicode-bidi: bidi-override; }
+bdi { unicode-bidi: isolate; }
 "#;
 
 // ---------------------------------------------------------------------------
@@ -1327,7 +1373,7 @@ fn resolve_pseudo_node(
         let text_style = if is_plain_inline_style(&style_arc) {
             Arc::clone(&style_arc)
         } else {
-            Arc::new(ComputedStyle::inherit_from(&style_arc))
+            Arc::new(ComputedStyle::for_text_child(&style_arc))
         };
         vec![StyledNode {
             node: DomNode {
@@ -1382,7 +1428,7 @@ fn style_node_owned(
         let style = if is_plain_inline_style(parent_style) {
             Arc::clone(parent_style)
         } else {
-            Arc::new(ComputedStyle::inherit_from(parent_style))
+            Arc::new(ComputedStyle::for_text_child(parent_style))
         };
         return StyledNode {
             node,
@@ -1579,7 +1625,7 @@ fn style_node_owned(
                 } else {
                     Arc::clone(
                         text_child_style
-                            .get_or_insert_with(|| Arc::new(ComputedStyle::inherit_from(&style_arc))),
+                            .get_or_insert_with(|| Arc::new(ComputedStyle::for_text_child(&style_arc))),
                     )
                 };
                 styled_children.push(StyledNode {
@@ -1702,6 +1748,16 @@ fn presentational_declarations_into<'a>(
                     || t.eq_ignore_ascii_case("justify")
                 {
                     push("text-align", t.to_ascii_lowercase());
+                }
+            }
+            "dir" => {
+                let t = v.trim();
+                if t.eq_ignore_ascii_case("rtl") {
+                    push("direction", "rtl".to_string());
+                } else if t.eq_ignore_ascii_case("ltr") {
+                    push("direction", "ltr".to_string());
+                } else if t.eq_ignore_ascii_case("auto") {
+                    push("unicode-bidi", "plaintext".to_string());
                 }
             }
             "valign" => {
@@ -3540,12 +3596,34 @@ fn apply_declaration(
         }
         "text-align" => {
             style.text_align = match lower_keyword(val, &mut kw_buf) {
-                "left" | "start" => TextAlign::Left,
+                "start" => TextAlign::Start,
+                "end" => TextAlign::End,
+                "left" => TextAlign::Left,
                 "center" => TextAlign::Center,
-                "right" | "end" => TextAlign::Right,
+                "right" => TextAlign::Right,
                 "justify" => TextAlign::Justify,
                 "inherit" => parent.text_align,
                 _ => style.text_align,
+            };
+        }
+        "direction" => {
+            style.direction = match lower_keyword(val, &mut kw_buf) {
+                "ltr" => Direction::Ltr,
+                "rtl" => Direction::Rtl,
+                "inherit" => parent.direction,
+                _ => style.direction,
+            };
+        }
+        "unicode-bidi" => {
+            style.unicode_bidi = match lower_keyword(val, &mut kw_buf) {
+                "normal" => UnicodeBidi::Normal,
+                "embed" => UnicodeBidi::Embed,
+                "isolate" => UnicodeBidi::Isolate,
+                "bidi-override" => UnicodeBidi::BidiOverride,
+                "isolate-override" => UnicodeBidi::IsolateOverride,
+                "plaintext" => UnicodeBidi::Plaintext,
+                "inherit" => parent.unicode_bidi,
+                _ => style.unicode_bidi,
             };
         }
         "text-decoration" | "text-decoration-line" => {
@@ -5910,5 +5988,62 @@ mod tests {
         assert_eq!(fix.style.position, Position::Fixed);
         assert_eq!(fix.style.top, Length::Px(10.0));
         assert_eq!(fix.style.right, Length::Px(12.0));
+    }
+
+    #[test]
+    fn parses_direction_unicode_bidi_and_html_dir_inheritance() {
+        let doc = parse_html(
+            r#"<html dir="rtl"><body>
+                <div class="outer"><span class="inner">שלום</span></div>
+                <div dir="ltr" class="override"><span class="child">ABC</span></div>
+                <bdo dir="rtl">Hello</bdo>
+            </body></html>"#,
+        );
+        let css = r#"
+            .override { unicode-bidi: bidi-override; text-align: end; }
+        "#;
+        let out = compute_styles(&doc.body, &[css.to_string()], &default_ctx("print"));
+
+        // `<html dir="rtl">` propagates to `<body>` and inherits into `.outer` and `.inner`.
+        assert_eq!(out.root.style.direction, Direction::Rtl);
+        assert_eq!(out.root.style.text_align, TextAlign::Start);
+        assert_eq!(
+            out.root.style.text_align.resolve(out.root.style.direction),
+            TextAlign::Right
+        );
+
+        let elems: Vec<&StyledNode> = out
+            .root
+            .children
+            .iter()
+            .filter(|c| matches!(c.node.kind, DomNodeKind::Element(_)))
+            .collect();
+
+        let outer = elems[0];
+        assert_eq!(outer.style.direction, Direction::Rtl);
+        assert_eq!(outer.style.unicode_bidi, UnicodeBidi::Normal);
+        let inner = &outer.children[0];
+        assert_eq!(inner.style.direction, Direction::Rtl);
+
+        // `dir="ltr"` overrides inherited RTL; `unicode-bidi` is NOT inherited by child elements.
+        let ov = elems[1];
+        assert_eq!(ov.style.direction, Direction::Ltr);
+        assert_eq!(ov.style.unicode_bidi, UnicodeBidi::BidiOverride);
+        assert_eq!(ov.style.text_align, TextAlign::End);
+        assert_eq!(
+            ov.style.text_align.resolve(ov.style.direction),
+            TextAlign::Right
+        );
+        let ov_child = &ov.children[0];
+        assert_eq!(ov_child.style.direction, Direction::Ltr);
+        assert_eq!(ov_child.style.unicode_bidi, UnicodeBidi::Normal);
+
+        // `<bdo dir="rtl">` gets UA `unicode-bidi: bidi-override` and passes it to its direct text child.
+        let bdo = elems[2];
+        assert_eq!(bdo.style.direction, Direction::Rtl);
+        assert_eq!(bdo.style.unicode_bidi, UnicodeBidi::BidiOverride);
+        let bdo_text = &bdo.children[0];
+        assert_eq!(bdo_text.style.direction, Direction::Rtl);
+        assert_eq!(bdo_text.style.unicode_bidi, UnicodeBidi::BidiOverride);
     }
 }
