@@ -370,6 +370,18 @@ function buildFacts(r) {
     f["tier128.lp.pss"] = t128.lambdaPdf.peakPssMb;
     f["tier128.cr.pss"] = t128.chromium.peakPssMb;
   }
+  if (r.cloudflareWorkers) {
+    const cf = r.cloudflareWorkers;
+    f["cf.totalUploadGzipMiB"] = cf.totalUploadGzipMiB;
+    f["cf.wasmGzipMiB"] = cf.wasmGzipMiB;
+    f["cf.workersJsGzipKb"] = cf.workersJsGzipKb;
+    f["cf.workersJsRawKb"] = cf.workersJsRawKb;
+    f["cf.wasmRawMb"] = cf.wasmRawMb;
+    f["cf.coldFirstRenderMs"] = cf.coldFirstRenderMs;
+    f["cf.warmP50Ms"] = cf.warmP50Ms;
+    f["cf.warmP95Ms"] = cf.warmP95Ms;
+    f["cf.workersPaidUsdPer1M"] = cf.workersPaidUsdPer1M;
+  }
   return f;
 }
 
@@ -382,6 +394,8 @@ function fmtFact(value, fmt) {
     case "pct0": return `${fmtNum(value, 0)}%`;
     case "mb": return fmtMb(value);
     case "mb2": return `${fmtNum(value, 2)} MB`;
+    case "mib": return `${fmtNum(value, 3)} MiB`;
+    case "kb": return `${fmtNum(value, 1)} KB`;
     case "num0": return fmtNum(value, 0);
     case "num1": return fmtNum(value, 1);
     case "num2": return fmtNum(value, 2);
@@ -1553,6 +1567,21 @@ function showDataError(message) {
 /* Boot                                                                     */
 /* ------------------------------------------------------------------------ */
 
+function renderCloudflareWorkers(report) {
+  const el = document.getElementById("tbl-workers");
+  if (!el || !report.cloudflareWorkers) return;
+  el.innerHTML = report.cloudflareWorkers.tierLatencies.map((t) => {
+    const planFit = t.warmMs <= 10.5 ? "Free (10 ms) & Paid" : "Paid (30 s CPU cap)";
+    return `<tr>
+      <td class="cell-name">Tier ${t.tier}: ${escHtml(t.name)}</td>
+      <td class="num">${fmtInt(t.pages)}</td>
+      <td class="num cell-win">${fmtNum(t.warmMs, 1)} ms</td>
+      <td class="num">${fmtNum(t.sizeKb, 1)} KB</td>
+      <td>${escHtml(planFit)}</td>
+    </tr>`;
+  }).join("");
+}
+
 function hydrate(report) {
   state.report = report;
   state.rates = Object.fromEntries(report.currencyRates.map((c) => [c.code, c]));
@@ -1577,6 +1606,7 @@ function hydrate(report) {
   renderWarmTable(report);
   renderTierMatrix(report);
   renderWorkloadTable(tiers, document.getElementById("tbl-tiers"));
+  renderCloudflareWorkers(report);
 
   document.querySelectorAll("[data-calc]").forEach((root) => setupCalculator(root, report));
   document.querySelectorAll("[data-comparator]").forEach((root) => setupComparator(root, report));

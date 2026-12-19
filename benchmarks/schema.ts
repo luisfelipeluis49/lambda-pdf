@@ -197,6 +197,33 @@ export interface CostModelRow {
   readonly pdfShift1MUsdPer1M: number;
 }
 
+export interface CloudflareWorkersTierLatency {
+  readonly id: string;
+  readonly tier: number;
+  readonly name: string;
+  readonly pages: number;
+  readonly warmMs: number;
+  readonly sizeKb: number;
+}
+
+export interface CloudflareWorkersBenchmark {
+  readonly runtime: string;
+  readonly nodejsCompatRequired: boolean;
+  readonly workersJsRawKb: number;
+  readonly workersJsGzipKb: number;
+  readonly wasmRawMb: number;
+  readonly wasmGzipMiB: number;
+  readonly totalUploadGzipMiB: number;
+  readonly freePlanCapMiB: number;
+  readonly paidPlanCapMiB: number;
+  readonly fitsFreePlan: boolean;
+  readonly coldFirstRenderMs: number;
+  readonly warmP50Ms: number;
+  readonly warmP95Ms: number;
+  readonly workersPaidUsdPer1M: number;
+  readonly tierLatencies: readonly CloudflareWorkersTierLatency[];
+}
+
 export interface BenchmarkReport {
   readonly generatedAt: string;
   readonly version: string;
@@ -221,5 +248,6 @@ export interface BenchmarkReport {
   readonly warmSteadyState: readonly WarmSteadyStateResult[];
   readonly lambdaTiers: readonly LambdaTierSimulation[];
   readonly complexityWorkloads: readonly WorkloadComparison[];
+  readonly cloudflareWorkers: CloudflareWorkersBenchmark;
   readonly costModel: readonly CostModelRow[];
 }

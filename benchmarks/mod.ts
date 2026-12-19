@@ -20,6 +20,7 @@ import { findChromiumExecutable } from "./lib/chromium_runner.ts";
 import { auditPackageSizes } from "./package_size_audit.ts";
 import { runCloudBench } from "./cloud_bench.ts";
 import { compareWorkload } from "./compare_pdfs.ts";
+import { runCloudflareWorkersBench } from "./workers_bench.ts";
 import {
   buildCompetitorSummary,
   buildCostModel,
@@ -75,7 +76,7 @@ async function main(): Promise<void> {
   );
 
   // 1. Package size audit
-  console.log("\n[1/4] Auditing deployment package sizes...");
+  console.log("\n[1/5] Auditing deployment package sizes...");
   const packageSize = await auditPackageSizes(repoRoot, chromium.dirSizeMb);
   console.log(
     `  lambda-pdf inline ESM: ${packageSize.lambdaPdfInlineEsmMb} MB | Chromium dir: ${packageSize.chromiumBinaryDirMb} MB`,
@@ -84,7 +85,7 @@ async function main(): Promise<void> {
   // 2. Cloud Function Simulation (uses Tier 2 Business Invoice as canonical serverless workload)
   const canonicalFixture = COMPLEXITY_FIXTURES[1] ?? COMPLEXITY_FIXTURES[0];
   console.log(
-    `\n[2/4] Running Cloud Function simulation on ${canonicalFixture.id}...`,
+    `\n[2/5] Running Cloud Function simulation on ${canonicalFixture.id}...`,
   );
   const cloudResult = await runCloudBench({
     html: canonicalFixture.html,
@@ -98,7 +99,7 @@ async function main(): Promise<void> {
   });
 
   // 3. Compare all 6 Complexity Tiers
-  console.log("\n[3/4] Benchmarking & comparing 6 complexity tiers...");
+  console.log("\n[3/5] Benchmarking & comparing 6 complexity tiers...");
   const complexityWorkloads: WorkloadComparison[] = [];
   for (const fixture of COMPLEXITY_FIXTURES) {
     console.log(`  -> Tier ${fixture.tier}: ${fixture.name} (${fixture.id})`);
@@ -126,9 +127,20 @@ async function main(): Promise<void> {
     complexityWorkloads.push(cmp);
   }
 
-  // 4. AWS Lambda Cost Model across all 6 complexity tiers + 7-way competitor summary
+  // 4. Real Cloudflare Workers (workerd) bundle & latency benchmark
   console.log(
-    "\n[4/4] Computing AWS Lambda 1M-PDF cost model & competitor summary...",
+    "\n[4/5] Benchmarking @pdfs/lambda-pdf/workers inside Cloudflare workerd...",
+  );
+  const cloudflareWorkers = await runCloudflareWorkersBench();
+  console.log(
+    `  workerd upload: ${cloudflareWorkers.totalUploadGzipMiB} MiB gzip (Free 3 MiB cap: ${
+      cloudflareWorkers.fitsFreePlan ? "PASS" : "FAIL"
+    }) | cold=${cloudflareWorkers.coldFirstRenderMs}ms | warm p50=${cloudflareWorkers.warmP50Ms}ms`,
+  );
+
+  // 5. AWS Lambda Cost Model across all 6 complexity tiers + 7-way competitor summary
+  console.log(
+    "\n[5/5] Computing AWS Lambda 1M-PDF cost model & competitor summary...",
   );
   const costModel = buildCostModel(complexityWorkloads);
   const competitors = buildCompetitorSummary({
@@ -164,6 +176,7 @@ async function main(): Promise<void> {
     warmSteadyState: cloudResult.warmSteadyState,
     lambdaTiers: cloudResult.lambdaTiers,
     complexityWorkloads,
+    cloudflareWorkers,
     costModel,
   };
 

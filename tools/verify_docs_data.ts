@@ -53,6 +53,7 @@ async function main(): Promise<void> {
 
   const report = JSON.parse(docsJsonRaw) as BenchmarkReport;
   assert(report.complexityWorkloads.length === 6, `Expected 6 complexity tiers, got ${report.complexityWorkloads.length}`);
+  assert(report.cloudflareWorkers && report.cloudflareWorkers.fitsFreePlan, "Missing or invalid cloudflareWorkers benchmark data");
   assert(report.lambdaTiers.length === 5, `Expected 5 Lambda memory tiers, got ${report.lambdaTiers.length}`);
   assert(report.coldStarts.length >= 3, `Expected >= 3 cold-start profiles, got ${report.coldStarts.length}`);
   assert(report.packageSize.lambdaPdfInlineEsmMb > 0 && report.packageSize.lambdaPdfInlineEsmMb < 18, "Invalid inline ESM MB");
