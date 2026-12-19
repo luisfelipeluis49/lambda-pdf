@@ -2,20 +2,21 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use skia_safe::{
-    pdf, BlurStyle, Canvas, ClipOp, Color, Data, MaskFilter, Paint, PaintStyle, PathEffect, Point,
-    RRect, Rect, SamplingOptions, Shader, TextBlobBuilder, TileMode, Vector,
+    pdf, BlurStyle, Canvas, ClipOp, Color, Data, MaskFilter, Matrix, Paint, PaintStyle, PathEffect,
+    Point, RRect, Rect, SamplingOptions, Shader, TextBlobBuilder, TileMode, Vector,
 };
 
 use crate::css::{
-    compute_styles_owned, BorderSide, BorderStyle, ComputedStyle, LinearGradient, ObjectFit,
-    Overflow, PageRule, StyleContext, StyledNode,
+    compute_styles_owned, BackgroundImage, BackgroundRepeat, BackgroundSize, BorderSide,
+    BorderStyle, ComputedStyle, GradientStop, Length, LinearGradient, ObjectFit, Overflow,
+    PageRule, RadialGradient, RadialShape, RadialSize, StyleContext, StyledNode,
 };
 use crate::fonts::FontRegistry;
 use crate::html::{parse_html, DomNode, DomNodeKind};
 use crate::inline::{LaidOutLine, LaidOutRun};
 use crate::layout::{
-    compute_layout_with_cache, finalize_paint_tree, BoxContent, ImageCache, LaidOutBox,
-    StructureEntry,
+    compute_layout_with_cache, finalize_paint_tree, BoxContent, DecodedMedia, ImageCache,
+    LaidOutBox, StructureEntry,
 };
 use crate::paginate::{compute_page_slices, parse_page_ranges};
 use crate::request::RenderRequest;
@@ -80,6 +81,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
     let mut layout_out = compute_layout_with_cache(
         &styled.root,
         layout_w_px,
+        page_doc_h_px,
         &fonts,
         &req.images,
         &parsed.lang,
@@ -87,6 +89,9 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         &mut image_cache,
     );
     finalize_paint_tree(&mut layout_out.root);
+    for fb in &mut layout_out.fixed_boxes {
+        finalize_paint_tree(fb);
+    }
 
     // Build O(1) lookup map for repeatable `<thead>` boxes when present.
     let mut thead_map: HashMap<usize, &LaidOutBox> = HashMap::new();
@@ -185,6 +190,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
 
     // Resolve effective `<body>` / page background if `printBackground` is enabled.
     let body_bg = layout_out.root.style.background_color;
+    let mut is_first_emitted_page = true;
 
     for page_idx in selected_indices {
         let slice = &slices[page_idx];
@@ -294,7 +300,34 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         );
         active_page_node = paint_ctx.active_node_id.get();
         canvas.restore();
+
+        // Paint `position: fixed` boxes on EVERY paginated page in page coordinates
+        // (inside the page clip & scale, unaffected by `-slice.doc_y_start`).
+        if !layout_out.fixed_boxes.is_empty() {
+            let fixed_ctx = PaintContext {
+                fonts: &fonts,
+                print_background: req.print_background,
+                tagged: want_structure,
+                slice_top: 0.0,
+                slice_bottom: page_doc_h_px,
+                active_node_id: Cell::new(active_page_node),
+            };
+            let is_repeat_fixed = !is_first_emitted_page;
+            for fb in &layout_out.fixed_boxes {
+                paint_box(
+                    canvas,
+                    fb,
+                    &fixed_ctx,
+                    false,
+                    pdf::node_id::NOTHING,
+                    false,
+                    is_repeat_fixed,
+                );
+            }
+            active_page_node = fixed_ctx.active_node_id.get();
+        }
         canvas.restore();
+        is_first_emitted_page = false;
 
         // Render Header & Footer templates in top/bottom margin bands (unscaled by `req.scale`).
         if req.display_header_footer {
@@ -585,23 +618,35 @@ fn paint_box(
             }
         }
 
-        // 2. Background color, linear gradient, & SVG background-image (skip root <body> since already painted full-page).
-        if !is_root && allow_bg && b.width > 0.0 && b.height > 0.0 {
-            if let Some(bg) = b.style.background_color {
-                if bg.a() > 0 {
-                    ctx.ensure_node_id(canvas, eff_id);
-                    let mut paint = Paint::default();
-                    paint.set_anti_alias(true);
-                    paint.set_color(bg);
-                    if has_radius {
-                        canvas.draw_rrect(get_rrect(&mut cached_rrect), &paint);
-                    } else {
-                        canvas.draw_rect(rect, &paint);
+        // 2. Background color, linear/radial gradient, & raster/SVG background-image.
+        //    (Skip root <body> solid background_color since it was already painted full-page.)
+        if allow_bg && b.width > 0.0 && b.height > 0.0 {
+            if !is_root {
+                if let Some(bg) = b.style.background_color {
+                    if bg.a() > 0 {
+                        ctx.ensure_node_id(canvas, eff_id);
+                        let mut paint = Paint::default();
+                        paint.set_anti_alias(true);
+                        paint.set_color(bg);
+                        if has_radius {
+                            canvas.draw_rrect(get_rrect(&mut cached_rrect), &paint);
+                        } else {
+                            canvas.draw_rect(rect, &paint);
+                        }
                     }
                 }
             }
-            if let Some(grad) = &b.style.background_gradient {
-                if let Some(shader) = build_linear_gradient_shader(grad, rect) {
+            if let Some(bg_img) = &b.style.background_image {
+                let shader = match bg_img {
+                    BackgroundImage::LinearGradient(grad) => {
+                        build_linear_gradient_shader(grad, rect)
+                    }
+                    BackgroundImage::RadialGradient(grad) => {
+                        build_radial_gradient_shader(grad, rect)
+                    }
+                    BackgroundImage::Url(_) => None,
+                };
+                if let Some(shader) = shader {
                     ctx.ensure_node_id(canvas, eff_id);
                     let mut paint = Paint::default();
                     paint.set_anti_alias(true);
@@ -613,16 +658,10 @@ fn paint_box(
                     }
                 }
             }
-            if let Some(bg_svg) = &b.background_svg {
+            if let Some(bg_media) = &b.background_media {
                 ctx.ensure_node_id(canvas, eff_id);
-                canvas.save();
-                if has_radius {
-                    canvas.clip_rrect(get_rrect(&mut cached_rrect), ClipOp::Intersect, true);
-                } else {
-                    canvas.clip_rect(rect, ClipOp::Intersect, false);
-                }
-                crate::svg::render_svg(canvas, bg_svg, rect, b.style.color, ctx.fonts);
-                canvas.restore();
+                let clip_rr = has_radius.then(|| get_rrect(&mut cached_rrect));
+                draw_background_media(canvas, bg_media, rect, clip_rr, &b.style, ctx.fonts);
             }
         }
 
@@ -1095,6 +1134,19 @@ fn draw_border_line(canvas: &Canvas, side: BorderSide, p0: Point, p1: Point) {
     canvas.draw_line(p0, p1, &paint);
 }
 
+fn resolve_gradient_stops(stops: &[GradientStop]) -> (Vec<Color>, Vec<f32>) {
+    let n = stops.len();
+    let colors: Vec<Color> = stops.iter().map(|s| s.color).collect();
+    let mut positions: Vec<f32> = Vec::with_capacity(n);
+    for (i, s) in stops.iter().enumerate() {
+        let pos = s
+            .position
+            .unwrap_or_else(|| if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 });
+        positions.push(pos.clamp(0.0, 1.0));
+    }
+    (colors, positions)
+}
+
 fn build_linear_gradient_shader(grad: &LinearGradient, rect: Rect) -> Option<Shader> {
     if grad.stops.len() < 2 {
         return None;
@@ -1109,15 +1161,7 @@ fn build_linear_gradient_shader(grad: &LinearGradient, rect: Rect) -> Option<Sha
     let p0 = Point::new(cx - dx * half_len, cy - dy * half_len);
     let p1 = Point::new(cx + dx * half_len, cy + dy * half_len);
 
-    let colors: Vec<Color> = grad.stops.iter().map(|s| s.color).collect();
-    let n = grad.stops.len();
-    let mut positions: Vec<f32> = Vec::with_capacity(n);
-    for (i, s) in grad.stops.iter().enumerate() {
-        let pos = s
-            .position
-            .unwrap_or_else(|| if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 });
-        positions.push(pos.clamp(0.0, 1.0));
-    }
+    let (colors, positions) = resolve_gradient_stops(&grad.stops);
 
     Shader::linear_gradient(
         (p0, p1),
@@ -1127,6 +1171,247 @@ fn build_linear_gradient_shader(grad: &LinearGradient, rect: Rect) -> Option<Sha
         None,
         None,
     )
+}
+
+#[inline(never)]
+fn build_radial_gradient_shader(grad: &RadialGradient, rect: Rect) -> Option<Shader> {
+    if grad.stops.len() < 2 {
+        return None;
+    }
+    let w = rect.width().max(0.0);
+    let h = rect.height().max(0.0);
+    let resolve_axis = |len: Length, total: f32| -> f32 {
+        match len {
+            Length::Px(px) => px,
+            Length::Percent(p) => total * (p / 100.0),
+            Length::Auto => total * 0.5,
+        }
+    };
+    let cx = rect.left + resolve_axis(grad.center_x, w);
+    let cy = rect.top + resolve_axis(grad.center_y, h);
+
+    let dx_min = (cx - rect.left).abs().min((rect.right - cx).abs());
+    let dx_max = (cx - rect.left).abs().max((rect.right - cx).abs());
+    let dy_min = (cy - rect.top).abs().min((rect.bottom - cy).abs());
+    let dy_max = (cy - rect.top).abs().max((rect.bottom - cy).abs());
+
+    let (rx, ry) = match (grad.shape, grad.size) {
+        (RadialShape::Circle, RadialSize::ClosestSide) => {
+            let r = dx_min.min(dy_min);
+            (r, r)
+        }
+        (RadialShape::Circle, RadialSize::FarthestSide) => {
+            let r = dx_max.max(dy_max);
+            (r, r)
+        }
+        (RadialShape::Circle, RadialSize::ClosestCorner) => {
+            let r = dx_min.hypot(dy_min);
+            (r, r)
+        }
+        (RadialShape::Circle, RadialSize::FarthestCorner) => {
+            let r = dx_max.hypot(dy_max);
+            (r, r)
+        }
+        (RadialShape::Circle, RadialSize::Explicit(r, _)) => (r, r),
+        (RadialShape::Ellipse, RadialSize::ClosestSide) => (dx_min, dy_min),
+        (RadialShape::Ellipse, RadialSize::FarthestSide) => (dx_max, dy_max),
+        (RadialShape::Ellipse, RadialSize::ClosestCorner) => {
+            (dx_min * std::f32::consts::SQRT_2, dy_min * std::f32::consts::SQRT_2)
+        }
+        (RadialShape::Ellipse, RadialSize::FarthestCorner) => {
+            (dx_max * std::f32::consts::SQRT_2, dy_max * std::f32::consts::SQRT_2)
+        }
+        (RadialShape::Ellipse, RadialSize::Explicit(rx, ry)) => (rx, ry.unwrap_or(rx)),
+    };
+
+    let rx = rx.max(0.001);
+    let ry = ry.max(0.001);
+    let (colors, positions) = resolve_gradient_stops(&grad.stops);
+
+    if (rx - ry).abs() < 0.01 {
+        Shader::radial_gradient(
+            Point::new(cx, cy),
+            rx,
+            colors.as_slice(),
+            Some(positions.as_slice()),
+            TileMode::Clamp,
+            None,
+            None,
+        )
+    } else {
+        let mut mat = Matrix::scale((rx, ry));
+        mat.post_translate((cx, cy));
+        Shader::radial_gradient(
+            Point::new(0.0, 0.0),
+            1.0,
+            colors.as_slice(),
+            Some(positions.as_slice()),
+            TileMode::Clamp,
+            None,
+            Some(&mat),
+        )
+    }
+}
+
+#[inline(never)]
+fn draw_background_media(
+    canvas: &Canvas,
+    media: &DecodedMedia,
+    rect: Rect,
+    clip_rrect: Option<RRect>,
+    style: &ComputedStyle,
+    fonts: &FontRegistry,
+) {
+    let box_w = rect.width();
+    let box_h = rect.height();
+    if box_w <= 0.0 || box_h <= 0.0 {
+        return;
+    }
+
+    let (raw_w, raw_h) = match media {
+        DecodedMedia::Raster(img) => (img.natural_width, img.natural_height),
+        DecodedMedia::Svg(svg) => svg.intrinsic_size(),
+    };
+    let nat_w = if raw_w > 0.0 { raw_w } else { box_w };
+    let nat_h = if raw_h > 0.0 { raw_h } else { box_h };
+
+    let (draw_w, draw_h) = match style.background_size {
+        BackgroundSize::Auto => (nat_w, nat_h),
+        BackgroundSize::Cover => {
+            let scale = (box_w / nat_w).max(box_h / nat_h);
+            (nat_w * scale, nat_h * scale)
+        }
+        BackgroundSize::Contain => {
+            let scale = (box_w / nat_w).min(box_h / nat_h);
+            (nat_w * scale, nat_h * scale)
+        }
+        BackgroundSize::Explicit(lw, lh) => {
+            let w_opt = match lw {
+                Length::Px(px) => Some(px),
+                Length::Percent(p) => Some(box_w * (p / 100.0)),
+                Length::Auto => None,
+            };
+            let h_opt = match lh {
+                Length::Px(px) => Some(px),
+                Length::Percent(p) => Some(box_h * (p / 100.0)),
+                Length::Auto => None,
+            };
+            match (w_opt, h_opt) {
+                (Some(w), Some(h)) => (w, h),
+                (Some(w), None) => (w, w * (nat_h / nat_w)),
+                (None, Some(h)) => (h * (nat_w / nat_h), h),
+                (None, None) => (nat_w, nat_h),
+            }
+        }
+    };
+    let draw_w = draw_w.max(0.5);
+    let draw_h = draw_h.max(0.5);
+
+    let offset_x = match style.background_position.x {
+        Length::Px(px) => px,
+        Length::Percent(p) => (box_w - draw_w) * (p / 100.0),
+        Length::Auto => 0.0,
+    };
+    let offset_y = match style.background_position.y {
+        Length::Px(px) => px,
+        Length::Percent(p) => (box_h - draw_h) * (p / 100.0),
+        Length::Auto => 0.0,
+    };
+    let origin_x = rect.left + offset_x;
+    let origin_y = rect.top + offset_y;
+
+    canvas.save();
+    if let Some(rr) = clip_rrect {
+        canvas.clip_rrect(rr, ClipOp::Intersect, true);
+    } else {
+        canvas.clip_rect(rect, ClipOp::Intersect, false);
+    }
+
+    let mut paint = Paint::default();
+    paint.set_anti_alias(true);
+
+    let draw_tile = |canvas: &Canvas, tx: f32, ty: f32| {
+        let dst = Rect::from_xywh(tx, ty, draw_w, draw_h);
+        match media {
+            DecodedMedia::Raster(img) => {
+                canvas.draw_image_rect_with_sampling_options(
+                    &img.image,
+                    None,
+                    dst,
+                    SamplingOptions::default(),
+                    &paint,
+                );
+            }
+            DecodedMedia::Svg(svg) => {
+                crate::svg::render_svg(canvas, svg, dst, style.color, fonts);
+            }
+        }
+    };
+
+    let (rep_x, rep_y) = match style.background_repeat {
+        BackgroundRepeat::NoRepeat => (false, false),
+        BackgroundRepeat::RepeatX => (true, false),
+        BackgroundRepeat::RepeatY => (false, true),
+        BackgroundRepeat::Repeat => (true, true),
+    };
+
+    if !rep_x && !rep_y {
+        draw_tile(canvas, origin_x, origin_y);
+    } else {
+        let start_x = if rep_x {
+            let mut sx = origin_x;
+            if sx > rect.left {
+                let steps = ((sx - rect.left) / draw_w).ceil();
+                sx -= steps * draw_w;
+            }
+            sx
+        } else {
+            origin_x
+        };
+        let start_y = if rep_y {
+            let mut sy = origin_y;
+            if sy > rect.top {
+                let steps = ((sy - rect.top) / draw_h).ceil();
+                sy -= steps * draw_h;
+            }
+            sy
+        } else {
+            origin_y
+        };
+
+        let mut tiles_drawn = 0usize;
+        let max_tiles = 512usize;
+        let mut y = start_y;
+        loop {
+            let mut x = start_x;
+            loop {
+                if x + draw_w > rect.left && x < rect.right && y + draw_h > rect.top && y < rect.bottom
+                {
+                    draw_tile(canvas, x, y);
+                    tiles_drawn += 1;
+                    if tiles_drawn >= max_tiles {
+                        break;
+                    }
+                }
+                if !rep_x {
+                    break;
+                }
+                x += draw_w;
+                if x >= rect.right {
+                    break;
+                }
+            }
+            if !rep_y || tiles_drawn >= max_tiles {
+                break;
+            }
+            y += draw_h;
+            if y >= rect.bottom {
+                break;
+            }
+        }
+    }
+
+    canvas.restore();
 }
 
 fn compute_object_fit_rect(
@@ -1253,6 +1538,7 @@ fn prepare_margin_template(
         let mut layout_out = compute_layout_with_cache(
             &styled.root,
             width,
+            height,
             fonts,
             images,
             "",
@@ -1301,6 +1587,7 @@ fn paint_prepared_margin_template(
             let mut layout_out = compute_layout_with_cache(
                 styled_root,
                 width,
+                height,
                 fonts,
                 images,
                 "",

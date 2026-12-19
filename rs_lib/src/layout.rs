@@ -8,9 +8,9 @@ use skia_safe::{AlphaType, ColorType, Data, Image, ImageInfo};
 use taffy::prelude::*;
 
 use crate::css::{
-    AlignItems, BorderCollapse, BreakValue, ComputedStyle, Display, EdgeSizes, FlexDirection,
-    FlexWrap, GridTrack, JustifyContent, Length, ListStyleType, Overflow, Position, StyledNode,
-    VerticalAlign,
+    AlignItems, BackgroundImage, BorderCollapse, BreakValue, ComputedStyle, Display, EdgeSizes,
+    FlexDirection, FlexWrap, GridTrack, JustifyContent, Length, ListStyleType, Overflow, Position,
+    StyledNode, TextAlign, VerticalAlign,
 };
 use crate::fonts::FontRegistry;
 use crate::html::DomNodeKind;
@@ -63,7 +63,7 @@ pub struct LaidOutBox {
     pub struct_node_id: Option<i32>,
     pub list_marker: Option<String>,
     pub content: BoxContent,
-    pub background_svg: Option<Arc<ParsedSvg>>,
+    pub background_media: Option<DecodedMedia>,
     pub children: Vec<LaidOutBox>,
     /// Marks a `<thead>` container box so the renderer can re-draw it on table continuation pages.
     pub table_header_id: Option<usize>,
@@ -79,6 +79,7 @@ pub struct LaidOutBox {
 
 pub struct LayoutOutput {
     pub root: LaidOutBox,
+    pub fixed_boxes: Vec<LaidOutBox>,
     pub total_height: f32,
     pub break_candidates: Vec<BreakCandidate>,
     pub table_headers: Vec<RepeatableTableHeader>,
@@ -86,7 +87,7 @@ pub struct LayoutOutput {
 }
 
 #[derive(Clone)]
-enum DecodedMedia {
+pub enum DecodedMedia {
     Raster(DecodedImage),
     Svg(Arc<ParsedSvg>),
 }
@@ -154,13 +155,6 @@ impl ImageCache {
         self.svg_entries.insert(key, parsed.clone());
         parsed
     }
-
-    fn decode_svg_src(&mut self, src: &str, images: &HashMap<String, String>) -> Option<Arc<ParsedSvg>> {
-        match self.decode_media(src, images) {
-            Some(DecodedMedia::Svg(svg)) => Some(svg),
-            _ => None,
-        }
-    }
 }
 
 fn decode_base64_fast(b64: &str) -> Option<Vec<u8>> {
@@ -181,10 +175,13 @@ struct LayoutEngine<'a, 'c> {
     images: &'a HashMap<String, String>,
     image_cache: &'c mut ImageCache,
     want_structure: bool,
+    page_content_w: f32,
+    page_content_h: f32,
     next_struct_id: i32,
     next_table_id: usize,
     break_candidates: Vec<BreakCandidate>,
     table_headers: Vec<RepeatableTableHeader>,
+    fixed_boxes: Vec<LaidOutBox>,
 }
 
 impl<'a, 'c> LayoutEngine<'a, 'c> {
@@ -192,6 +189,8 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
         fonts: &'a FontRegistry,
         images: &'a HashMap<String, String>,
         want_structure: bool,
+        page_content_w: f32,
+        page_content_h: f32,
         image_cache: &'c mut ImageCache,
     ) -> Self {
         Self {
@@ -199,10 +198,13 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
             images,
             image_cache,
             want_structure,
+            page_content_w: page_content_w.max(1.0),
+            page_content_h: page_content_h.max(1.0),
             next_struct_id: 1,
             next_table_id: 1,
             break_candidates: Vec::new(),
             table_headers: Vec::new(),
+            fixed_boxes: Vec::new(),
         }
     }
 
@@ -220,9 +222,11 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
         self.image_cache.decode_svg_xml(xml)
     }
 
-    fn resolve_background_svg(&mut self, style: &ComputedStyle) -> Option<Arc<ParsedSvg>> {
-        let url = style.background_image_url.as_deref()?;
-        self.image_cache.decode_svg_src(url, self.images)
+    fn resolve_background_media(&mut self, style: &ComputedStyle) -> Option<DecodedMedia> {
+        let BackgroundImage::Url(url) = style.background_image.as_ref()? else {
+            return None;
+        };
+        self.image_cache.decode_media(url, self.images)
     }
 }
 
@@ -299,31 +303,48 @@ pub fn compute_layout(
     doc_lang: &str,
 ) -> LayoutOutput {
     let mut cache = ImageCache::new();
-    compute_layout_with_cache(root, available_width, fonts, images, doc_lang, true, &mut cache)
+    compute_layout_with_cache(
+        root,
+        available_width,
+        1056.0,
+        fonts,
+        images,
+        doc_lang,
+        true,
+        &mut cache,
+    )
 }
 
 /// Computes the full document layout using a caller-owned `ImageCache` and optional PDF structure tree.
+#[allow(clippy::too_many_arguments)]
 pub fn compute_layout_with_cache(
     root: &StyledNode,
     available_width: f32,
+    page_content_height: f32,
     fonts: &FontRegistry,
     images: &HashMap<String, String>,
     doc_lang: &str,
     want_structure: bool,
     image_cache: &mut ImageCache,
 ) -> LayoutOutput {
-    let mut engine = LayoutEngine::new(fonts, images, want_structure, image_cache);
+    let avail_w = available_width.max(1.0);
+    let page_h = page_content_height.max(1.0);
+    let mut engine = LayoutEngine::new(fonts, images, want_structure, avail_w, page_h, image_cache);
     let mut structure_children = Vec::new();
     let laid_out = layout_subtree(
         root,
         None,
-        available_width.max(1.0),
+        avail_w,
         0.0,
         0.0,
         &mut engine,
         &mut structure_children,
         None,
     );
+
+    if engine.fixed_boxes.len() > 1 {
+        engine.fixed_boxes.sort_by_key(|b| b.style.z_index);
+    }
 
     let total_height = compute_bounding_bottom(&laid_out).max(laid_out.height);
     let mut structure_root = StructureEntry {
@@ -343,6 +364,7 @@ pub fn compute_layout_with_cache(
 
     LayoutOutput {
         root: laid_out,
+        fixed_boxes: engine.fixed_boxes,
         total_height,
         break_candidates: engine.break_candidates,
         table_headers: engine.table_headers,
@@ -534,7 +556,7 @@ impl<'a> StyledRef<'a> {
                 struct_node_id: None,
                 list_marker: None,
                 content: BoxContent::Container,
-                background_svg: None,
+                background_media: None,
                 children: Vec::new(),
                 table_header_id: None,
                 self_min_y: y,
@@ -606,6 +628,9 @@ fn map_pdf_struct_type(tag: &str) -> Option<&'static str> {
 }
 
 fn is_inline_node(sn: &StyledNode) -> bool {
+    if matches!(sn.style.position, Position::Absolute | Position::Fixed) {
+        return false;
+    }
     match &sn.node.kind {
         DomNodeKind::Text(_) => true,
         DomNodeKind::Element(el) => {
@@ -618,6 +643,13 @@ fn is_inline_node(sn: &StyledNode) -> bool {
             matches!(sn.style.display, Display::Inline)
         }
     }
+}
+
+fn is_inline_level_flow(sn: &StyledNode) -> bool {
+    if matches!(sn.style.position, Position::Absolute | Position::Fixed) {
+        return false;
+    }
+    is_inline_node(sn) || sn.style.display == Display::InlineBlock
 }
 
 fn has_only_inline_children(sn: &StyledNode) -> bool {
@@ -650,6 +682,10 @@ fn collect_inline_fragment(
     struct_children: &mut Vec<StructureEntry>,
 ) {
     if sn.style.display == Display::None {
+        return;
+    }
+    if sn.style.position == Position::Fixed {
+        layout_fixed_box(sn, None, engine, struct_children);
         return;
     }
     match &sn.node.kind {
@@ -831,7 +867,7 @@ fn computed_to_taffy_style(s: &ComputedStyle, is_root: bool) -> Style {
     };
 
     let position = match s.position {
-        Position::Absolute => taffy::Position::Absolute,
+        Position::Absolute | Position::Fixed => taffy::Position::Absolute,
         Position::Static | Position::Relative => taffy::Position::Relative,
     };
 
@@ -1041,6 +1077,7 @@ fn build_taffy_tree<'a>(
     sn: &'a StyledNode,
     style_override: Option<Arc<ComputedStyle>>,
     is_root: bool,
+    is_fixed_root: bool,
     available_width: f32,
     list_index: Option<usize>,
     taffy: &mut TaffyTree<usize>,
@@ -1054,6 +1091,13 @@ fn build_taffy_tree<'a>(
     };
 
     if eff_style.display == Display::None {
+        return None;
+    }
+
+    // Out-of-flow `position: fixed` elements are laid out against the page viewport
+    // and repeated on every paginated page (excluded from normal flow & pagination).
+    if !is_root && !is_fixed_root && eff_style.position == Position::Fixed {
+        layout_fixed_box(sn, style_override, engine, struct_out);
         return None;
     }
 
@@ -1317,18 +1361,15 @@ fn build_taffy_tree<'a>(
     let child_avail_w = resolve_inner_width(eff_style, available_width);
     let mut pending_inline: Vec<&'a StyledNode> = Vec::new();
 
-    let flush_inline = |pending: &mut Vec<&'a StyledNode>,
-                        taffy: &mut TaffyTree<usize>,
-                        payloads: &mut Vec<TaffyNodePayload<'a>>,
-                        engine: &mut LayoutEngine<'_, '_>,
-                        struct_children: &mut Vec<StructureEntry>,
-                        child_ids: &mut Vec<NodeId>,
-                        parent_style: &ComputedStyle| {
-        if pending.is_empty() {
-            return;
-        }
-        // Skip pure-whitespace inline runs between block children.
-        let has_meaningful = pending.iter().any(|n| match &n.node.kind {
+    let make_anon_inline_leaf = |nodes: &[&'a StyledNode],
+                                 taffy: &mut TaffyTree<usize>,
+                                 payloads: &mut Vec<TaffyNodePayload<'a>>,
+                                 engine: &mut LayoutEngine<'_, '_>,
+                                 struct_children: &mut Vec<StructureEntry>,
+                                 parent_style: &ComputedStyle,
+                                 shrink_in_flex: bool|
+     -> Option<NodeId> {
+        let has_meaningful = nodes.iter().any(|n| match &n.node.kind {
             DomNodeKind::Text(t) => {
                 !t.trim().is_empty()
                     || matches!(
@@ -1339,13 +1380,11 @@ fn build_taffy_tree<'a>(
             DomNodeKind::Element(_) => true,
         });
         if !has_meaningful {
-            pending.clear();
-            return;
+            return None;
         }
-
         let mut frags = Vec::new();
         collect_inline_fragments_refs(
-            pending,
+            nodes,
             None,
             None,
             my_struct_id,
@@ -1353,9 +1392,8 @@ fn build_taffy_tree<'a>(
             engine,
             struct_children,
         );
-        pending.clear();
         if frags.is_empty() {
-            return;
+            return None;
         }
 
         let mut anon_style = parent_style.clone();
@@ -1363,7 +1401,11 @@ fn build_taffy_tree<'a>(
         anon_style.position = Position::Static;
         anon_style.width = Length::Auto;
         anon_style.height = Length::Auto;
-        anon_style.min_width = Length::Auto;
+        anon_style.min_width = if shrink_in_flex {
+            Length::Px(0.0)
+        } else {
+            Length::Auto
+        };
         anon_style.min_height = Length::Auto;
         anon_style.max_width = Length::Auto;
         anon_style.max_height = Length::Auto;
@@ -1384,9 +1426,11 @@ fn build_taffy_tree<'a>(
         anon_style.border_bottom.width = 0.0;
         anon_style.border_left.width = 0.0;
         anon_style.background_color = None;
-        anon_style.background_gradient = None;
+        anon_style.background_image = None;
+        anon_style.content = None;
         anon_style.box_shadows.clear();
         anon_style.transform = None;
+        anon_style.flex_shrink = if shrink_in_flex { 1.0 } else { 0.0 };
 
         let prepared = prepare_inline(frags, engine.fonts);
         let tstyle = computed_to_taffy_style(&anon_style, false);
@@ -1397,7 +1441,135 @@ fn build_taffy_tree<'a>(
             struct_id: my_struct_id,
             list_marker: None,
         });
-        if let Ok(nid) = taffy.new_leaf_with_context(tstyle, pid) {
+        taffy.new_leaf_with_context(tstyle, pid).ok()
+    };
+
+    let flush_inline = |pending: &mut Vec<&'a StyledNode>,
+                        taffy: &mut TaffyTree<usize>,
+                        payloads: &mut Vec<TaffyNodePayload<'a>>,
+                        engine: &mut LayoutEngine<'_, '_>,
+                        struct_children: &mut Vec<StructureEntry>,
+                        child_ids: &mut Vec<NodeId>,
+                        parent_style: &ComputedStyle| {
+        if pending.is_empty() {
+            return;
+        }
+        let has_inline_block = pending.iter().any(|n| n.style.display == Display::InlineBlock);
+        if !has_inline_block {
+            if let Some(nid) = make_anon_inline_leaf(
+                pending,
+                taffy,
+                payloads,
+                engine,
+                struct_children,
+                parent_style,
+                false,
+            ) {
+                child_ids.push(nid);
+            }
+            pending.clear();
+            return;
+        }
+
+        // Group consecutive inline + inline-block siblings (e.g. `::before`/`::after` badges)
+        // inside an anonymous wrapping flex-row so inline-blocks shrink-to-fit and sit side-by-side!
+        let mut row_children: Vec<NodeId> = Vec::new();
+        let mut sub_inline: Vec<&'a StyledNode> = Vec::new();
+        for &node in pending.iter() {
+            if node.style.display == Display::InlineBlock {
+                if !sub_inline.is_empty() {
+                    if let Some(nid) = make_anon_inline_leaf(
+                        &sub_inline,
+                        taffy,
+                        payloads,
+                        engine,
+                        struct_children,
+                        parent_style,
+                        true,
+                    ) {
+                        row_children.push(nid);
+                    }
+                    sub_inline.clear();
+                }
+                if let Some(nid) = build_taffy_tree(
+                    node,
+                    None,
+                    false,
+                    false,
+                    child_avail_w,
+                    None,
+                    taffy,
+                    payloads,
+                    engine,
+                    struct_children,
+                ) {
+                    if taffy.get_node_context(nid).is_some() {
+                        row_children.push(nid);
+                    }
+                }
+            } else {
+                sub_inline.push(node);
+            }
+        }
+        if !sub_inline.is_empty() {
+            if let Some(nid) = make_anon_inline_leaf(
+                &sub_inline,
+                taffy,
+                payloads,
+                engine,
+                struct_children,
+                parent_style,
+                true,
+            ) {
+                row_children.push(nid);
+            }
+        }
+        pending.clear();
+
+        if row_children.is_empty() {
+            return;
+        }
+
+        let mut row_style = parent_style.clone();
+        row_style.display = Display::Flex;
+        row_style.position = Position::Static;
+        row_style.flex_direction = FlexDirection::Row;
+        row_style.flex_wrap = FlexWrap::Wrap;
+        row_style.align_items = AlignItems::Center;
+        row_style.justify_content = match parent_style.text_align {
+            TextAlign::Center => JustifyContent::Center,
+            TextAlign::Right => JustifyContent::FlexEnd,
+            _ => JustifyContent::FlexStart,
+        };
+        row_style.width = Length::Auto;
+        row_style.height = Length::Auto;
+        row_style.min_width = Length::Auto;
+        row_style.min_height = Length::Auto;
+        row_style.max_width = Length::Auto;
+        row_style.max_height = Length::Auto;
+        row_style.margin = crate::css::EdgeLengths::default();
+        row_style.padding = EdgeSizes::default();
+        row_style.border_top.width = 0.0;
+        row_style.border_right.width = 0.0;
+        row_style.border_bottom.width = 0.0;
+        row_style.border_left.width = 0.0;
+        row_style.background_color = None;
+        row_style.background_image = None;
+        row_style.content = None;
+        row_style.box_shadows.clear();
+        row_style.transform = None;
+        row_style.row_gap = 0.0;
+        row_style.column_gap = 0.0;
+
+        let tstyle = computed_to_taffy_style(&row_style, false);
+        let pid = payloads.len();
+        payloads.push(TaffyNodePayload::Container {
+            styled: StyledRef::Anon(Arc::new(row_style)),
+            struct_id: my_struct_id,
+            list_marker: None,
+        });
+        if let Ok(nid) = taffy.new_with_children(tstyle, &row_children) {
+            let _ = taffy.set_node_context(nid, Some(pid));
             child_ids.push(nid);
         }
     };
@@ -1411,7 +1583,7 @@ fn build_taffy_tree<'a>(
         if ch.style.display == Display::None {
             continue;
         }
-        if !is_flex_or_grid && is_inline_node(ch) {
+        if !is_flex_or_grid && is_inline_level_flow(ch) {
             pending_inline.push(ch);
             continue;
         }
@@ -1442,6 +1614,7 @@ fn build_taffy_tree<'a>(
         if let Some(nid) = build_taffy_tree(
             ch,
             None,
+            false,
             false,
             child_avail_w,
             item_idx,
@@ -1502,6 +1675,129 @@ fn resolve_inner_width(s: &ComputedStyle, parent_w: f32) -> f32 {
     (outer - s.padding.left - s.padding.right - s.border_left.width - s.border_right.width).max(1.0)
 }
 
+fn measure_taffy_payload(
+    payload: &TaffyNodePayload<'_>,
+    known_dimensions: Size<Option<f32>>,
+    available_space: Size<AvailableSpace>,
+    fonts: &FontRegistry,
+) -> Size<f32> {
+    match payload {
+        TaffyNodePayload::InlineLeaf {
+            styled, prepared, ..
+        } => {
+            let st = styled.style();
+            let allow_wrap = !matches!(
+                st.white_space,
+                crate::css::WhiteSpace::NoWrap | crate::css::WhiteSpace::Pre
+            );
+            let max_w = match (known_dimensions.width, available_space.width) {
+                (Some(w), _) => Some(w),
+                (None, AvailableSpace::Definite(w)) => Some(w),
+                (None, AvailableSpace::MinContent) => Some(prepared.min_content_w),
+                (None, AvailableSpace::MaxContent) => None,
+            };
+            let (w, h) = measure_prepared_inline(prepared, max_w, allow_wrap, fonts);
+            Size {
+                width: known_dimensions.width.unwrap_or(w),
+                height: known_dimensions.height.unwrap_or(h),
+            }
+        }
+        TaffyNodePayload::ImageLeaf { decoded, .. } => {
+            let (nat_w, nat_h) = decoded
+                .as_ref()
+                .map(|d| (d.natural_width, d.natural_height))
+                .unwrap_or((0.0, 0.0));
+            measure_replaced_size(nat_w, nat_h, known_dimensions, available_space)
+        }
+        TaffyNodePayload::SvgLeaf { svg, .. } => {
+            let (nat_w, nat_h) = svg
+                .as_ref()
+                .map(|s| s.intrinsic_size())
+                .unwrap_or((0.0, 0.0));
+            measure_replaced_size(nat_w, nat_h, known_dimensions, available_space)
+        }
+        TaffyNodePayload::HrLeaf { .. } => Size {
+            width: known_dimensions.width.unwrap_or(match available_space.width {
+                AvailableSpace::Definite(w) => w,
+                _ => 100.0,
+            }),
+            height: known_dimensions.height.unwrap_or(1.0),
+        },
+        TaffyNodePayload::PreLaidOutTable { table_box, .. } => {
+            let tb = table_box.as_ref().unwrap();
+            Size {
+                width: known_dimensions.width.unwrap_or(tb.width),
+                height: known_dimensions.height.unwrap_or(tb.height),
+            }
+        }
+        TaffyNodePayload::Container { .. } => Size::ZERO,
+    }
+}
+
+/// Lays out a `position: fixed` box against the page content viewport `(0, 0, page_content_w, page_content_h)`
+/// and appends it to `engine.fixed_boxes`, without polluting normal document break candidates or table headers.
+#[inline(never)]
+fn layout_fixed_box(
+    sn: &StyledNode,
+    style_override: Option<Arc<ComputedStyle>>,
+    engine: &mut LayoutEngine<'_, '_>,
+    struct_out: &mut Vec<StructureEntry>,
+) {
+    let bc_saved = engine.break_candidates.len();
+    let th_saved = engine.table_headers.len();
+    let vp_w = engine.page_content_w;
+    let vp_h = engine.page_content_h;
+
+    let mut taffy: TaffyTree<usize> = TaffyTree::new();
+    let mut payloads: Vec<TaffyNodePayload<'_>> = Vec::new();
+
+    if let Some(fixed_nid) = build_taffy_tree(
+        sn,
+        style_override,
+        false,
+        true,
+        vp_w,
+        None,
+        &mut taffy,
+        &mut payloads,
+        engine,
+        struct_out,
+    ) {
+        let vp_style = Style {
+            display: taffy::Display::Block,
+            size: Size {
+                width: length(vp_w),
+                height: length(vp_h),
+            },
+            ..Style::default()
+        };
+        if let Ok(vp_nid) = taffy.new_with_children(vp_style, &[fixed_nid]) {
+            let fonts = engine.fonts;
+            let _ = taffy.compute_layout_with_measure(
+                vp_nid,
+                Size {
+                    width: AvailableSpace::Definite(vp_w),
+                    height: AvailableSpace::Definite(vp_h),
+                },
+                |known_dimensions, available_space, _node_id, node_context, _style| {
+                    let Some(&mut pid) = node_context else {
+                        return Size::ZERO;
+                    };
+                    measure_taffy_payload(&payloads[pid], known_dimensions, available_space, fonts)
+                },
+            );
+
+            let fixed_box =
+                extract_laid_out_box(fixed_nid, 0.0, 0.0, &taffy, &mut payloads, engine, None);
+            engine.fixed_boxes.push(fixed_box);
+        }
+    }
+
+    // Fixed boxes never participate in document pagination flow.
+    engine.break_candidates.truncate(bc_saved);
+    engine.table_headers.truncate(th_saved);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn layout_subtree(
     root: &StyledNode,
@@ -1520,6 +1816,7 @@ fn layout_subtree(
         root,
         root_style_override,
         true,
+        false,
         available_width,
         None,
         &mut taffy,
@@ -1541,57 +1838,7 @@ fn layout_subtree(
             let Some(&mut pid) = node_context else {
                 return Size::ZERO;
             };
-            match &payloads[pid] {
-                TaffyNodePayload::InlineLeaf {
-                    styled, prepared, ..
-                } => {
-                    let st = styled.style();
-                    let allow_wrap = !matches!(
-                        st.white_space,
-                        crate::css::WhiteSpace::NoWrap | crate::css::WhiteSpace::Pre
-                    );
-                    let max_w = match (known_dimensions.width, available_space.width) {
-                        (Some(w), _) => Some(w),
-                        (None, AvailableSpace::Definite(w)) => Some(w),
-                        (None, AvailableSpace::MinContent) => Some(prepared.min_content_w),
-                        (None, AvailableSpace::MaxContent) => None,
-                    };
-                    let (w, h) = measure_prepared_inline(prepared, max_w, allow_wrap, fonts);
-                    Size {
-                        width: known_dimensions.width.unwrap_or(w),
-                        height: known_dimensions.height.unwrap_or(h),
-                    }
-                }
-                TaffyNodePayload::ImageLeaf { decoded, .. } => {
-                    let (nat_w, nat_h) = decoded
-                        .as_ref()
-                        .map(|d| (d.natural_width, d.natural_height))
-                        .unwrap_or((0.0, 0.0));
-                    measure_replaced_size(nat_w, nat_h, known_dimensions, available_space)
-                }
-                TaffyNodePayload::SvgLeaf { svg, .. } => {
-                    let (nat_w, nat_h) = svg
-                        .as_ref()
-                        .map(|s| s.intrinsic_size())
-                        .unwrap_or((0.0, 0.0));
-                    measure_replaced_size(nat_w, nat_h, known_dimensions, available_space)
-                }
-                TaffyNodePayload::HrLeaf { .. } => Size {
-                    width: known_dimensions.width.unwrap_or(match available_space.width {
-                        AvailableSpace::Definite(w) => w,
-                        _ => 100.0,
-                    }),
-                    height: known_dimensions.height.unwrap_or(1.0),
-                },
-                TaffyNodePayload::PreLaidOutTable { table_box, .. } => {
-                    let tb = table_box.as_ref().unwrap();
-                    Size {
-                        width: known_dimensions.width.unwrap_or(tb.width),
-                        height: known_dimensions.height.unwrap_or(tb.height),
-                    }
-                }
-                TaffyNodePayload::Container { .. } => Size::ZERO,
-            }
+            measure_taffy_payload(&payloads[pid], known_dimensions, available_space, fonts)
         },
     );
 
@@ -1666,7 +1913,7 @@ fn empty_box(sn: &StyledNode, x: f32, y: f32, w: f32, h: f32) -> LaidOutBox {
         struct_node_id: None,
         list_marker: None,
         content: BoxContent::Container,
-        background_svg: None,
+        background_media: None,
         children: Vec::new(),
         table_header_id: None,
         self_min_y: y,
@@ -1751,9 +1998,9 @@ fn extract_laid_out_box(
                 engine.fonts,
             );
 
-            // Emit forced break / keep-together on block itself.
-            if st.break_before == BreakValue::Always
-                || st.break_after == BreakValue::Always
+            // Emit forced break / break-after: avoid / keep-together on block itself.
+            if st.break_before != BreakValue::Auto
+                || st.break_after != BreakValue::Auto
                 || st.break_inside == BreakValue::Avoid
             {
                 engine.break_candidates.push(BreakCandidate {
@@ -1784,7 +2031,7 @@ fn extract_laid_out_box(
             b.content_height = content_h;
             b.struct_node_id = *struct_id;
             b.list_marker = list_marker.take();
-            b.background_svg = engine.resolve_background_svg(&b.style);
+            b.background_media = engine.resolve_background_media(&b.style);
             b.content = BoxContent::InlineText(inline_layout);
             b
         }
@@ -1808,7 +2055,7 @@ fn extract_laid_out_box(
             b.content_width = content_w;
             b.content_height = content_h;
             b.struct_node_id = *struct_id;
-            b.background_svg = engine.resolve_background_svg(&b.style);
+            b.background_media = engine.resolve_background_media(&b.style);
             if let Some(d) = decoded.take() {
                 b.content = BoxContent::Image(d);
             }
@@ -1834,7 +2081,7 @@ fn extract_laid_out_box(
             b.content_width = content_w;
             b.content_height = content_h;
             b.struct_node_id = *struct_id;
-            b.background_svg = engine.resolve_background_svg(&b.style);
+            b.background_media = engine.resolve_background_media(&b.style);
             if let Some(s) = svg.take() {
                 b.content = BoxContent::Svg(s);
             }
@@ -1865,8 +2112,8 @@ fn extract_laid_out_box(
             list_marker,
         } => {
             let st = styled.style();
-            if st.break_before == BreakValue::Always
-                || st.break_after == BreakValue::Always
+            if st.break_before != BreakValue::Auto
+                || st.break_after != BreakValue::Auto
                 || st.break_inside == BreakValue::Avoid
             {
                 engine.break_candidates.push(BreakCandidate {
@@ -1886,7 +2133,7 @@ fn extract_laid_out_box(
             b.content_height = content_h;
             b.struct_node_id = *struct_id;
             b.list_marker = list_marker.take();
-            b.background_svg = engine.resolve_background_svg(&b.style);
+            b.background_media = engine.resolve_background_media(&b.style);
 
             let taffy_children = taffy.children(nid).unwrap_or_default();
             let mut children = Vec::with_capacity(taffy_children.len());
@@ -1927,9 +2174,147 @@ fn cell_is_empty_or_inline_only(sn: &StyledNode) -> Option<bool> {
     Some(saw_non_empty)
 }
 
+struct PlacedCell<'a> {
+    cell: &'a StyledNode,
+    col_idx: usize,
+    colspan: usize,
+    rowspan: usize,
+}
+
+struct LaidCell {
+    cbox: LaidOutBox,
+    rowspan: usize,
+    bc_range: (usize, usize),
+    pad_v: f32,
+}
+
+/// Builds the column-occupancy grid for a table's sections (`thead`, `tbody`, `tfoot`),
+/// clamping `rowspan` (including `rowspan="0"` and oversized values) safely to each section's
+/// remaining row count.
+fn build_table_grid<'a>(
+    table_node: &'a StyledNode,
+) -> (Vec<(&'a StyledNode, bool)>, Vec<Vec<PlacedCell<'a>>>, usize) {
+    let mut thead_sections: Vec<Vec<&'a StyledNode>> = Vec::new();
+    let mut body_sections: Vec<Vec<&'a StyledNode>> = Vec::new();
+    let mut tfoot_sections: Vec<Vec<&'a StyledNode>> = Vec::new();
+    let mut loose_trs: Vec<&'a StyledNode> = Vec::new();
+
+    for child in &table_node.children {
+        if child.style.display == Display::None {
+            continue;
+        }
+        let tag = match &child.node.kind {
+            DomNodeKind::Element(e) => e.tag.as_str(),
+            _ => continue,
+        };
+        match tag {
+            "thead" => {
+                if !loose_trs.is_empty() {
+                    body_sections.push(std::mem::take(&mut loose_trs));
+                }
+                let mut rows = Vec::new();
+                collect_tr_children(child, &mut rows);
+                if !rows.is_empty() {
+                    thead_sections.push(rows);
+                }
+            }
+            "tbody" => {
+                if !loose_trs.is_empty() {
+                    body_sections.push(std::mem::take(&mut loose_trs));
+                }
+                let mut rows = Vec::new();
+                collect_tr_children(child, &mut rows);
+                if !rows.is_empty() {
+                    body_sections.push(rows);
+                }
+            }
+            "tfoot" => {
+                if !loose_trs.is_empty() {
+                    body_sections.push(std::mem::take(&mut loose_trs));
+                }
+                let mut rows = Vec::new();
+                collect_tr_children(child, &mut rows);
+                if !rows.is_empty() {
+                    tfoot_sections.push(rows);
+                }
+            }
+            "tr" => loose_trs.push(child),
+            _ => {}
+        }
+    }
+    if !loose_trs.is_empty() {
+        body_sections.push(loose_trs);
+    }
+
+    let ordered_sections = thead_sections
+        .into_iter()
+        .map(|rows| (rows, true))
+        .chain(body_sections.into_iter().map(|rows| (rows, false)))
+        .chain(tfoot_sections.into_iter().map(|rows| (rows, false)));
+
+    let mut all_rows: Vec<(&'a StyledNode, bool)> = Vec::new();
+    let mut placed_rows: Vec<Vec<PlacedCell<'a>>> = Vec::new();
+    let mut num_cols: usize = 0;
+
+    for (section_rows, is_thead) in ordered_sections {
+        let section_len = section_rows.len();
+        let mut occupied: Vec<usize> = Vec::new();
+
+        for (local_r, row_node) in section_rows.into_iter().enumerate() {
+            let remaining_rows = (section_len - local_r).max(1);
+            let mut col_idx = 0usize;
+            let mut row_cells = Vec::new();
+
+            for cell in &row_node.children {
+                if !is_table_cell(cell) {
+                    continue;
+                }
+                while col_idx < occupied.len() && occupied[col_idx] > 0 {
+                    col_idx += 1;
+                }
+                if col_idx >= 1000 {
+                    break;
+                }
+                let colspan = cell_colspan(cell);
+                let span_end = col_idx.saturating_add(colspan).min(1000);
+                let eff_colspan = span_end.saturating_sub(col_idx).max(1);
+                let rowspan = cell_rowspan(cell).min(remaining_rows).max(1);
+
+                if occupied.len() < span_end {
+                    occupied.resize(span_end, 0);
+                }
+                for slot in &mut occupied[col_idx..span_end] {
+                    *slot = (*slot).max(rowspan);
+                }
+                num_cols = num_cols.max(span_end);
+
+                row_cells.push(PlacedCell {
+                    cell,
+                    col_idx,
+                    colspan: eff_colspan,
+                    rowspan,
+                });
+                col_idx = span_end;
+            }
+
+            if let Some(last_occ) = occupied.iter().rposition(|&v| v > 0) {
+                num_cols = num_cols.max(last_occ + 1);
+            }
+            for slot in &mut occupied {
+                *slot = slot.saturating_sub(1);
+            }
+
+            all_rows.push((row_node, is_thead));
+            placed_rows.push(row_cells);
+        }
+    }
+
+    (all_rows, placed_rows, num_cols)
+}
+
 /// Dedicated HTML Table layout (`<table>`, `<thead>`, `<tbody>`, `<tfoot>`, `<tr>`, `<th>`, `<td>`).
-/// Supports `colspan`, explicit & proportional column widths, `border-collapse`, `vertical-align`,
-/// row-level atomic pagination, and repeatable `<thead>` across page breaks!
+/// Supports `colspan`, `rowspan`, explicit & proportional column widths, `border-collapse`,
+/// `vertical-align`, row-level atomic pagination, and repeatable `<thead>` across page breaks!
 #[inline(never)]
 fn layout_table(
     table_node: &StyledNode,
@@ -1953,51 +2338,8 @@ fn layout_table(
         table_node.style.border_spacing
     };
 
-    // Collect rows partitioned into thead, tbody (including direct <tr>), and tfoot.
-    let mut thead_rows: Vec<&StyledNode> = Vec::new();
-    let mut body_rows: Vec<&StyledNode> = Vec::new();
-    let mut tfoot_rows: Vec<&StyledNode> = Vec::new();
-
-    for child in &table_node.children {
-        if child.style.display == Display::None {
-            continue;
-        }
-        let tag = match &child.node.kind {
-            DomNodeKind::Element(e) => e.tag.as_str(),
-            _ => continue,
-        };
-        match tag {
-            "thead" => collect_tr_children(child, &mut thead_rows),
-            "tbody" => collect_tr_children(child, &mut body_rows),
-            "tfoot" => collect_tr_children(child, &mut tfoot_rows),
-            "tr" => body_rows.push(child),
-            _ => {}
-        }
-    }
-
-    let all_rows: Vec<(&StyledNode, bool)> = thead_rows
-        .iter()
-        .map(|&r| (r, true))
-        .chain(body_rows.iter().map(|&r| (r, false)))
-        .chain(tfoot_rows.iter().map(|&r| (r, false)))
-        .collect();
-
-    if all_rows.is_empty() {
-        return empty_box(table_node, 0.0, 0.0, table_w, 0.0);
-    }
-
-    // Determine column count.
-    let mut num_cols: usize = 0;
-    for (row, _) in &all_rows {
-        let mut cols = 0usize;
-        for cell in &row.children {
-            if is_table_cell(cell) {
-                cols = cols.saturating_add(cell_colspan(cell)).min(1000);
-            }
-        }
-        num_cols = num_cols.max(cols);
-    }
-    if num_cols == 0 {
+    let (all_rows, placed_rows, num_cols) = build_table_grid(table_node);
+    if all_rows.is_empty() || num_cols == 0 {
         return empty_box(table_node, 0.0, 0.0, table_w, 0.0);
     }
 
@@ -2011,28 +2353,22 @@ fn layout_table(
 
     // Pass 1: pre-scan explicit px/percent column widths across all rows.
     let mut explicit_px: Vec<Option<f32>> = vec![None; num_cols];
-    for (row, _) in &all_rows {
-        let mut col_idx = 0usize;
-        for cell in &row.children {
-            if !is_table_cell(cell) {
-                continue;
-            }
-            let span = cell_colspan(cell);
-            if span == 1 && col_idx < num_cols {
-                match cell.style.width {
+    for row_cells in &placed_rows {
+        for pc in row_cells {
+            if pc.colspan == 1 && pc.col_idx < num_cols {
+                match pc.cell.style.width {
                     Length::Px(px) => {
-                        explicit_px[col_idx] =
-                            Some(explicit_px[col_idx].map_or(px, |p| p.max(px)));
+                        explicit_px[pc.col_idx] =
+                            Some(explicit_px[pc.col_idx].map_or(px, |p| p.max(px)));
                     }
                     Length::Percent(pct) => {
                         let px = inner_table_w * (pct / 100.0);
-                        explicit_px[col_idx] =
-                            Some(explicit_px[col_idx].map_or(px, |p| p.max(px)));
+                        explicit_px[pc.col_idx] =
+                            Some(explicit_px[pc.col_idx].map_or(px, |p| p.max(px)));
                     }
                     Length::Auto => {}
                 }
             }
-            col_idx += span;
         }
     }
 
@@ -2040,19 +2376,13 @@ fn layout_table(
     let mut intrinsic_max: Vec<f32> = vec![24.0; num_cols];
     if explicit_px.iter().any(|w| w.is_none()) {
         let mut text_scratch = String::with_capacity(64);
-        for (row, _) in &all_rows {
-            let mut col_idx = 0usize;
-            for cell in &row.children {
-                if !is_table_cell(cell) {
-                    continue;
-                }
-                let span = cell_colspan(cell);
-                if span == 1 && col_idx < num_cols && explicit_px[col_idx].is_none() {
+        for row_cells in &placed_rows {
+            for pc in row_cells {
+                if pc.colspan == 1 && pc.col_idx < num_cols && explicit_px[pc.col_idx].is_none() {
                     text_scratch.clear();
-                    let est = estimate_cell_max_width(cell, engine.fonts, &mut text_scratch);
-                    intrinsic_max[col_idx] = intrinsic_max[col_idx].max(est);
+                    let est = estimate_cell_max_width(pc.cell, engine.fonts, &mut text_scratch);
+                    intrinsic_max[pc.col_idx] = intrinsic_max[pc.col_idx].max(est);
                 }
-                col_idx += span;
             }
         }
     }
@@ -2089,35 +2419,36 @@ fn layout_table(
     }
 
     let start_x = table_node.style.border_left.width + table_node.style.padding.left + spacing;
-    let mut cursor_y = table_node.style.border_top.width + table_node.style.padding.top + spacing;
+    let mut col_x: Vec<f32> = Vec::with_capacity(num_cols);
+    let mut cx = start_x;
+    for &w in &col_widths {
+        col_x.push(cx);
+        cx += w + spacing;
+    }
 
-    let mut table_children: Vec<LaidOutBox> = Vec::with_capacity(all_rows.len());
-    let mut thead_boxes: Vec<LaidOutBox> = Vec::new();
-    let thead_start_y = cursor_y;
-    let mut thead_end_y = cursor_y;
+    let num_rows = all_rows.len();
+    let mut row_heights: Vec<f32> = vec![0.0; num_rows];
+    let mut row_struct_ids: Vec<Option<i32>> = Vec::with_capacity(num_rows);
+    let mut laid_rows: Vec<Vec<LaidCell>> = Vec::with_capacity(num_rows);
+    let mut span_constraints: Vec<(usize, usize, f32)> = Vec::new();
 
-    for (row_node, is_thead) in all_rows {
+    // Pass 3: measure and lay out all cells at provisional `y = 0.0`, recording intrinsic heights.
+    for r in 0..num_rows {
         let row_struct_id = if engine.want_structure {
             Some(engine.alloc_struct_id())
         } else {
             None
         };
+        row_struct_ids.push(row_struct_id);
         let mut row_struct_children = Vec::new();
-        let row_y = cursor_y;
+        let mut row_laid_cells: Vec<LaidCell> = Vec::with_capacity(placed_rows[r].len());
 
-        let mut cell_boxes: Vec<LaidOutBox> = Vec::with_capacity(num_cols);
-        let mut col_idx = 0usize;
-        let mut cell_x = start_x;
-        let mut max_row_h: f32 = 0.0;
-
-        for cell in &row_node.children {
-            if !is_table_cell(cell) {
-                continue;
-            }
-            let span = cell_colspan(cell);
-            let span_end = (col_idx + span).min(num_cols);
-            let cell_w: f32 = col_widths[col_idx..span_end].iter().sum::<f32>()
-                + spacing * ((span_end.saturating_sub(col_idx).saturating_sub(1)) as f32);
+        for pc in &placed_rows[r] {
+            let cell = pc.cell;
+            let span_end = (pc.col_idx + pc.colspan).min(num_cols);
+            let cell_x = col_x[pc.col_idx];
+            let cell_w: f32 = col_widths[pc.col_idx..span_end].iter().sum::<f32>()
+                + spacing * ((span_end.saturating_sub(pc.col_idx).saturating_sub(1)) as f32);
 
             let cell_struct_id = if engine.want_structure {
                 Some(engine.alloc_struct_id())
@@ -2125,9 +2456,14 @@ fn layout_table(
                 None
             };
             let mut cell_struct_children = Vec::new();
+            let bc_start = engine.break_candidates.len();
 
             // Direct inline-only / empty cell fast path (avoids spinning up a TaffyTree per cell).
             let cs = &cell.style;
+            let pad_v = cs.padding.top
+                + cs.border_top.width
+                + cs.padding.bottom
+                + cs.border_bottom.width;
             let fast_eligible = !matches!(
                 cs.display,
                 Display::Flex | Display::InlineFlex | Display::Grid
@@ -2146,7 +2482,7 @@ fn layout_table(
                 let pad_r = cs.padding.right + cs.border_right.width;
                 let pad_b = cs.padding.bottom + cs.border_bottom.width;
                 let content_x = cell_x + pad_l;
-                let content_y = row_y + pad_t;
+                let content_y = pad_t;
                 let content_w = (w - pad_l - pad_r).max(0.0);
 
                 let (inline_h, box_content) = if has_inline {
@@ -2194,13 +2530,13 @@ fn layout_table(
                 }
                 let content_h = (total_h - pad_t - pad_b).max(0.0);
 
-                if cs.break_before == BreakValue::Always
-                    || cs.break_after == BreakValue::Always
+                if cs.break_before != BreakValue::Auto
+                    || cs.break_after != BreakValue::Auto
                     || cs.break_inside == BreakValue::Avoid
                 {
                     engine.break_candidates.push(BreakCandidate {
-                        y_top: row_y,
-                        y_bottom: row_y + total_h,
+                        y_top: 0.0,
+                        y_bottom: total_h,
                         break_before: cs.break_before,
                         break_after: cs.break_after,
                         keep_together: cs.break_inside == BreakValue::Avoid,
@@ -2220,12 +2556,12 @@ fn layout_table(
                     }
                 }
 
-                let mut b = empty_box(cell, cell_x, row_y, w, total_h);
+                let mut b = empty_box(cell, cell_x, 0.0, w, total_h);
                 b.content_x = content_x;
                 b.content_y = content_y;
                 b.content_width = content_w;
                 b.content_height = content_h;
-                b.background_svg = engine.resolve_background_svg(&b.style);
+                b.background_media = engine.resolve_background_media(&b.style);
                 b.content = box_content;
                 b
             } else {
@@ -2247,15 +2583,21 @@ fn layout_table(
                     Some(Arc::new(cell_style)),
                     cell_w.max(1.0),
                     cell_x,
-                    row_y,
+                    0.0,
                     engine,
                     &mut cell_struct_children,
                     Some(tid),
                 )
             };
 
+            let bc_end = engine.break_candidates.len();
             cbox.struct_node_id = cell_struct_id;
-            max_row_h = max_row_h.max(cbox.height);
+
+            if pc.rowspan == 1 {
+                row_heights[r] = row_heights[r].max(cbox.height);
+            } else {
+                span_constraints.push((r, pc.rowspan, cbox.height));
+            }
 
             if let Some(cid) = cell_struct_id {
                 let cell_pdf_type = match &cell.node.kind {
@@ -2271,43 +2613,13 @@ fn layout_table(
                 });
             }
 
-            cell_boxes.push(cbox);
-            cell_x += cell_w + spacing;
-            col_idx = span_end;
+            row_laid_cells.push(LaidCell {
+                cbox,
+                rowspan: pc.rowspan,
+                bc_range: (bc_start, bc_end),
+                pad_v,
+            });
         }
-
-        // Normalize all cells in this row to `max_row_h` and apply vertical alignment.
-        for cbox in &mut cell_boxes {
-            let extra = (max_row_h - cbox.height).max(0.0);
-            if extra > 0.1 {
-                let shift_y = match cbox.style.vertical_align {
-                    VerticalAlign::Middle => extra * 0.5,
-                    VerticalAlign::Bottom => extra,
-                    _ => 0.0,
-                };
-                if shift_y > 0.0 {
-                    cbox.content_y += shift_y;
-                    for ch in &mut cbox.children {
-                        translate_box(ch, 0.0, shift_y);
-                    }
-                }
-                cbox.height = max_row_h;
-            }
-        }
-
-        let mut row_box = empty_box(row_node, start_x, row_y, inner_table_w, max_row_h);
-        row_box.struct_node_id = row_struct_id;
-        row_box.children = cell_boxes;
-
-        // Every table row is an atomic break unit (never split mid-row!).
-        engine.break_candidates.push(BreakCandidate {
-            y_top: row_y,
-            y_bottom: row_y + max_row_h,
-            break_before: row_node.style.break_before,
-            break_after: row_node.style.break_after,
-            keep_together: true,
-            table_id: Some(tid),
-        });
 
         if let Some(rid) = row_struct_id {
             struct_children.push(StructureEntry {
@@ -2318,15 +2630,135 @@ fn layout_table(
                 children: row_struct_children,
             });
         }
+        laid_rows.push(row_laid_cells);
+    }
 
-        cursor_y += max_row_h + spacing;
+    // Pass 4: satisfy `rowspan > 1` height constraints by extending the last spanned row
+    // whenever a spanning cell's intrinsic height exceeds the sum of its spanned rows.
+    if !span_constraints.is_empty() {
+        span_constraints.sort_by_key(|&(_, rowspan, _)| rowspan);
+        for (start_r, rowspan, needed_h) in span_constraints {
+            let end_r = (start_r + rowspan).min(num_rows);
+            if end_r <= start_r {
+                continue;
+            }
+            let spanned_h: f32 = row_heights[start_r..end_r].iter().sum::<f32>()
+                + spacing * ((end_r - start_r).saturating_sub(1) as f32);
+            if needed_h > spanned_h {
+                row_heights[end_r - 1] += needed_h - spanned_h;
+            }
+        }
+    }
+
+    // Pass 5: compute final row Y coordinates and position/stretch every cell across its spanned rows.
+    let mut cursor_y = table_node.style.border_top.width + table_node.style.padding.top + spacing;
+    let thead_start_y = cursor_y;
+    let mut thead_end_y = cursor_y;
+    let mut row_ys: Vec<f32> = Vec::with_capacity(num_rows);
+    for &rh in &row_heights {
+        row_ys.push(cursor_y);
+        cursor_y += rh + spacing;
+    }
+
+    let mut table_children: Vec<LaidOutBox> = Vec::with_capacity(num_rows);
+    let mut thead_boxes: Vec<LaidOutBox> = Vec::new();
+    let mut thead_spanning_cells: Vec<LaidOutBox> = Vec::new();
+    let mut body_spanning_cells: Vec<LaidOutBox> = Vec::new();
+
+    for (r, ((row_node, is_thead), row_laid)) in all_rows
+        .into_iter()
+        .zip(laid_rows.into_iter())
+        .enumerate()
+    {
+        let row_y = row_ys[r];
+        let row_h = row_heights[r];
+        let mut cell_boxes: Vec<LaidOutBox> = Vec::with_capacity(row_laid.len());
+
+        for mut lc in row_laid {
+            let end_r = (r + lc.rowspan).min(num_rows);
+            let target_h = if lc.rowspan == 1 {
+                row_h
+            } else {
+                row_heights[r..end_r].iter().sum::<f32>()
+                    + spacing * ((end_r - r).saturating_sub(1) as f32)
+            };
+
+            // Position cell at `row_y`.
+            translate_box(&mut lc.cbox, 0.0, row_y);
+
+            // Apply vertical alignment and stretch box height to `target_h`.
+            let extra = (target_h - lc.cbox.height).max(0.0);
+            let shift_y = if extra > 0.1 {
+                match lc.cbox.style.vertical_align {
+                    VerticalAlign::Middle => extra * 0.5,
+                    VerticalAlign::Bottom => extra,
+                    _ => 0.0,
+                }
+            } else {
+                0.0
+            };
+            if shift_y > 0.0 {
+                lc.cbox.content_y += shift_y;
+                for ch in &mut lc.cbox.children {
+                    translate_box(ch, 0.0, shift_y);
+                }
+            }
+            if extra > 0.1 {
+                lc.cbox.height = target_h;
+                lc.cbox.content_height = (target_h - lc.pad_v).max(0.0);
+            }
+
+            let bc_dy = row_y + shift_y;
+            for bc in &mut engine.break_candidates[lc.bc_range.0..lc.bc_range.1] {
+                bc.y_top += bc_dy;
+                bc.y_bottom += bc_dy;
+            }
+
+            if lc.rowspan > 1 {
+                engine.break_candidates.push(BreakCandidate {
+                    y_top: row_y,
+                    y_bottom: row_y + target_h,
+                    break_before: BreakValue::Auto,
+                    break_after: BreakValue::Auto,
+                    keep_together: true,
+                    table_id: Some(tid),
+                });
+                if is_thead {
+                    thead_spanning_cells.push(lc.cbox);
+                } else {
+                    body_spanning_cells.push(lc.cbox);
+                }
+            } else {
+                cell_boxes.push(lc.cbox);
+            }
+        }
+
+        let mut row_box = empty_box(row_node, start_x, row_y, inner_table_w, row_h);
+        row_box.struct_node_id = row_struct_ids[r];
+        row_box.children = cell_boxes;
+
+        // Every table row is an atomic break unit (never split mid-row!).
+        engine.break_candidates.push(BreakCandidate {
+            y_top: row_y,
+            y_bottom: row_y + row_h,
+            break_before: row_node.style.break_before,
+            break_after: row_node.style.break_after,
+            keep_together: true,
+            table_id: Some(tid),
+        });
+
         if is_thead {
-            thead_end_y = cursor_y;
+            thead_end_y = row_y + row_h + spacing;
             thead_boxes.push(row_box);
         } else {
             table_children.push(row_box);
         }
     }
+
+    // Paint spanning cells after all row boxes in their section so `<tr>` backgrounds
+    // on later rows never paint over a spanning cell's background or borders.
+    thead_boxes.extend(thead_spanning_cells);
+    table_children.extend(body_spanning_cells);
 
     let total_h =
         cursor_y + table_node.style.padding.bottom + table_node.style.border_bottom.width;
@@ -2402,6 +2834,21 @@ fn cell_colspan(sn: &StyledNode) -> usize {
     1
 }
 
+fn cell_rowspan(sn: &StyledNode) -> usize {
+    if let DomNodeKind::Element(e) = &sn.node.kind {
+        if let Some(v) = e.attr("rowspan") {
+            if let Ok(n) = v.trim().parse::<usize>() {
+                if n == 0 {
+                    // HTML5 spec: rowspan="0" spans all remaining rows in the row group.
+                    return usize::MAX;
+                }
+                return n.min(10_000);
+            }
+        }
+    }
+    1
+}
+
 fn estimate_cell_max_width(cell: &StyledNode, fonts: &FontRegistry, scratch: &mut String) -> f32 {
     gather_plain_text(cell, scratch);
     let (w, _, _) = crate::inline::measure_text_width(scratch.trim(), &cell.style, fonts);
@@ -2425,5 +2872,119 @@ fn gather_plain_text(sn: &StyledNode, out: &mut String) {
                 gather_plain_text(ch, out);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::css::{compute_styles, StyleContext};
+    use crate::html::parse_html;
+
+    fn test_ctx() -> StyleContext {
+        StyleContext {
+            media_type: "print".to_string(),
+            media_features: Vec::new(),
+            viewport_width_px: 600.0,
+            viewport_height_px: 800.0,
+        }
+    }
+
+    #[test]
+    fn table_rowspan_occupancy_height_extension_and_extreme_clamping() {
+        let html = r#"
+        <table style="width: 300px; border-collapse: collapse;">
+          <tbody>
+            <tr>
+              <td rowspan="3" style="width: 100px; height: 120px;">Span3</td>
+              <td style="width: 100px; height: 25px;">R1C2</td>
+              <td style="width: 100px; height: 25px;">R1C3</td>
+            </tr>
+            <tr>
+              <td colspan="2" style="height: 25px;">R2C2-3</td>
+            </tr>
+            <tr>
+              <td style="height: 25px;">R3C2</td>
+              <td rowspan="0" style="height: 25px;">R3C3</td>
+            </tr>
+          </tbody>
+        </table>
+        <table style="width: 200px; border-collapse: collapse;">
+          <tr><td rowspan="999999">Huge</td><td>Ok</td></tr>
+        </table>
+        "#;
+        let doc = parse_html(html);
+        let styled = compute_styles(&doc.body, &[], &test_ctx());
+        let fonts = FontRegistry::new();
+        let images = HashMap::new();
+        let mut cache = ImageCache::new();
+        let out = compute_layout_with_cache(
+            &styled.root,
+            600.0,
+            800.0,
+            &fonts,
+            &images,
+            "en",
+            false,
+            &mut cache,
+        );
+
+        let table1 = &out.root.children[0];
+        assert_eq!(table1.tag, "table");
+        // 3 row boxes + 1 spanning cell (Span3) painted after rows
+        assert_eq!(table1.children.len(), 4);
+        let row0 = &table1.children[0];
+        let row1 = &table1.children[1];
+        let row2 = &table1.children[2];
+        let span3 = &table1.children[3];
+
+        // Row 0 has R1C2 at col 1 (x ~ 100) and R1C3 at col 2 (x ~ 200)
+        assert_eq!(row0.children.len(), 2);
+        assert!(row0.children[0].x >= span3.x + span3.width - 0.5);
+        assert!(row0.children[1].x >= row0.children[0].x + row0.children[0].width - 0.5);
+
+        // Row 1 has R2C2-3 placed at col 1 (NOT col 0!), spanning cols 1..3 (width ~ 200)
+        assert_eq!(row1.children.len(), 1);
+        assert!(row1.children[0].x >= span3.x + span3.width - 0.5);
+        assert!((row1.children[0].width - 200.0).abs() < 2.0);
+
+        // Span3 had intrinsic height 120 > 25 + 25 + 25 = 75, so last row (row2) extends to 70!
+        assert!((row0.height - 25.0).abs() < 0.5);
+        assert!((row1.height - 25.0).abs() < 0.5);
+        assert!((row2.height - 70.0).abs() < 0.5);
+        assert!((span3.height - 120.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn position_fixed_extracts_into_viewport_fixed_boxes_without_affecting_flow() {
+        let html = r#"
+        <div style="position: fixed; bottom: 15px; right: 20px; width: 120px; height: 30px;">Stamp</div>
+        <p style="margin: 0; height: 40px;">Normal flow</p>
+        "#;
+        let doc = parse_html(html);
+        let styled = compute_styles(&doc.body, &[], &test_ctx());
+        let fonts = FontRegistry::new();
+        let images = HashMap::new();
+        let mut cache = ImageCache::new();
+        let out = compute_layout_with_cache(
+            &styled.root,
+            500.0,
+            700.0,
+            &fonts,
+            &images,
+            "en",
+            false,
+            &mut cache,
+        );
+
+        assert_eq!(out.fixed_boxes.len(), 1);
+        let fb = &out.fixed_boxes[0];
+        assert!((fb.width - 120.0).abs() < 0.5);
+        assert!((fb.height - 30.0).abs() < 0.5);
+        assert!((fb.x - (500.0 - 20.0 - 120.0)).abs() < 0.5);
+        assert!((fb.y - (700.0 - 15.0 - 30.0)).abs() < 0.5);
+
+        // Normal document flow only contains the <p> (height ~40 + body margins)
+        assert!(out.total_height < 100.0);
     }
 }
