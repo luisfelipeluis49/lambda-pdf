@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://luisfelipeluis49.github.io/lambda-pdf/sitemap.xml

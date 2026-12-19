@@ -1,0 +1,10 @@
+Embedded Font Licenses for @pdfs/lambda-pdf
+===========================================
+
+1. Open Sans (OpenSans-Regular.ttf, OpenSans-Bold.ttf, OpenSans-Italic.ttf, OpenSans-BoldItalic.ttf)
+   Copyright (c) 2010-2011, Google Corporation.
+   License: Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+
+2. Liberation Serif & Liberation Mono (LiberationSerif-Regular.ttf, LiberationSerif-Bold.ttf, LiberationMono-Regular.ttf)
+   Copyright (c) 2010 Google Corporation / Copyright (c) 2012 Red Hat, Inc.
+   License: SIL Open Font License, Version 1.1 (https://scripts.sil.org/OFL)

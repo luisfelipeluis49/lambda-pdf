@@ -1,0 +1,14 @@
+{
+  "name": "pdf",
+  "version": "0.6.0",
+  "type": "module",
+  "description": "AWS Lambda PDF generation (migrated from chrome-aws-lambda + puppeteer-core to @pdfs/lambda-pdf)",
+  "license": "ISC",
+  "dependencies": {
+    "@pdfs/lambda-pdf": "npm:@jsr/pdfs__lambda-pdf@^0.1.0",
+    "knex": "^0.95.11",
+    "pg": "^8.7.1",
+    "pg-hstore": "^2.3.4",
+    "pug": "^3.0.2"
+  }
+}

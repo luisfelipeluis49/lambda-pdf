@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Benchmarks &amp; Migrations — @pdfs/lambda-pdf vs Headless Chromium</title>
+  <meta name="description" content="Live cloud benchmark results comparing @pdfs/lambda-pdf against Headless Chromium: package footprint, cold-start breakdown, AWS Lambda 128–2048 MB OOM matrix, warm steady-state latency, 6 PDF complexity tiers, and 4 real-world migrated GitHub repositories.">
+  <link rel="canonical" href="https://luisfelipeluis49.github.io/lambda-pdf/benchmarks.html">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#0b1120">
+
+  <meta property="og:title" content="@pdfs/lambda-pdf Benchmarks &amp; Real-Repo Migrations">
+  <meta property="og:description" content="Measured cold-start, warm p50/p95/p99 latency, PSS memory stability, AWS Lambda tier survival, SSIM visual parity, and 4 real migrated GitHub repositories.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://luisfelipeluis49.github.io/lambda-pdf/benchmarks.html">
+  <meta property="og:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="@pdfs/lambda-pdf vs Headless Chromium Benchmarks">
+  <meta name="twitter:description" content="Real measured cloud-function simulation, 6 complexity tiers, and 4 migrated public GitHub repos with side-by-side PNG previews.">
+  <meta name="twitter:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
+
+  <link rel="stylesheet" href="./styles.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "@pdfs/lambda-pdf vs Headless Chromium — Cloud Function Simulation Benchmarks & Real-Repo Migrations",
+    "description": "Reproducible benchmark methodology comparing @pdfs/lambda-pdf (Skia WebAssembly) against Headless Chromium across package footprint, cold starts, AWS Lambda memory tiers, warm steady-state latency, 6 PDF complexity tiers, and 4 migrated public GitHub repositories.",
+    "url": "https://luisfelipeluis49.github.io/lambda-pdf/benchmarks.html",
+    "dateModified": "2026-12-19",
+    "author": {
+      "@type": "Organization",
+      "name": "@pdfs/lambda-pdf"
+    }
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="./index.html" aria-label="@pdfs/lambda-pdf home">
+        <span class="brand-mark" aria-hidden="true">λ</span>
+        <span>@pdfs/lambda-pdf</span>
+      </a>
+      <button class="nav-toggle" type="button" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">
+        Menu
+      </button>
+      <nav aria-label="Primary navigation">
+        <ul class="nav-links" id="primary-nav">
+          <li><a href="./index.html">Home</a></li>
+          <li><a href="./docs.html">Documentation</a></li>
+          <li><a href="./benchmarks.html" aria-current="page">Benchmarks &amp; Migrations</a></li>
+          <li><a class="nav-external" href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR ↗</a></li>
+          <li><a class="nav-external" href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer">GitHub ↗</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <section class="hero hero-compact">
+    <div class="container">
+      <div class="hero-badge">
+        <span class="hero-badge-dot" aria-hidden="true"></span>
+        <span>Reproducible Benchmarks · Hydrated from <code>./data/results.json</code></span>
+      </div>
+      <h1 style="font-size:clamp(1.85rem,3.4vw,2.75rem);margin-bottom:0.65rem;">Cloud Benchmarks &amp; Real-Repo Migrations</h1>
+      <p class="hero-subtitle" style="margin-bottom:0;">
+        Every metric, chart, OOM verdict, diff snippet, and rendered PNG preview on this page is loaded dynamically from real benchmark output.
+      </p>
+    </div>
+  </section>
+
+  <main id="main-content">
+    <section class="section" style="padding-top:2.25rem;padding-bottom:2rem;">
+      <div class="container">
+        <div id="data-error-slot" role="alert" hidden></div>
+        <h2 style="margin:0 0 0.85rem;font-size:1.15rem;color:var(--ink-primary);">Test Environment &amp; Methodology</h2>
+        <div class="env-banner" id="bench-env-banner">
+          <div class="env-item"><div class="k">Status</div><div class="v">Loading results.json…</div></div>
+        </div>
+        <p style="margin:0.85rem 0 0;font-size:0.88rem;color:var(--ink-muted);">
+          Memory is tracked via Linux PSS / VmHWM accounting (or cgroup v2 when available) across isolated child workers.
+          AWS Lambda memory tiers simulate memory caps from 128 MB to 2048 MB; visual parity compares rasterized page 1 PNGs using SSIM and RMSE similarity, while text parity uses token Jaccard &amp; normalized Levenshtein distance.
+        </p>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="package-footprint">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-eyebrow">Deployment Size</span>
+          <h2>Package Footprint vs AWS Lambda Limits</h2>
+          <p>Comparing <code>@pdfs/lambda-pdf</code> single-file inline ESM against AWS Lambda zip (50 MB) &amp; unzipped (250 MB) limits and Chromium artifacts.</p>
+        </div>
+        <div class="panel">
+          <div class="svg-chart-wrap" id="chart-package-size" aria-label="Package footprint horizontal bar chart">
+            <p style="color:var(--ink-muted);margin:0;">Loading chart…</p>
+          </div>
+          <div class="repo-stats-row" id="package-size-stats" style="margin-bottom:0;"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="cold-starts">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-eyebrow">Cold Starts</span>
+          <h2>Cold-Start Breakdown (Spawn + Init + First Render)</h2>
+          <p>Time from process start to first complete PDF bytes across Deno <code>@pdfs/lambda-pdf</code>, Node.js <code>@pdfs/lambda-pdf</code>, and Headless Chromium.</p>
+        </div>
+        <div class="panel">
+          <div class="svg-chart-wrap" id="chart-cold-starts" aria-label="Cold-start stacked bar chart">
+            <p style="color:var(--ink-muted);margin:0;">Loading chart…</p>
+          </div>
+          <div class="table-wrap" style="margin-top:1.25rem;box-shadow:none;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Engine</th>
+                  <th class="num">Samples</th>
+                  <th class="num">Spawn (ms)</th>
+                  <th class="num">Init (ms)</th>
+                  <th class="num">1st Render (ms)</th>
+                  <th class="num">p50 (ms)</th>
+                  <th class="num">p95 (ms)</th>
+                  <th class="num">Peak PSS (MB)</th>
+                </tr>
+              </thead>
+              <tbody id="cold-starts-tbody">
+                <tr><td colspan="8" style="color:var(--ink-muted);">Loading cold-start metrics…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="lambda-tiers">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-eyebrow">AWS Lambda Simulation</span>
+          <h2>Memory Tier Survival Matrix (128 MB – 2048 MB)</h2>
+          <p>Testing which memory tiers survive cold boot + render without hitting out-of-memory kills.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Memory Tier</th>
+                <th class="num">vCPU Equiv.</th>
+                <th><code>@pdfs/lambda-pdf</code></th>
+                <th class="num">Peak PSS</th>
+                <th class="num">Total Time</th>
+                <th>Headless Chromium</th>
+                <th class="num">Peak PSS</th>
+                <th class="num">Total Time</th>
+              </tr>
+            </thead>
+            <tbody id="lambda-tiers-tbody">
+              <tr><td colspan="8" style="color:var(--ink-muted);">Loading Lambda tier matrix…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="warm-steady-state">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-eyebrow">Throughput &amp; Leak Check</span>
+          <h2>Warm Steady-State Latency &amp; Memory Stability</h2>
+          <p>Measured sustained render latency (<code>p50</code>/<code>p95</code>/<code>p99</code>), throughput (PDFs/sec &amp; pages/sec), and ordinary least-squares memory slope (KB/iter).</p>
+        </div>
+        <div class="chart-grid-2">
+          <div class="panel">
+            <h3 style="margin:0 0 0.75rem;font-size:1.05rem;">Latency Percentiles (p50 / p95 / p99)</h3>
+            <div class="svg-chart-wrap" id="chart-warm-latency">
+              <p style="color:var(--ink-muted);margin:0;">Loading chart…</p>
+            </div>
+          </div>
+          <div class="panel">
+            <h3 style="margin:0 0 0.75rem;font-size:1.05rem;">RSS Memory Across Iterations</h3>
+            <div class="svg-chart-wrap" id="chart-warm-memory">
+              <p style="color:var(--ink-muted);margin:0;">Loading chart…</p>
+            </div>
+          </div>
+        </div>
+        <div class="table-wrap" style="margin-top:1.25rem;">
+          <table>
+            <thead>
+              <tr>
+                <th>Engine</th>
+                <th class="num">Iters</th>
+                <th class="num">p50 (ms)</th>
+                <th class="num">p95 (ms)</th>
+                <th class="num">p99 (ms)</th>
+                <th class="num">PDFs/sec</th>
+                <th class="num">Pages/sec</th>
+                <th class="num">Peak PSS (MB)</th>
+                <th class="num">RSS Slope (KB/iter)</th>
+              </tr>
+            </thead>
+            <tbody id="warm-tbody">
+              <tr><td colspan="9" style="color:var(--ink-muted);">Loading steady-state metrics…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="complexity-tiers">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-eyebrow">Workload Suite</span>
+          <h2>6-Tier PDF Complexity Benchmarks</h2>
+          <p>From tiny thermal shipping labels (Tier 1) up to 50+ page multi-section stress megadocs (Tier 6).</p>
+        </div>
+        <div class="table-wrap" style="margin-bottom:1.75rem;">
+          <table>
+            <thead>
+              <tr>
+                <th>Tier &amp; Workload</th>
+                <th class="num">Pages (λ / Cr)</th>
+                <th class="num">Cold (ms)</th>
+                <th class="num">Warm p50 (ms)</th>
+                <th class="num">Warm Speedup</th>
+                <th class="num">Peak PSS (MB)</th>
+                <th class="num">PDF Size (KB)</th>
+                <th class="num">Text Jaccard</th>
+                <th class="num">Visual SSIM</th>
+              </tr>
+            </thead>
+            <tbody id="complexity-tbody">
+              <tr><td colspan="9" style="color:var(--ink-muted);">Loading complexity tier table…</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 style="margin:0 0 0.75rem;font-size:1.15rem;">Visual Tier Preview Switcher</h3>
+        <div class="workload-pills" id="tier-preview-pills"></div>
+        <div class="badge-strip" id="tier-preview-badges"></div>
+        <div class="preview-grid" id="tier-preview-grid"></div>
+      </div>
+    </section>
+
+    <section class="section" id="migrated-repos">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-eyebrow">Case Studies</span>
+          <h2>4 Real-World Migrated Public GitHub Repositories</h2>
+          <p>Actual open-source invoice, resume, report, and document templates migrated from Puppeteer/Chromium to <code>@pdfs/lambda-pdf</code> with diffs, bundle deltas, measured speedups, and visual parity proof.</p>
+        </div>
+        <div id="migrated-repos-container">
+          <div class="panel"><p style="margin:0;color:var(--ink-muted);">Loading migrated repository case studies…</p></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom" style="border-top:0;padding-top:0;">
+        <span>© @pdfs/lambda-pdf · MIT License</span>
+        <span><a href="./index.html" style="color:#cbd5e1;">Home</a> · <a href="./docs.html" style="color:#cbd5e1;">Documentation</a> · <a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;">JSR</a> · <a href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;">GitHub</a></span>
+      </div>
+    </div>
+  </footer>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-title" hidden>
+    <div class="lightbox-dialog">
+      <div class="lightbox-header">
+        <span id="lightbox-title">Preview</span>
+        <button class="lightbox-close" type="button" id="lightbox-close" aria-label="Close preview">Close ×</button>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightbox-img" src="" alt="">
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

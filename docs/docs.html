@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Documentation — @pdfs/lambda-pdf API, AWS Lambda Guide &amp; PDFOptions Reference</title>
+  <meta name="description" content="Complete developer documentation for @pdfs/lambda-pdf: Deno, Node.js 18+, Bun, and AWS Lambda deployment guides, all 18 Puppeteer PDFOptions, Browser and Page API reference, custom fonts, and security boundary.">
+  <link rel="canonical" href="https://luisfelipeluis49.github.io/lambda-pdf/docs.html">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#0b1120">
+
+  <meta property="og:title" content="@pdfs/lambda-pdf Documentation — API &amp; AWS Lambda Guide">
+  <meta property="og:description" content="Full reference for all 18 PDFOptions, Browser &amp; Page APIs, AWS Lambda 256 MB deployment, embedded fonts, and the one-prompt Puppeteer migration skill.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://luisfelipeluis49.github.io/lambda-pdf/docs.html">
+  <meta property="og:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="@pdfs/lambda-pdf Documentation">
+  <meta name="twitter:description" content="Install, deploy on AWS Lambda, and migrate from Puppeteer with full 18-property PDFOptions parity.">
+  <meta name="twitter:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
+
+  <link rel="stylesheet" href="./styles.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Does @pdfs/lambda-pdf require headless Chromium or system fonts on AWS Lambda?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. @pdfs/lambda-pdf compiles Rust and Google Skia into a single ~4.2 MB WebAssembly ESM bundle with embedded Open Sans, Liberation Serif, and Liberation Mono fonts."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does @pdfs/lambda-pdf execute client-side JavaScript?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. It renders static HTML and CSS directly with Skia and Taffy. For React, Vue, or Svelte apps, pre-render HTML server-side (for example with renderToStaticMarkup) and pass the string to pdf() or page.setContent()."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What are the default values of printBackground and tagged?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Matching Puppeteer, printBackground defaults to false, tagged defaults to true, and page.pdf() uses CSS @media print unless page.emulateMediaType('screen') is called first."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How much AWS Lambda memory does @pdfs/lambda-pdf need?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Typical workloads run cleanly in 256 MB to 512 MB AWS Lambda functions without Chromium Lambda layers or container images."
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="./index.html" aria-label="@pdfs/lambda-pdf home">
+        <span class="brand-mark" aria-hidden="true">λ</span>
+        <span>@pdfs/lambda-pdf</span>
+      </a>
+      <button class="nav-toggle" type="button" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">
+        Menu
+      </button>
+      <nav aria-label="Primary navigation">
+        <ul class="nav-links" id="primary-nav">
+          <li><a href="./index.html">Home</a></li>
+          <li><a href="./docs.html" aria-current="page">Documentation</a></li>
+          <li><a href="./benchmarks.html">Benchmarks &amp; Migrations</a></li>
+          <li><a class="nav-external" href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR ↗</a></li>
+          <li><a class="nav-external" href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer">GitHub ↗</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <section class="hero hero-compact">
+    <div class="container">
+      <div class="hero-badge">
+        <span class="hero-badge-dot" aria-hidden="true"></span>
+        <span>Developer Documentation</span>
+      </div>
+      <h1 style="font-size:clamp(1.85rem,3.4vw,2.7rem);margin-bottom:0.65rem;">API Reference &amp; AWS Lambda Guide</h1>
+      <p class="hero-subtitle" style="margin-bottom:0;">
+        Everything you need to install, deploy, and migrate HTML-to-PDF workloads from Puppeteer to <code>@pdfs/lambda-pdf</code>.
+      </p>
+    </div>
+  </section>
+
+  <main id="main-content" class="container docs-layout">
+    <aside class="docs-toc" aria-label="Documentation table of contents">
+      <p class="docs-toc-title">On this page</p>
+      <ul>
+        <li><a href="#installation">Installation</a></li>
+        <li><a href="#quick-start">Quick Start</a></li>
+        <li><a href="#aws-lambda">AWS Lambda Deployment</a></li>
+        <li><a href="#pdf-options">18 PDFOptions Reference</a></li>
+        <li><a href="#api-reference">Browser &amp; Page API</a></li>
+        <li><a href="#fonts">Embedded &amp; Custom Fonts</a></li>
+        <li><a href="#migration-skill">One-Prompt Migration Skill</a></li>
+        <li><a href="#security-scope">Security &amp; Scope</a></li>
+      </ul>
+    </aside>
+
+    <article class="docs-content">
+      <section id="installation">
+        <h2>Installation</h2>
+        <p><code>@pdfs/lambda-pdf</code> is published on <a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR</a> as a single self-contained ESM package with explicit TypeScript types (no slow types) and zero native binary downloads.</p>
+        <div class="code-card">
+          <div class="code-card-header">
+            <span>Install for your runtime</span>
+            <button class="copy-btn" type="button" data-copy-target="doc-install">Copy</button>
+          </div>
+          <pre><code id="doc-install"># Deno 2.x
+deno add jsr:@pdfs/lambda-pdf
+
+# Node.js 18+ / npm / AWS Lambda
+npx jsr add @pdfs/lambda-pdf
+
+# pnpm
+pnpm dlx jsr add @pdfs/lambda-pdf
+
+# Bun
+bunx jsr add @pdfs/lambda-pdf</code></pre>
+        </div>
+        <div class="callout">
+          <strong>Node.js 18 compatibility:</strong> The bundled Wasm glue uses <code>.mjs</code> (works with or without <code>"type": "module"</code>) and lazily polyfills <code>globalThis.crypto</code> from <code>node:crypto</code> when missing.
+        </div>
+      </section>
+
+      <section id="quick-start">
+        <h2>Quick Start</h2>
+
+        <h3>1. Functional API (<code>pdf()</code> &amp; <code>createPDFStream()</code>)</h3>
+        <p>Recommended for AWS Lambda handlers, API routes, and serverless workers that turn an HTML string directly into PDF bytes or a Web <code>ReadableStream&lt;Uint8Array&gt;</code>.</p>
+        <div class="code-card">
+          <div class="code-card-header">
+            <span>quick-start.ts</span>
+            <button class="copy-btn" type="button" data-copy-target="doc-quick-fn">Copy</button>
+          </div>
+          <pre><code id="doc-quick-fn"><span class="tok-kw">import</span> { createPDFStream, pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
+
+<span class="tok-kw">const</span> bytes: <span class="tok-type">Uint8Array</span> = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(
+  <span class="tok-str">"&lt;h1&gt;Invoice #1042&lt;/h1&gt;&lt;p&gt;Total: $149.00&lt;/p&gt;"</span>,
+  {
+    format: <span class="tok-str">"A4"</span>,
+    printBackground: <span class="tok-kw">true</span>,
+    margin: { top: <span class="tok-str">"20mm"</span>, right: <span class="tok-str">"15mm"</span>, bottom: <span class="tok-str">"20mm"</span>, left: <span class="tok-str">"15mm"</span> },
+  },
+);
+
+<span class="tok-cm">// Or stream chunks as a Web ReadableStream&lt;Uint8Array&gt;:</span>
+<span class="tok-kw">const</span> stream: <span class="tok-type">ReadableStream</span>&lt;<span class="tok-type">Uint8Array</span>&gt; = <span class="tok-kw">await</span> <span class="tok-fn">createPDFStream</span>(
+  <span class="tok-str">"&lt;h1&gt;Streamed Report&lt;/h1&gt;"</span>,
+  { format: <span class="tok-str">"Letter"</span> },
+);</code></pre>
+        </div>
+
+        <h3>2. Drop-In Puppeteer API (<code>puppeteer.launch()</code>)</h3>
+        <div class="code-card">
+          <div class="code-card-header">
+            <span>puppeteer-compat.ts</span>
+            <button class="copy-btn" type="button" data-copy-target="doc-quick-pup">Copy</button>
+          </div>
+          <pre><code id="doc-quick-pup"><span class="tok-kw">import</span> puppeteer <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
+
+<span class="tok-kw">const</span> browser = <span class="tok-kw">await</span> puppeteer.<span class="tok-fn">launch</span>();
+<span class="tok-kw">const</span> page = <span class="tok-kw">await</span> browser.<span class="tok-fn">newPage</span>();
+<span class="tok-kw">await</span> page.<span class="tok-fn">setContent</span>(<span class="tok-str">"&lt;h1&gt;Hello from lambda-pdf&lt;/h1&gt;"</span>, {
+  waitUntil: <span class="tok-str">"networkidle0"</span>,
+});
+<span class="tok-kw">await</span> page.<span class="tok-fn">addStyleTag</span>({ content: <span class="tok-str">"h1 { color: #1d4ed8; }"</span> });
+<span class="tok-kw">await</span> page.<span class="tok-fn">emulateMediaType</span>(<span class="tok-str">"screen"</span>);
+
+<span class="tok-kw">const</span> pdfBytes = <span class="tok-kw">await</span> page.<span class="tok-fn">pdf</span>({
+  format: <span class="tok-str">"Letter"</span>,
+  printBackground: <span class="tok-kw">true</span>,
+  path: <span class="tok-str">"output.pdf"</span>,
+});
+
+<span class="tok-kw">await</span> browser.<span class="tok-fn">close</span>();</code></pre>
+        </div>
+      </section>
+
+      <section id="aws-lambda">
+        <h2>AWS Lambda Deployment Guide</h2>
+        <p>With <code>@pdfs/lambda-pdf</code>, PDF generation becomes a standard zip-deployed Node.js 20/22 ESM Lambda function:</p>
+        <ol>
+          <li><strong>Remove Chromium layers &amp; dependencies:</strong> Uninstall <code>puppeteer</code>, <code>puppeteer-core</code>, <code>@sparticuz/chromium</code>, and <code>chrome-aws-lambda</code>. Delete Chromium Lambda layers and <code>--no-sandbox</code> launch arguments.</li>
+          <li><strong>Downsize memory:</strong> Start at <strong>256 MB–512 MB</strong> instead of 1769 MB–2048 MB. See the <a href="./benchmarks.html#lambda-tiers">AWS Lambda Tier Survival Matrix</a> for measured PASS/OOM results.</li>
+          <li><strong>Use ESM &amp; return binary base64:</strong> Set API Gateway binary media types to include <code>application/pdf</code> and return <code>isBase64Encoded: true</code> (or upload <code>Uint8Array</code> directly via S3 <code>PutObjectCommand</code>).</li>
+          <li><strong>Reuse warm containers naturally:</strong> The compiled Wasm module stays initialized across warm invocations with flat memory behavior (see OLS memory slope in <a href="./benchmarks.html#warm-steady-state">Benchmarks</a>).</li>
+        </ol>
+        <div class="code-card">
+          <div class="code-card-header">
+            <span>index.mjs — API Gateway Lambda Proxy Response</span>
+            <button class="copy-btn" type="button" data-copy-target="doc-lambda-handler">Copy</button>
+          </div>
+          <pre><code id="doc-lambda-handler"><span class="tok-kw">import</span> { pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
+
+<span class="tok-kw">export const</span> <span class="tok-fn">handler</span> = <span class="tok-kw">async</span> (event) =&gt; {
+  <span class="tok-kw">const</span> body = event.body ? JSON.<span class="tok-fn">parse</span>(event.body) : {};
+  <span class="tok-kw">const</span> html = body.html ?? <span class="tok-str">"&lt;h1&gt;Hello AWS Lambda&lt;/h1&gt;"</span>;
+
+  <span class="tok-kw">const</span> pdfBytes = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(html, {
+    format: <span class="tok-str">"A4"</span>,
+    printBackground: <span class="tok-kw">true</span>,
+    displayHeaderFooter: <span class="tok-kw">true</span>,
+    footerTemplate:
+      <span class="tok-str">`&lt;div style="font-size:9px;width:100%;text-align:center;color:#64748b;"&gt;
+        Page &lt;span class="pageNumber"&gt;&lt;/span&gt; of &lt;span class="totalPages"&gt;&lt;/span&gt;
+      &lt;/div&gt;`</span>,
+    margin: { top: <span class="tok-str">"18mm"</span>, right: <span class="tok-str">"14mm"</span>, bottom: <span class="tok-str">"18mm"</span>, left: <span class="tok-str">"14mm"</span> },
+  });
+
+  <span class="tok-kw">return</span> {
+    statusCode: <span class="tok-num">200</span>,
+    headers: {
+      <span class="tok-str">"content-type"</span>: <span class="tok-str">"application/pdf"</span>,
+      <span class="tok-str">"content-disposition"</span>: <span class="tok-str">'inline; filename="document.pdf"'</span>,
+    },
+    isBase64Encoded: <span class="tok-kw">true</span>,
+    body: Buffer.<span class="tok-fn">from</span>(pdfBytes).<span class="tok-fn">toString</span>(<span class="tok-str">"base64"</span>),
+  };
+};</code></pre>
+        </div>
+        <div class="callout win">
+          <strong>Tip for cost savings:</strong> Deploying on <code>arm64</code> (AWS Graviton2) cuts Lambda GB-second compute cost by ~20% compared to <code>x86_64</code>. Estimate your savings on the <a href="./index.html#cost-calculator">interactive AWS Lambda Cost Calculator</a>.
+        </div>
+      </section>
+
+      <section id="pdf-options">
+        <h2>Complete 18-Property <code>PDFOptions</code> Reference</h2>
+        <p>Every property from Puppeteer's <code>PDFOptions</code> interface is supported with exact matching types and defaults. A deprecated compatibility alias <code>PdfOptions</code> is also exported.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Property</th>
+                <th>Type</th>
+                <th>Default</th>
+                <th>Behavior</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>scale</code></td><td><code>number</code></td><td><code>1</code></td><td>Content render scale in <code>[0.1, 2.0]</code>; throws <code>RangeError</code> outside bounds.</td></tr>
+              <tr><td><code>displayHeaderFooter</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Renders header &amp; footer templates in top/bottom margin bands.</td></tr>
+              <tr><td><code>headerTemplate</code></td><td><code>string</code></td><td>Chromium default</td><td>HTML template supporting <code>.date</code>, <code>.title</code>, <code>.url</code>, <code>.pageNumber</code>, <code>.totalPages</code>.</td></tr>
+              <tr><td><code>footerTemplate</code></td><td><code>string</code></td><td>Chromium default</td><td>HTML template with the same injected classes as <code>headerTemplate</code>.</td></tr>
+              <tr><td><code>printBackground</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Suppresses element backgrounds/gradients unless <code>true</code> or <code>print-color-adjust: exact</code>.</td></tr>
+              <tr><td><code>landscape</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Swaps resolved paper width and height.</td></tr>
+              <tr><td><code>pageRanges</code></td><td><code>string</code></td><td><code>""</code></td><td>Comma-separated ranges (e.g. <code>"1-3, 5, 7-"</code>, <code>"-2"</code>); preserves total page count.</td></tr>
+              <tr><td><code>format</code></td><td><code>PaperFormat</code></td><td><code>'letter'</code></td><td>Case-insensitive: <code>Letter</code>, <code>Legal</code>, <code>Tabloid</code>, <code>Ledger</code>, <code>A0</code>–<code>A6</code> (overrides <code>width</code>/<code>height</code>).</td></tr>
+              <tr><td><code>width</code></td><td><code>string | number</code></td><td>Letter (<code>8.5in</code>)</td><td>Number (CSS <code>px</code>) or string with unit (<code>px</code>, <code>in</code>, <code>cm</code>, <code>mm</code>, <code>pt</code>, <code>pc</code>).</td></tr>
+              <tr><td><code>height</code></td><td><code>string | number</code></td><td>Letter (<code>11in</code>)</td><td>Number (CSS <code>px</code>) or string with unit (<code>px</code>, <code>in</code>, <code>cm</code>, <code>mm</code>, <code>pt</code>, <code>pc</code>).</td></tr>
+              <tr><td><code>preferCSSPageSize</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Gives CSS <code>@page { size; margin; }</code> priority over <code>format</code>/<code>width</code>/<code>height</code>/<code>margin</code>.</td></tr>
+              <tr><td><code>margin</code></td><td><code>PDFMargin</code></td><td><code>undefined</code> (0)</td><td><code>{ top?, right?, bottom?, left? }</code> in CSS units or numbers (<code>px</code>).</td></tr>
+              <tr><td><code>path</code></td><td><code>string</code></td><td><code>undefined</code></td><td>Writes output PDF directly to disk (relative to CWD) on Deno, Node.js, and Bun.</td></tr>
+              <tr><td><code>omitBackground</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Hides default white page canvas to allow transparent PDFs.</td></tr>
+              <tr><td><code>tagged</code></td><td><code>boolean</code></td><td><code>true</code></td><td>Emits PDF accessibility structure tree (<code>SkPDF::StructureElementNode</code>).</td></tr>
+              <tr><td><code>outline</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Generates PDF bookmarks/outline from document headings (<code>&lt;h1&gt;</code>–<code>&lt;h6&gt;</code>).</td></tr>
+              <tr><td><code>timeout</code></td><td><code>number</code></td><td><code>30_000</code></td><td>Timeout in milliseconds (<code>0</code> disables timeout; respects <code>page.setDefaultTimeout</code>).</td></tr>
+              <tr><td><code>waitForFonts</code></td><td><code>boolean</code></td><td><code>true</code></td><td>Awaits external <code>@font-face</code> fetches before rendering.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="api-reference">
+        <h2>Complete <code>Browser</code> &amp; <code>Page</code> API Reference</h2>
+
+        <h3>Module Exports (<code>@pdfs/lambda-pdf</code>)</h3>
+        <ul>
+          <li><code>pdf(html, options?)</code> → <code>Promise&lt;Uint8Array&gt;</code></li>
+          <li><code>createPDFStream(html, options?)</code> → <code>Promise&lt;ReadableStream&lt;Uint8Array&gt;&gt;</code></li>
+          <li><code>launch(options?)</code> → <code>Promise&lt;Browser&gt;</code></li>
+          <li><code>default</code> (Puppeteer namespace: <code>{ launch, pdf, createPDFStream }</code>)</li>
+          <li><code>Browser</code>, <code>Page</code> classes</li>
+          <li>Constants: <code>PAPER_FORMATS_INCHES</code>, <code>PAPER_FORMATS_PT</code>, <code>PAPER_FORMATS_PX</code></li>
+          <li>Types: <code>PDFOptions</code>, <code>PdfOptions</code>, <code>PDFMargin</code>, <code>PaperFormat</code>, <code>LowerCasePaperFormat</code>, <code>LaunchOptions</code>, <code>Viewport</code>, <code>MediaFeature</code>, <code>CustomFontInput</code>, <code>FrameAddStyleTagOptions</code>, <code>GoToOptions</code>, <code>WaitForOptions</code>, <code>PuppeteerLifeCycleEvent</code></li>
+        </ul>
+
+        <h3><code>Browser</code></h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Member</th><th>Signature / Return</th><th>Notes</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>connected</code></td><td><code>boolean</code> (getter)</td><td><code>true</code> until <code>close()</code> is called.</td></tr>
+              <tr><td><code>newPage()</code></td><td><code>Promise&lt;Page&gt;</code></td><td>Creates a lightweight page inheriting default viewport (<code>800×600</code>) and timeout (<code>30_000</code> ms).</td></tr>
+              <tr><td><code>pages()</code></td><td><code>Promise&lt;Page[]&gt;</code></td><td>Returns all currently open <code>Page</code> instances.</td></tr>
+              <tr><td><code>close()</code></td><td><code>Promise&lt;void&gt;</code></td><td>Closes all open pages and disconnects the browser.</td></tr>
+              <tr><td><code>[Symbol.asyncDispose]()</code></td><td><code>Promise&lt;void&gt;</code></td><td>Supports <code>await using browser = await launch()</code>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3><code>Page</code></h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Member</th><th>Notes</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>setContent(html, options?)</code></td><td>Sets raw HTML markup and extracts <code>&lt;title&gt;</code>; accepts <code>WaitForOptions</code> (<code>timeout</code>, <code>waitUntil</code>, <code>signal</code>).</td></tr>
+              <tr><td><code>goto(url, options?)</code></td><td>Supports <code>about:blank</code>, <code>data:</code>, <code>file://</code>, and <code>http(s)://</code> URLs with timeout/abort handling.</td></tr>
+              <tr><td><code>addStyleTag({ url?, path?, content? })</code></td><td>Injects raw CSS, local stylesheet file, or remote stylesheet URL.</td></tr>
+              <tr><td><code>addFont({ family, data, weight?, italic? })</code></td><td>Registers raw TTF/OTF/WOFF bytes for custom brand or non-Latin typography.</td></tr>
+              <tr><td><code>emulateMediaType(type)</code></td><td>Switches between <code>"print"</code> (default for <code>pdf()</code>) and <code>"screen"</code>.</td></tr>
+              <tr><td><code>emulateMediaFeatures(features)</code></td><td>Sets CSS media feature overrides (<code>MediaFeature[]</code>).</td></tr>
+              <tr><td><code>setViewport(viewport)</code> / <code>viewport()</code></td><td>Gets or sets emulated viewport width/height (default <code>800×600</code>).</td></tr>
+              <tr><td><code>setDefaultTimeout(ms)</code> / <code>getDefaultTimeout()</code></td><td>Configures default page timeout (<code>0</code> disables).</td></tr>
+              <tr><td><code>pdf(options?)</code></td><td>Renders and returns <code>Promise&lt;Uint8Array&gt;</code> (and writes to <code>options.path</code> when set).</td></tr>
+              <tr><td><code>createPDFStream(options?)</code></td><td>Renders and returns <code>Promise&lt;ReadableStream&lt;Uint8Array&gt;&gt;</code>.</td></tr>
+              <tr><td><code>content()</code> / <code>title()</code> / <code>url()</code></td><td>Inspects current document markup, extracted title, and location URL.</td></tr>
+              <tr><td><code>close()</code> / <code>isClosed()</code> / <code>[Symbol.asyncDispose]()</code></td><td>Releases page state and supports <code>await using</code>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="fonts">
+        <h2>Embedded &amp; Custom Fonts</h2>
+        <p>Seven font faces are compiled directly into the WebAssembly binary via <code>include_bytes!</code> in <code>rs_lib/src/fonts.rs</code> — no <code>/usr/share/fonts</code>, fontconfig, or Lambda font layer required:</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Generic CSS Family</th><th>Embedded Typeface</th><th>Included Weights &amp; Styles</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>sans-serif</code></td><td>Open Sans</td><td>Regular (400), Bold (700), Italic (400i), Bold Italic (700i)</td></tr>
+              <tr><td><code>serif</code></td><td>Liberation Serif</td><td>Regular (400), Bold (700)</td></tr>
+              <tr><td><code>monospace</code></td><td>Liberation Mono</td><td>Regular (400)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>Loading Custom Brand or Non-Latin Fonts</h3>
+        <p>Use <code>page.addFont()</code> or standard CSS <code>@font-face</code> rules (<code>data:</code> URIs or remote URLs fetched in TypeScript when <code>waitForFonts: true</code>):</p>
+        <div class="code-card">
+          <div class="code-card-header">
+            <span>custom-font.ts</span>
+            <button class="copy-btn" type="button" data-copy-target="doc-custom-font">Copy</button>
+          </div>
+          <pre><code id="doc-custom-font"><span class="tok-kw">import</span> { launch } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
+<span class="tok-kw">import</span> { readFile } <span class="tok-kw">from</span> <span class="tok-str">"node:fs/promises"</span>;
+
+<span class="tok-kw">const</span> browser = <span class="tok-kw">await</span> <span class="tok-fn">launch</span>();
+<span class="tok-kw">const</span> page = <span class="tok-kw">await</span> browser.<span class="tok-fn">newPage</span>();
+<span class="tok-kw">await</span> page.<span class="tok-fn">addFont</span>({
+  family: <span class="tok-str">"BrandSans"</span>,
+  data: <span class="tok-kw">await</span> <span class="tok-fn">readFile</span>(<span class="tok-str">"./fonts/BrandSans-Regular.ttf"</span>),
+  weight: <span class="tok-num">400</span>,
+  italic: <span class="tok-kw">false</span>,
+});
+<span class="tok-kw">await</span> page.<span class="tok-fn">setContent</span>(<span class="tok-str">'&lt;h1 style="font-family: BrandSans, sans-serif;"&gt;Hello&lt;/h1&gt;'</span>);
+<span class="tok-kw">const</span> bytes = <span class="tok-kw">await</span> page.<span class="tok-fn">pdf</span>({ format: <span class="tok-str">"A4"</span> });
+<span class="tok-kw">await</span> browser.<span class="tok-fn">close</span>();</code></pre>
+        </div>
+      </section>
+
+      <section id="migration-skill">
+        <h2>One-Prompt AI Migration Skill</h2>
+        <p>Copy or link <a href="https://github.com/luisfelipeluis49/lambda-pdf/blob/main/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md" target="_blank" rel="noopener noreferrer"><code>skills/migrate-puppeteer-to-lambda-pdf/SKILL.md</code></a> into your repo's skills directory (for example <code>.claude/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md</code>), then run:</p>
+        <div class="code-card">
+          <div class="code-card-header">
+            <span>Copyable agent prompt</span>
+            <button class="copy-btn" type="button" data-copy-target="doc-skill-prompt">Copy prompt</button>
+          </div>
+          <pre><code id="doc-skill-prompt">Use the migrate-puppeteer-to-lambda-pdf skill to migrate this repo's PDF generation from Puppeteer to @pdfs/lambda-pdf.</code></pre>
+        </div>
+        <p style="margin-top:0.85rem;">The skill systematically audits every <code>puppeteer</code> / <code>@sparticuz/chromium</code> call site, flags client-side JS or non-PDF usage (like <code>page.screenshot()</code>), swaps dependencies cleanly, migrates templates preserving Puppeteer defaults, and verifies output PDFs.</p>
+      </section>
+
+      <section id="security-scope">
+        <h2>Security &amp; Scope</h2>
+        <ul>
+          <li><strong>Strict I/O boundary:</strong> The Rust/Skia Wasm binary is compiled with <code>-sNO_FILESYSTEM=1</code> and has zero direct filesystem or network access. All <code>path</code>, <code>addStyleTag({ path })</code>, <code>file://</code>, and <code>http(s)://</code> fetches run solely inside TypeScript (<code>src/io.ts</code>, <code>src/assets.ts</code>) before passing a self-contained JSON payload into Wasm.</li>
+          <li><strong>Memory safety:</strong> Wasm allocations are strictly freed via <code>_lambda_pdf_dealloc</code> and <code>_lambda_pdf_clear</code> in <code>finally</code> blocks after every render.</li>
+          <li><strong>No client-side JavaScript execution:</strong> <code>@pdfs/lambda-pdf</code> renders HTML &amp; CSS statically with Skia + Taffy. That eliminates untrusted JS execution inside your PDF renderer. For SPAs (React/Vue/Svelte), pre-render HTML server-side (e.g. <code>renderToStaticMarkup</code>) before calling <code>pdf()</code>.</li>
+          <li><strong>CSS limitations (honest scope):</strong> Advanced browser-only visual effects like <code>backdrop-filter</code>, <code>position: sticky</code>, Canvas/WebGL JavaScript charts, or interactive DOM scripts are out of scope. Use static HTML/CSS or inline SVG charts for best results.</li>
+          <li><strong>Private/auth assets:</strong> Inline stylesheets, images, and fonts as <code>&lt;style&gt;</code>, <code>data:</code> URIs, <code>page.addStyleTag({ content })</code>, or <code>page.addFont()</code> when they live behind authentication or VPC boundaries.</li>
+        </ul>
+      </section>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom" style="border-top:0;padding-top:0;">
+        <span>© @pdfs/lambda-pdf · MIT License</span>
+        <span><a href="./index.html" style="color:#cbd5e1;">Home</a> · <a href="./benchmarks.html" style="color:#cbd5e1;">Benchmarks</a> · <a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;">JSR</a> · <a href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;">GitHub</a></span>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

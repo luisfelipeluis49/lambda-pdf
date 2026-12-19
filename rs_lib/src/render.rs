@@ -1,0 +1,1002 @@
+use skia_safe::{
+    pdf, BlurStyle, Canvas, ClipOp, Color, Data, MaskFilter, Paint, PaintStyle, PathEffect, Point,
+    RRect, Rect, SamplingOptions, Shader, TileMode, Vector,
+};
+
+use crate::css::{
+    compute_styles, BorderSide, BorderStyle, ComputedStyle, LinearGradient, ObjectFit, Overflow,
+    PageRule, StyleContext,
+};
+use crate::fonts::FontRegistry;
+use crate::html::{parse_html, DomNode, DomNodeKind};
+use crate::inline::{LaidOutLine, LaidOutRun};
+use crate::layout::{compute_layout, BoxContent, LaidOutBox, StructureEntry};
+use crate::paginate::{compute_page_slices, parse_page_ranges};
+use crate::request::RenderRequest;
+
+const CSS_TO_PDF_SCALE: f32 = 72.0 / 96.0; // 0.75
+
+const DEFAULT_HEADER_TEMPLATE: &str = r#"<div style="font-size:8px;width:100%;display:flex;justify-content:space-between;padding:4px 16px;color:#555555;"><span class="date"></span><span class="title"></span></div>"#;
+const DEFAULT_FOOTER_TEMPLATE: &str = r#"<div style="font-size:8px;width:100%;display:flex;justify-content:space-between;padding:4px 16px;color:#555555;"><span class="url"></span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>"#;
+
+/// Renders an HTML document with Puppeteer-compatible options into a valid PDF byte buffer.
+pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
+    if !req.scale.is_finite() || req.scale < 0.1 || req.scale > 2.0 {
+        return Err(format!(
+            "Invalid scale {}: must be between 0.1 and 2.0",
+            req.scale
+        ));
+    }
+
+    // 1. Parse HTML DOM, title, lang, and embedded <style> sheets.
+    let parsed = parse_html(&req.html);
+
+    let mut all_stylesheets: Vec<String> = parsed.styles;
+    all_stylesheets.extend(req.extra_css.iter().cloned());
+
+    // 2. Compute CSS styles (including @media, @page, @font-face).
+    let style_ctx = StyleContext {
+        media_type: req.media_type.clone(),
+        media_features: req.media_features.clone(),
+        viewport_width_px: req.viewport_width_px.max(1.0),
+        viewport_height_px: req.viewport_height_px.max(1.0),
+    };
+    let styled = compute_styles(&parsed.body, &all_stylesheets, &style_ctx);
+
+    // 3. Resolve page size & margins (honoring `preferCSSPageSize` + `@page`).
+    let (page_w_px, page_h_px, margin_top, margin_right, margin_bottom, margin_left) =
+        resolve_page_geometry(req, &styled.page_rule);
+
+    if page_w_px < 1.0 || page_h_px < 1.0 {
+        return Err("Resolved page dimensions must be positive".to_string());
+    }
+
+    let content_w_px = (page_w_px - margin_left - margin_right).max(1.0);
+    let content_h_px = (page_h_px - margin_top - margin_bottom).max(1.0);
+
+    // Effective layout width/height in document CSS px after applying Puppeteer `scale`.
+    let layout_w_px = (content_w_px / req.scale).max(1.0);
+    let page_doc_h_px = (content_h_px / req.scale).max(1.0);
+
+    // 4. Initialize font registry (embedded Sans/Serif/Mono + @font-face + customFonts).
+    let mut fonts = FontRegistry::new();
+    for ff in &styled.font_faces {
+        if let Some(b64) = &ff.data_base64 {
+            fonts.register_base64(&ff.family, ff.weight, ff.italic, b64);
+        }
+    }
+    fonts.register_payloads(&req.custom_fonts);
+
+    // 5. Compute full document layout via Taffy + Inline IFC + Table engine.
+    let layout_out = compute_layout(
+        &styled.root,
+        layout_w_px,
+        &fonts,
+        &req.images,
+        &parsed.lang,
+    );
+
+    // 6. Paginate into clean page slices (never slicing text lines or table rows).
+    let slices = compute_page_slices(
+        layout_out.total_height,
+        page_doc_h_px,
+        &layout_out.break_candidates,
+        &layout_out.table_headers,
+    );
+    let total_pages = slices.len();
+    let selected_indices = parse_page_ranges(&req.page_ranges, total_pages)?;
+
+    // 7. Build Skia PDF metadata (including Tagged PDF structure tree & Document Outline).
+    let mut metadata = pdf::Metadata::default();
+    if !parsed.title.is_empty() {
+        metadata.title = parsed.title.clone();
+    }
+    if !parsed.lang.is_empty() {
+        metadata.lang = parsed.lang.clone();
+    }
+    metadata.creator = "lambda-pdf".to_string();
+    metadata.raster_dpi = Some(150.0);
+    metadata.compression_level = pdf::CompressionLevel::HighButSlow;
+
+    let want_structure = req.tagged || req.outline;
+    if want_structure {
+        let root_struct = build_skia_structure_tree(&layout_out.structure_root);
+        metadata.structure_element_tree_root = Some(root_struct);
+    }
+    if req.outline {
+        metadata.outline = pdf::Outline::StructureElements;
+    }
+
+    // 8. Stream PDF pages into memory buffer via `skia_safe::pdf::new_document`.
+    let mut buffer: Vec<u8> = Vec::with_capacity(32 * 1024);
+    let mut document = pdf::new_document(&mut buffer, Some(&metadata));
+
+    let page_w_pt = page_w_px * CSS_TO_PDF_SCALE;
+    let page_h_pt = page_h_px * CSS_TO_PDF_SCALE;
+
+    // Resolve effective `<body>` / page background if `printBackground` is enabled.
+    let body_bg = layout_out.root.style.background_color;
+
+    for page_idx in selected_indices {
+        let slice = &slices[page_idx];
+        let mut page = document.begin_page((page_w_pt, page_h_pt), None);
+        let canvas = page.canvas();
+
+        // Apply global 72/96 DPI fix so all coordinates stay in CSS px.
+        canvas.scale((CSS_TO_PDF_SCALE, CSS_TO_PDF_SCALE));
+
+        // Base white page background unless `omitBackground: true`.
+        if !req.omit_background {
+            if want_structure {
+                pdf::set_node_id(canvas, pdf::node_id::BACKGROUND_ARTIFACT);
+            }
+            let mut bg_paint = Paint::default();
+            bg_paint.set_color(Color::WHITE);
+            canvas.draw_rect(Rect::from_xywh(0.0, 0.0, page_w_px, page_h_px), &bg_paint);
+        }
+
+        // Fill body background across the page area when `printBackground: true` (or exact).
+        if let Some(bg) = body_bg {
+            if req.print_background || layout_out.root.style.print_color_adjust_exact {
+                if want_structure {
+                    pdf::set_node_id(canvas, pdf::node_id::BACKGROUND_ARTIFACT);
+                }
+                let mut p = Paint::default();
+                p.set_color(bg);
+                canvas.draw_rect(Rect::from_xywh(0.0, 0.0, page_w_px, page_h_px), &p);
+            }
+        }
+
+        // Paint main paginated content clipped to the margin content box.
+        canvas.save();
+        canvas.clip_rect(
+            Rect::from_xywh(margin_left, margin_top, content_w_px, content_h_px),
+            ClipOp::Intersect,
+            false,
+        );
+        canvas.translate((margin_left, margin_top));
+        canvas.scale((req.scale, req.scale));
+
+        let mut content_y_offset = 0.0f32;
+
+        // If this is a table continuation page with a repeatable `<thead>`, render it at top!
+        if let Some(rh) = &slice.repeat_header {
+            if let Some(thead_box) = find_table_header_box(&layout_out.root, rh.table_id) {
+                canvas.save();
+                canvas.clip_rect(
+                    Rect::from_xywh(0.0, 0.0, layout_w_px, rh.thead_height),
+                    ClipOp::Intersect,
+                    false,
+                );
+                canvas.translate((0.0, -rh.thead_top));
+                let paint_ctx = PaintContext {
+                    fonts: &fonts,
+                    print_background: req.print_background,
+                    tagged: want_structure,
+                    slice_top: rh.thead_top,
+                    slice_bottom: rh.thead_top + rh.thead_height,
+                };
+                paint_box(canvas, thead_box, &paint_ctx, false);
+                canvas.restore();
+                content_y_offset = rh.thead_height;
+            }
+        }
+
+        // Clip and paint the page's document slice `[slice.doc_y_start, slice.doc_y_end]`.
+        let slice_h = (slice.doc_y_end - slice.doc_y_start).max(0.0);
+        canvas.save();
+        canvas.clip_rect(
+            Rect::from_xywh(0.0, content_y_offset, layout_w_px, slice_h + 0.5),
+            ClipOp::Intersect,
+            false,
+        );
+        canvas.translate((0.0, content_y_offset - slice.doc_y_start));
+
+        let paint_ctx = PaintContext {
+            fonts: &fonts,
+            print_background: req.print_background,
+            tagged: want_structure,
+            slice_top: slice.doc_y_start,
+            slice_bottom: slice.doc_y_end,
+        };
+        paint_box(canvas, &layout_out.root, &paint_ctx, true);
+        canvas.restore();
+        canvas.restore();
+
+        // Render Header & Footer templates in top/bottom margin bands (unscaled by `req.scale`).
+        if req.display_header_footer {
+            let page_num_str = (page_idx + 1).to_string();
+            let total_pages_str = total_pages.to_string();
+            let tpl_vars = HeaderFooterVars {
+                date: &req.date_str,
+                title: &parsed.title,
+                url: &req.url,
+                page_number: &page_num_str,
+                total_pages: &total_pages_str,
+            };
+
+            let header_html = if req.header_template.trim().is_empty() {
+                DEFAULT_HEADER_TEMPLATE
+            } else {
+                &req.header_template
+            };
+            let footer_html = if req.footer_template.trim().is_empty() {
+                DEFAULT_FOOTER_TEMPLATE
+            } else {
+                &req.footer_template
+            };
+
+            let header_band_h = margin_top.max(24.0);
+            if want_structure {
+                pdf::set_node_id(canvas, pdf::node_id::PAGINATION_HEADER_ARTIFACT);
+            }
+            render_margin_template(
+                canvas,
+                header_html,
+                &tpl_vars,
+                0.0,
+                0.0,
+                page_w_px,
+                header_band_h,
+                &fonts,
+                &req.images,
+                req.print_background,
+            );
+
+            let footer_band_h = margin_bottom.max(24.0);
+            let footer_y = (page_h_px - footer_band_h).max(0.0);
+            if want_structure {
+                pdf::set_node_id(canvas, pdf::node_id::PAGINATION_FOOTER_ARTIFACT);
+            }
+            render_margin_template(
+                canvas,
+                footer_html,
+                &tpl_vars,
+                0.0,
+                footer_y,
+                page_w_px,
+                footer_band_h,
+                &fonts,
+                &req.images,
+                req.print_background,
+            );
+        }
+
+        if want_structure {
+            pdf::set_node_id(canvas, pdf::node_id::NOTHING);
+        }
+        document = page.end_page();
+    }
+
+    document.close();
+    Ok(buffer)
+}
+
+fn resolve_page_geometry(
+    req: &RenderRequest,
+    page_rule: &PageRule,
+) -> (f32, f32, f32, f32, f32, f32) {
+    let mut w = req.width_px;
+    let mut h = req.height_px;
+
+    if req.prefer_css_page_size {
+        if let (Some(pw), Some(ph)) = (page_rule.width_px, page_rule.height_px) {
+            w = pw;
+            h = ph;
+        }
+        if let Some(css_landscape) = page_rule.landscape {
+            let currently_landscape = w > h;
+            if css_landscape != currently_landscape {
+                std::mem::swap(&mut w, &mut h);
+            }
+        }
+    }
+
+    let mt = if req.prefer_css_page_size {
+        page_rule.margin_top.unwrap_or(req.margin_top_px)
+    } else {
+        req.margin_top_px
+    };
+    let mr = if req.prefer_css_page_size {
+        page_rule.margin_right.unwrap_or(req.margin_right_px)
+    } else {
+        req.margin_right_px
+    };
+    let mb = if req.prefer_css_page_size {
+        page_rule.margin_bottom.unwrap_or(req.margin_bottom_px)
+    } else {
+        req.margin_bottom_px
+    };
+    let ml = if req.prefer_css_page_size {
+        page_rule.margin_left.unwrap_or(req.margin_left_px)
+    } else {
+        req.margin_left_px
+    };
+
+    (w, h, mt.max(0.0), mr.max(0.0), mb.max(0.0), ml.max(0.0))
+}
+
+fn build_skia_structure_tree(entry: &StructureEntry) -> pdf::StructureElementNode {
+    let mut node = pdf::StructureElementNode::new(&entry.pdf_type);
+    node.set_node_id(entry.node_id);
+    if let Some(alt) = &entry.alt {
+        if !alt.is_empty() {
+            node.set_alt(alt);
+        }
+    }
+    if let Some(lang) = &entry.lang {
+        if !lang.is_empty() {
+            node.set_lang(lang);
+        }
+    }
+    for child in &entry.children {
+        // IMPORTANT: Use `append_child` (never `set_child_vector` which has ownership bugs).
+        node.append_child(build_skia_structure_tree(child));
+    }
+    node
+}
+
+fn find_table_header_box<'a>(b: &'a LaidOutBox, table_id: usize) -> Option<&'a LaidOutBox> {
+    if b.table_header_id == Some(table_id) {
+        return Some(b);
+    }
+    for ch in &b.children {
+        if let Some(found) = find_table_header_box(ch, table_id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+struct PaintContext<'a> {
+    fonts: &'a FontRegistry,
+    print_background: bool,
+    tagged: bool,
+    slice_top: f32,
+    slice_bottom: f32,
+}
+
+fn paint_box(canvas: &Canvas, b: &LaidOutBox, ctx: &PaintContext<'_>, is_root: bool) {
+    // Quick vertical culling for boxes completely outside the current page slice
+    // (skip culling if box has overflow visible children that could extend beyond).
+    if b.style.overflow != Overflow::Visible
+        && (b.y + b.height < ctx.slice_top - 4.0 || b.y > ctx.slice_bottom + 4.0)
+    {
+        return;
+    }
+
+    if b.style.visibility_hidden || b.style.opacity <= 0.001 {
+        return;
+    }
+
+    let need_layer = b.style.opacity < 0.999;
+    let need_transform = b.style.transform.is_some();
+    let need_clip = b.style.overflow != Overflow::Visible;
+
+    if need_layer {
+        canvas.save_layer_alpha_f(None, b.style.opacity);
+    } else if need_transform || need_clip {
+        canvas.save();
+    }
+
+    if let Some(t) = &b.style.transform {
+        let cx = b.x + b.width * 0.5;
+        let cy = b.y + b.height * 0.5;
+        canvas.translate((cx + t.translate_x, cy + t.translate_y));
+        if t.rotate_deg.abs() > 0.001 {
+            canvas.rotate(t.rotate_deg, None);
+        }
+        if (t.scale_x - 1.0).abs() > 0.001 || (t.scale_y - 1.0).abs() > 0.001 {
+            canvas.scale((t.scale_x, t.scale_y));
+        }
+        canvas.translate((-cx, -cy));
+    }
+
+    // Named anchor destination for `#id` internal links.
+    if let Some(anchor) = &b.anchor_id {
+        if !anchor.is_empty() && b.y >= ctx.slice_top - 1.0 && b.y <= ctx.slice_bottom + 1.0 {
+            let mut cstr = anchor.as_bytes().to_vec();
+            cstr.push(0);
+            canvas.annotate_named_destination(Point::new(b.x, b.y), &Data::new_copy(&cstr));
+        }
+    }
+
+    if ctx.tagged {
+        if let Some(sid) = b.struct_node_id {
+            pdf::set_node_id(canvas, sid);
+        }
+    }
+
+    let rect = Rect::from_xywh(b.x, b.y, b.width, b.height);
+    let rrect = make_rrect(rect, b.style.border_radius);
+    let has_radius = b.style.border_radius.iter().any(|&r| r > 0.1);
+
+    let allow_bg = ctx.print_background || b.style.print_color_adjust_exact;
+
+    // 1. Outset box-shadows (painted behind background, clipped outside the element's own border-box per CSS spec).
+    if allow_bg && !b.style.box_shadows.is_empty() && b.width > 0.0 && b.height > 0.0 {
+        canvas.save();
+        if has_radius {
+            canvas.clip_rrect(rrect, ClipOp::Difference, true);
+        } else {
+            canvas.clip_rect(rect, ClipOp::Difference, false);
+        }
+        for sh in &b.style.box_shadows {
+            if sh.inset {
+                continue;
+            }
+            let srect = Rect::from_xywh(
+                b.x + sh.offset_x - sh.spread,
+                b.y + sh.offset_y - sh.spread,
+                (b.width + sh.spread * 2.0).max(0.0),
+                (b.height + sh.spread * 2.0).max(0.0),
+            );
+            let mut spaint = Paint::default();
+            spaint.set_anti_alias(true);
+            spaint.set_color(sh.color);
+            if sh.blur > 0.1 {
+                let sigma = sh.blur * 0.5;
+                if let Some(mf) = MaskFilter::blur(BlurStyle::Normal, sigma, true) {
+                    spaint.set_mask_filter(mf);
+                }
+            }
+            if has_radius {
+                let sr = make_rrect(srect, b.style.border_radius);
+                canvas.draw_rrect(sr, &spaint);
+            } else {
+                canvas.draw_rect(srect, &spaint);
+            }
+        }
+        canvas.restore();
+    }
+
+    // 2. Background color & linear gradient (skip root <body> since already painted full-page).
+    if !is_root && allow_bg && b.width > 0.0 && b.height > 0.0 {
+        if let Some(bg) = b.style.background_color {
+            if bg.a() > 0 {
+                let mut paint = Paint::default();
+                paint.set_anti_alias(true);
+                paint.set_color(bg);
+                if has_radius {
+                    canvas.draw_rrect(rrect, &paint);
+                } else {
+                    canvas.draw_rect(rect, &paint);
+                }
+            }
+        }
+        if let Some(grad) = &b.style.background_gradient {
+            if let Some(shader) = build_linear_gradient_shader(grad, rect) {
+                let mut paint = Paint::default();
+                paint.set_anti_alias(true);
+                paint.set_shader(shader);
+                if has_radius {
+                    canvas.draw_rrect(rrect, &paint);
+                } else {
+                    canvas.draw_rect(rect, &paint);
+                }
+            }
+        }
+    }
+
+    // 3. Borders.
+    draw_borders(canvas, rect, rrect, has_radius, &b.style);
+
+    // 4. Block-level `<a href="...">` annotation.
+    if let Some(href) = &b.href {
+        if b.tag == "a" && b.width > 0.0 && b.height > 0.0 {
+            emit_link_annotation(canvas, rect, href);
+        }
+    }
+
+    // 5. Clipping if `overflow: hidden` / `clip`.
+    if need_clip {
+        if has_radius {
+            canvas.clip_rrect(rrect, ClipOp::Intersect, true);
+        } else {
+            canvas.clip_rect(rect, ClipOp::Intersect, false);
+        }
+    }
+
+    // 6. List marker (`<li>`).
+    if let Some(marker) = &b.list_marker {
+        let marker_y = match &b.content {
+            BoxContent::InlineText(il) if !il.lines.is_empty() => {
+                b.content_y + il.lines[0].y + il.lines[0].baseline
+            }
+            _ => b.content_y + b.style.font_size * 0.85,
+        };
+        if marker_y >= ctx.slice_top - b.style.font_size && marker_y <= ctx.slice_bottom + b.style.font_size {
+            let resolved = ctx.fonts.resolve(
+                &b.style.font_family,
+                b.style.font_size,
+                b.style.font_weight,
+                false,
+            );
+            let (mw, _) = resolved.font.measure_str(marker, None);
+            let mut mp = Paint::default();
+            mp.set_anti_alias(true);
+            mp.set_color(b.style.color);
+            canvas.draw_str(
+                marker,
+                Point::new(b.x - mw - 6.0, marker_y),
+                &resolved.font,
+                &mp,
+            );
+        }
+    }
+
+    // 7. Box leaf content (inline text, image, horizontal rule).
+    match &b.content {
+        BoxContent::InlineText(inline_layout) => {
+            for line in &inline_layout.lines {
+                let line_top = b.content_y + line.y;
+                let line_bottom = line_top + line.height;
+                if line_bottom < ctx.slice_top - 0.5 || line_top > ctx.slice_bottom + 0.5 {
+                    continue;
+                }
+                paint_inline_line(canvas, b.content_x, line_top, line, ctx);
+            }
+        }
+        BoxContent::Image(decoded) => {
+            if b.content_width > 0.0 && b.content_height > 0.0 {
+                let dst = compute_object_fit_rect(
+                    b.content_x,
+                    b.content_y,
+                    b.content_width,
+                    b.content_height,
+                    decoded.natural_width,
+                    decoded.natural_height,
+                    b.style.object_fit,
+                );
+                let mut paint = Paint::default();
+                paint.set_anti_alias(true);
+                canvas.save();
+                let clip_r = Rect::from_xywh(
+                    b.content_x,
+                    b.content_y,
+                    b.content_width,
+                    b.content_height,
+                );
+                if has_radius {
+                    canvas.clip_rrect(make_rrect(clip_r, b.style.border_radius), ClipOp::Intersect, true);
+                } else {
+                    canvas.clip_rect(clip_r, ClipOp::Intersect, false);
+                }
+                canvas.draw_image_rect_with_sampling_options(
+                    &decoded.image,
+                    None,
+                    dst,
+                    SamplingOptions::default(),
+                    &paint,
+                );
+                canvas.restore();
+            }
+        }
+        BoxContent::Hr => {
+            let mut paint = Paint::default();
+            paint.set_color(if b.style.border_top.width > 0.0 {
+                b.style.border_top.color
+            } else {
+                Color::from_rgb(204, 204, 204)
+            });
+            paint.set_stroke_width(b.height.max(1.0));
+            let y = b.y + b.height * 0.5;
+            canvas.draw_line(Point::new(b.x, y), Point::new(b.x + b.width, y), &paint);
+        }
+        BoxContent::Container => {}
+    }
+
+    // 8. Paint children sorted by CSS `z-index` (stable sort preserves DOM order).
+    if !b.children.is_empty() {
+        let mut order: Vec<usize> = (0..b.children.len()).collect();
+        order.sort_by_key(|&i| b.children[i].style.z_index);
+        for idx in order {
+            paint_box(canvas, &b.children[idx], ctx, false);
+        }
+    }
+
+    if need_layer || need_transform || need_clip {
+        canvas.restore();
+    }
+}
+
+fn paint_inline_line(
+    canvas: &Canvas,
+    origin_x: f32,
+    line_top: f32,
+    line: &LaidOutLine,
+    ctx: &PaintContext<'_>,
+) {
+    let baseline_y = line_top + line.baseline;
+    for run in &line.runs {
+        paint_inline_run(canvas, origin_x, baseline_y, line.height, run, ctx);
+    }
+}
+
+fn paint_inline_run(
+    canvas: &Canvas,
+    origin_x: f32,
+    baseline_y: f32,
+    line_height: f32,
+    run: &LaidOutRun,
+    ctx: &PaintContext<'_>,
+) {
+    if run.text.is_empty() {
+        return;
+    }
+    let rx = origin_x + run.x;
+
+    if ctx.tagged {
+        if let Some(sid) = run.struct_node_id {
+            pdf::set_node_id(canvas, sid);
+        }
+    }
+
+    // Optional inline highlight/background (e.g. `<mark>`, `<code>`).
+    let allow_bg = ctx.print_background || run.style.print_color_adjust_exact;
+    if allow_bg {
+        if let Some(bg) = run.inline_bg {
+            if bg.a() > 0 {
+                let bg_rect = Rect::from_xywh(
+                    rx,
+                    baseline_y - run.ascent - run.inline_pad.top,
+                    run.width,
+                    run.ascent + run.descent + run.inline_pad.top + run.inline_pad.bottom,
+                );
+                let mut bp = Paint::default();
+                bp.set_anti_alias(true);
+                bp.set_color(bg);
+                if run.inline_radius > 0.1 {
+                    let rr = RRect::new_rect_xy(bg_rect, run.inline_radius, run.inline_radius);
+                    canvas.draw_rrect(rr, &bp);
+                } else {
+                    canvas.draw_rect(bg_rect, &bp);
+                }
+            }
+        }
+    }
+
+    let resolved = ctx.fonts.resolve(
+        &run.style.font_family,
+        run.style.font_size,
+        run.style.font_weight,
+        run.style.font_italic,
+    );
+
+    let mut text_paint = Paint::default();
+    text_paint.set_anti_alias(true);
+    text_paint.set_color(run.style.color);
+
+    let draw_x = rx + run.inline_pad.left;
+    let draw_y = match run.style.vertical_align {
+        crate::css::VerticalAlign::Super => baseline_y - run.style.font_size * 0.35,
+        crate::css::VerticalAlign::Sub => baseline_y + run.style.font_size * 0.2,
+        _ => baseline_y,
+    };
+
+    if run.style.letter_spacing.abs() > 0.001 || run.style.word_spacing.abs() > 0.001 {
+        let mut cx = draw_x;
+        let mut char_buf = [0u8; 4];
+        for ch in run.text.chars() {
+            let s: &str = ch.encode_utf8(&mut char_buf);
+            canvas.draw_str(s, Point::new(cx, draw_y), &resolved.font, &text_paint);
+            let (adv, _) = resolved.font.measure_str(s, None);
+            cx += adv + run.style.letter_spacing;
+            if ch == ' ' {
+                cx += run.style.word_spacing;
+            }
+        }
+    } else {
+        canvas.draw_str(&run.text, Point::new(draw_x, draw_y), &resolved.font, &text_paint);
+    }
+
+    // Text decorations (underline / line-through).
+    let stroke_w = (run.style.font_size * 0.075).max(0.75);
+    if run.style.text_underline {
+        let mut lp = Paint::default();
+        lp.set_anti_alias(true);
+        lp.set_color(run.style.color);
+        lp.set_stroke_width(stroke_w);
+        let uy = draw_y + run.descent * 0.35;
+        canvas.draw_line(Point::new(rx, uy), Point::new(rx + run.width, uy), &lp);
+    }
+    if run.style.text_line_through {
+        let mut lp = Paint::default();
+        lp.set_anti_alias(true);
+        lp.set_color(run.style.color);
+        lp.set_stroke_width(stroke_w);
+        let sy = draw_y - run.ascent * 0.35;
+        canvas.draw_line(Point::new(rx, sy), Point::new(rx + run.width, sy), &lp);
+    }
+
+    // Hyperlink PDF annotations (`<a href="https://...">` and `<a href="#id">`).
+    if let Some(href) = &run.href {
+        let link_rect = Rect::from_xywh(
+            rx,
+            baseline_y - run.ascent,
+            run.width,
+            (run.ascent + run.descent).max(line_height * 0.8),
+        );
+        emit_link_annotation(canvas, link_rect, href);
+    }
+}
+
+fn emit_link_annotation(canvas: &Canvas, rect: Rect, href: &str) {
+    let trimmed = href.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if let Some(dest) = trimmed.strip_prefix('#') {
+        if !dest.is_empty() {
+            let mut cstr = dest.as_bytes().to_vec();
+            cstr.push(0);
+            canvas.annotate_link_to_destination(rect, &Data::new_copy(&cstr));
+        }
+    } else {
+        let mut cstr = trimmed.as_bytes().to_vec();
+        cstr.push(0);
+        canvas.annotate_rect_with_url(rect, &Data::new_copy(&cstr));
+    }
+}
+
+fn make_rrect(rect: Rect, radii: [f32; 4]) -> RRect {
+    let max_r = (rect.width().min(rect.height()) * 0.5).max(0.0);
+    let r = [
+        Vector::new(radii[0].min(max_r), radii[0].min(max_r)),
+        Vector::new(radii[1].min(max_r), radii[1].min(max_r)),
+        Vector::new(radii[2].min(max_r), radii[2].min(max_r)),
+        Vector::new(radii[3].min(max_r), radii[3].min(max_r)),
+    ];
+    RRect::new_rect_radii(rect, &r)
+}
+
+fn draw_borders(
+    canvas: &Canvas,
+    rect: Rect,
+    rrect: RRect,
+    has_radius: bool,
+    style: &ComputedStyle,
+) {
+    let sides = [
+        style.border_top,
+        style.border_right,
+        style.border_bottom,
+        style.border_left,
+    ];
+    let any_border = sides
+        .iter()
+        .any(|s| s.width > 0.0 && s.style != BorderStyle::None && s.color.a() > 0);
+    if !any_border {
+        return;
+    }
+
+    // Fast path: uniform border across all 4 sides (supports border-radius cleanly!).
+    let uniform = sides[0].width == sides[1].width
+        && sides[1].width == sides[2].width
+        && sides[2].width == sides[3].width
+        && sides[0].color == sides[1].color
+        && sides[1].color == sides[2].color
+        && sides[2].color == sides[3].color
+        && sides[0].style == sides[1].style
+        && sides[1].style == sides[2].style
+        && sides[2].style == sides[3].style;
+
+    if uniform {
+        let s = sides[0];
+        let inset = s.width * 0.5;
+        let inner = Rect::from_xywh(
+            rect.left + inset,
+            rect.top + inset,
+            (rect.width() - s.width).max(0.0),
+            (rect.height() - s.width).max(0.0),
+        );
+        let paint = make_border_paint(s);
+        if has_radius {
+            let rr = make_rrect(inner, style.border_radius);
+            canvas.draw_rrect(rr, &paint);
+        } else {
+            canvas.draw_rect(inner, &paint);
+        }
+        let _ = rrect;
+        return;
+    }
+
+    // Individual side borders.
+    draw_border_line(
+        canvas,
+        style.border_top,
+        Point::new(rect.left, rect.top + style.border_top.width * 0.5),
+        Point::new(rect.right, rect.top + style.border_top.width * 0.5),
+    );
+    draw_border_line(
+        canvas,
+        style.border_right,
+        Point::new(rect.right - style.border_right.width * 0.5, rect.top),
+        Point::new(rect.right - style.border_right.width * 0.5, rect.bottom),
+    );
+    draw_border_line(
+        canvas,
+        style.border_bottom,
+        Point::new(rect.left, rect.bottom - style.border_bottom.width * 0.5),
+        Point::new(rect.right, rect.bottom - style.border_bottom.width * 0.5),
+    );
+    draw_border_line(
+        canvas,
+        style.border_left,
+        Point::new(rect.left + style.border_left.width * 0.5, rect.top),
+        Point::new(rect.left + style.border_left.width * 0.5, rect.bottom),
+    );
+}
+
+fn make_border_paint(side: BorderSide) -> Paint {
+    let mut paint = Paint::default();
+    paint.set_anti_alias(true);
+    paint.set_style(PaintStyle::Stroke);
+    paint.set_color(side.color);
+    paint.set_stroke_width(side.width);
+    match side.style {
+        BorderStyle::Dashed => {
+            let dash = (side.width * 3.0).max(4.0);
+            if let Some(pe) = PathEffect::dash(&[dash, dash * 0.75], 0.0) {
+                paint.set_path_effect(pe);
+            }
+        }
+        BorderStyle::Dotted => {
+            let dot = side.width.max(1.5);
+            if let Some(pe) = PathEffect::dash(&[dot, dot * 1.5], 0.0) {
+                paint.set_path_effect(pe);
+            }
+        }
+        _ => {}
+    }
+    paint
+}
+
+fn draw_border_line(canvas: &Canvas, side: BorderSide, p0: Point, p1: Point) {
+    if side.width <= 0.0 || side.style == BorderStyle::None || side.color.a() == 0 {
+        return;
+    }
+    let paint = make_border_paint(side);
+    canvas.draw_line(p0, p1, &paint);
+}
+
+fn build_linear_gradient_shader(grad: &LinearGradient, rect: Rect) -> Option<Shader> {
+    if grad.stops.len() < 2 {
+        return None;
+    }
+    // CSS angle: 0deg = bottom->top, 90deg = left->right, 180deg = top->bottom.
+    let rad = (grad.angle_deg - 90.0).to_radians();
+    let dx = rad.cos();
+    let dy = rad.sin();
+    let cx = rect.left + rect.width() * 0.5;
+    let cy = rect.top + rect.height() * 0.5;
+    let half_len = (rect.width() * dx.abs() + rect.height() * dy.abs()) * 0.5;
+    let p0 = Point::new(cx - dx * half_len, cy - dy * half_len);
+    let p1 = Point::new(cx + dx * half_len, cy + dy * half_len);
+
+    let colors: Vec<Color> = grad.stops.iter().map(|s| s.color).collect();
+    let n = grad.stops.len();
+    let mut positions: Vec<f32> = Vec::with_capacity(n);
+    for (i, s) in grad.stops.iter().enumerate() {
+        let pos = s
+            .position
+            .unwrap_or_else(|| if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 });
+        positions.push(pos.clamp(0.0, 1.0));
+    }
+
+    Shader::linear_gradient(
+        (p0, p1),
+        colors.as_slice(),
+        Some(positions.as_slice()),
+        TileMode::Clamp,
+        None,
+        None,
+    )
+}
+
+fn compute_object_fit_rect(
+    x: f32,
+    y: f32,
+    box_w: f32,
+    box_h: f32,
+    nat_w: f32,
+    nat_h: f32,
+    fit: ObjectFit,
+) -> Rect {
+    if nat_w <= 0.0 || nat_h <= 0.0 || fit == ObjectFit::Fill {
+        return Rect::from_xywh(x, y, box_w, box_h);
+    }
+    let scale = match fit {
+        ObjectFit::Contain => (box_w / nat_w).min(box_h / nat_h),
+        ObjectFit::Cover => (box_w / nat_w).max(box_h / nat_h),
+        ObjectFit::Fill => 1.0,
+    };
+    let w = nat_w * scale;
+    let h = nat_h * scale;
+    Rect::from_xywh(x + (box_w - w) * 0.5, y + (box_h - h) * 0.5, w, h)
+}
+
+struct HeaderFooterVars<'a> {
+    date: &'a str,
+    title: &'a str,
+    url: &'a str,
+    page_number: &'a str,
+    total_pages: &'a str,
+}
+
+fn inject_template_vars(node: &mut DomNode, vars: &HeaderFooterVars<'_>) {
+    if let DomNodeKind::Element(el) = &node.kind {
+        let replacement = if el.has_class("pageNumber") {
+            Some(vars.page_number)
+        } else if el.has_class("totalPages") {
+            Some(vars.total_pages)
+        } else if el.has_class("title") {
+            Some(vars.title)
+        } else if el.has_class("url") {
+            Some(vars.url)
+        } else if el.has_class("date") {
+            Some(vars.date)
+        } else {
+            None
+        };
+        if let Some(val) = replacement {
+            node.children = vec![DomNode {
+                kind: DomNodeKind::Text(val.to_string()),
+                children: Vec::new(),
+            }];
+            return;
+        }
+    }
+    for ch in &mut node.children {
+        inject_template_vars(ch, vars);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_margin_template(
+    canvas: &Canvas,
+    template_html: &str,
+    vars: &HeaderFooterVars<'_>,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    fonts: &FontRegistry,
+    images: &std::collections::HashMap<String, String>,
+    print_background: bool,
+) {
+    let mut parsed = parse_html(template_html);
+    inject_template_vars(&mut parsed.body, vars);
+
+    // Chromium print header/footer templates default to ~10px sans-serif and border-box sizing.
+    let mut sheets = vec![
+        "* { box-sizing: border-box; } body { margin: 0; padding: 0; font-size: 10px; line-height: 1.2; color: #000000; }"
+            .to_string(),
+    ];
+    sheets.extend(parsed.styles);
+
+    let ctx = StyleContext {
+        media_type: "print".to_string(),
+        media_features: Vec::new(),
+        viewport_width_px: width,
+        viewport_height_px: height,
+    };
+    let styled = compute_styles(&parsed.body, &sheets, &ctx);
+    let layout_out = compute_layout(&styled.root, width, fonts, images, "");
+
+    canvas.save();
+    canvas.clip_rect(Rect::from_xywh(x, y, width, height), ClipOp::Intersect, false);
+    // Vertically center the template inside its margin band if shorter than the band.
+    let v_offset = ((height - layout_out.total_height) * 0.5).max(0.0);
+    canvas.translate((x, y + v_offset));
+
+    let paint_ctx = PaintContext {
+        fonts,
+        print_background,
+        tagged: false,
+        slice_top: 0.0,
+        slice_bottom: height,
+    };
+    paint_box(canvas, &layout_out.root, &paint_ctx, true);
+    canvas.restore();
+}

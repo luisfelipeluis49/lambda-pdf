@@ -1,10 +1,43 @@
 {
-  "name": "@aprova/lambda-pdf",
+  "name": "@pdfs/lambda-pdf",
   "version": "0.1.0",
   "license": "MIT",
-  "exports": "./mod.ts",
+  "exports": {
+    ".": "./mod.ts"
+  },
+  "publish": {
+    "include": [
+      "mod.ts",
+      "src/**/*.ts",
+      "_wasm/lambda_pdf_wasm.mjs",
+      "_wasm/lambda_pdf_wasm.d.ts",
+      "README.md",
+      "LICENSE"
+    ],
+    "exclude": [
+      "rs_lib/**",
+      "target/**",
+      "assets/**",
+      "tests/**",
+      "tools/**",
+      "context/**",
+      "skills/**",
+      "migrations/**",
+      "benchmarks/**",
+      "docs/**",
+      ".github/**",
+      "REVIEW.md",
+      "AGENTS.md"
+    ]
+  },
   "tasks": {
-    "build": "deno run -A ./tools/wasmbuild-emscripten/main.ts --inline",
-    "test": "deno test -A"
+    "build": "deno run -A ./tools/build_wasm.ts",
+    "build:debug": "deno run -A ./tools/build_wasm.ts --debug",
+    "test": "deno test -A tests/",
+    "test:rust": "cargo test --manifest-path rs_lib/Cargo.toml",
+    "bench": "deno run -A ./benchmarks/mod.ts",
+    "verify:docs": "deno run -A ./tools/verify_docs_data.ts",
+    "check": "deno fmt --check mod.ts src/ tests/ tools/build_wasm.ts && deno lint mod.ts src/ tests/ tools/build_wasm.ts && deno check mod.ts",
+    "publish:check": "deno publish --dry-run --allow-dirty"
   }
 }

@@ -1,0 +1,1141 @@
+use tl::{Node, Parser, ParserOptions};
+
+const MAX_DOM_DEPTH: usize = 512;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DomNodeKind {
+    Element(ElementData),
+    Text(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ElementData {
+    pub tag: String,
+    pub id: Option<String>,
+    pub classes: Vec<String>,
+    pub attrs: Vec<(String, String)>,
+}
+
+impl ElementData {
+    pub fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    pub fn has_class(&self, cls: &str) -> bool {
+        self.classes.iter().any(|c| c == cls)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DomNode {
+    pub kind: DomNodeKind,
+    pub children: Vec<DomNode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedDocument {
+    pub title: String,
+    pub lang: String,
+    pub styles: Vec<String>,
+    pub body: DomNode,
+}
+
+#[derive(Default)]
+struct PreprocessedHtml {
+    html: String,
+    styles: Vec<String>,
+    titles: Vec<String>,
+}
+
+struct BuildState {
+    styles: Vec<String>,
+    lang: String,
+    title: String,
+    extracted_styles: Vec<String>,
+    extracted_titles: Vec<String>,
+}
+
+pub fn parse_html(input: &str) -> ParsedDocument {
+    let pre = preprocess_html(input);
+    let mut state = BuildState {
+        styles: Vec::new(),
+        lang: String::new(),
+        title: String::new(),
+        extracted_styles: pre.styles,
+        extracted_titles: pre.titles,
+    };
+
+    let top_nodes = match tl::parse(&pre.html, ParserOptions::default()) {
+        Ok(vdom) => {
+            let parser = vdom.parser();
+            let mut out = Vec::new();
+            for handle in vdom.children() {
+                convert_tl_handle(*handle, parser, &mut state, 0, &mut out);
+            }
+            out
+        }
+        Err(_) => {
+            // Fallback: treat input as plain text wrapped in a body element.
+            let decoded = decode_html_entities(input);
+            if decoded.is_empty() {
+                Vec::new()
+            } else {
+                vec![DomNode {
+                    kind: DomNodeKind::Text(decoded),
+                    children: Vec::new(),
+                }]
+            }
+        }
+    };
+
+    let normalized = normalize_siblings(top_nodes);
+
+    // If a <body> element exists, extract it preserving its attributes/id/classes/style.
+    let body = if let Some(body_node) = find_first_element(&normalized, "body") {
+        let mut body_clone = body_node.clone();
+        body_clone.children = filter_non_rendered_children(body_clone.children);
+        body_clone
+    } else {
+        // Fragment mode: unwrap <html> if present and filter out head/metadata nodes.
+        let mut frag_children = Vec::new();
+        for node in normalized {
+            collect_fragment_node(node, &mut frag_children);
+        }
+        DomNode {
+            kind: DomNodeKind::Element(ElementData {
+                tag: "body".to_string(),
+                id: None,
+                classes: Vec::new(),
+                attrs: Vec::new(),
+            }),
+            children: frag_children,
+        }
+    };
+
+    ParsedDocument {
+        title: state.title,
+        lang: state.lang,
+        styles: state.styles,
+        body,
+    }
+}
+
+fn find_first_element<'a>(nodes: &'a [DomNode], target_tag: &str) -> Option<&'a DomNode> {
+    for node in nodes {
+        if let DomNodeKind::Element(ref el) = node.kind {
+            if el.tag == target_tag {
+                return Some(node);
+            }
+            if let Some(found) = find_first_element(&node.children, target_tag) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn collect_fragment_node(node: DomNode, out: &mut Vec<DomNode>) {
+    match node.kind {
+        DomNodeKind::Element(ref el) => match el.tag.as_str() {
+            "head" | "style" | "title" | "meta" | "link" | "base" | "script" | "noscript"
+            | "template" => {}
+            "html" => {
+                for child in node.children {
+                    collect_fragment_node(child, out);
+                }
+            }
+            _ => {
+                let mut kept = node;
+                kept.children = filter_non_rendered_children(kept.children);
+                out.push(kept);
+            }
+        },
+        DomNodeKind::Text(ref t) => {
+            if is_doctype_text(t) {
+                return;
+            }
+            out.push(node);
+        }
+    }
+}
+
+fn filter_non_rendered_children(children: Vec<DomNode>) -> Vec<DomNode> {
+    let mut out = Vec::with_capacity(children.len());
+    for child in children {
+        match child.kind {
+            DomNodeKind::Element(ref el)
+                if matches!(
+                    el.tag.as_str(),
+                    "style" | "script" | "noscript" | "template" | "title" | "meta" | "link"
+                        | "base" | "head"
+                ) => {}
+            DomNodeKind::Element(_) => {
+                let mut kept = child;
+                kept.children = filter_non_rendered_children(kept.children);
+                out.push(kept);
+            }
+            DomNodeKind::Text(ref t) => {
+                if !is_doctype_text(t) {
+                    out.push(child);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn is_doctype_text(text: &str) -> bool {
+    let trimmed = text.trim_start().as_bytes();
+    trimmed
+        .get(..9)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"<!doctype"))
+}
+
+/// Pre-pass that handles comments, raw text elements (`<style>`, `<script>`),
+/// RCDATA `<title>`, and stripped `<noscript>`/`<template>` subtrees before
+/// handing the markup to `tl` (which does not treat `<style>`/`<script>` as
+/// raw text and can misparse `>` or `<` inside them).
+fn preprocess_html(input: &str) -> PreprocessedHtml {
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut styles = Vec::new();
+    let mut titles = Vec::new();
+    let mut open_stack: Vec<String> = Vec::new();
+    let mut i = 0;
+
+    while i < len {
+        if bytes[i] == b'<' {
+            // HTML comment: <!-- ... -->
+            if bytes[i..].starts_with(b"<!--") {
+                if let Some(rel_end) = find_bytes(&bytes[i + 4..], b"-->") {
+                    i = i + 4 + rel_end + 3;
+                } else {
+                    i = len;
+                }
+                continue;
+            }
+
+            // Closing tag: </tag> — close unclosed descendants up to matching ancestor so `tl` stays balanced.
+            if i + 1 < len && bytes[i + 1] == b'/' {
+                if let Some((close_name, close_end)) = scan_close_tag(input, i) {
+                    let lower = close_name.to_ascii_lowercase();
+                    if let Some(pos) = open_stack.iter().rposition(|t| t == &lower) {
+                        while open_stack.len() > pos + 1 {
+                            let unclosed = open_stack.pop().unwrap();
+                            out.push_str("</");
+                            out.push_str(&unclosed);
+                            out.push('>');
+                        }
+                        open_stack.pop();
+                        out.push_str(&input[i..close_end]);
+                    }
+                    // Drop unmatched stray closing tags.
+                    i = close_end;
+                    continue;
+                }
+            }
+
+            // Opening tag check for raw/special elements & HTML5 implicit-close balancing.
+            if let Some((tag_name, tag_end, self_closing)) = scan_open_tag(input, i) {
+                if tag_name.eq_ignore_ascii_case("style") {
+                    if self_closing {
+                        i = tag_end;
+                        continue;
+                    }
+                    let (content, next_i) = scan_until_close_tag(input, tag_end, "style");
+                    let idx = styles.len();
+                    styles.push(content.to_string());
+                    out.push_str("<style data-lp-style=\"");
+                    out.push_str(&idx.to_string());
+                    out.push_str("\"></style>");
+                    i = next_i;
+                    continue;
+                }
+
+                if tag_name.eq_ignore_ascii_case("title") {
+                    if self_closing {
+                        i = tag_end;
+                        continue;
+                    }
+                    let (content, next_i) = scan_until_close_tag(input, tag_end, "title");
+                    let idx = titles.len();
+                    titles.push(content.to_string());
+                    out.push_str("<title data-lp-title=\"");
+                    out.push_str(&idx.to_string());
+                    out.push_str("\"></title>");
+                    i = next_i;
+                    continue;
+                }
+
+                if tag_name.eq_ignore_ascii_case("script") {
+                    if self_closing {
+                        i = tag_end;
+                        continue;
+                    }
+                    let (_content, next_i) = scan_until_close_tag(input, tag_end, "script");
+                    i = next_i;
+                    continue;
+                }
+
+                if tag_name.eq_ignore_ascii_case("noscript") {
+                    if self_closing {
+                        i = tag_end;
+                        continue;
+                    }
+                    i = skip_nested_element(input, tag_end, "noscript");
+                    continue;
+                }
+
+                if tag_name.eq_ignore_ascii_case("template") {
+                    if self_closing {
+                        i = tag_end;
+                        continue;
+                    }
+                    i = skip_nested_element(input, tag_end, "template");
+                    continue;
+                }
+
+                // Skip <!DOCTYPE ...> declarations cleanly so they don't appear as text nodes.
+                if tag_name.eq_ignore_ascii_case("!doctype") {
+                    i = tag_end;
+                    continue;
+                }
+
+                let lower = tag_name.to_ascii_lowercase();
+                while let Some(top) = open_stack.last() {
+                    if is_implicit_closer(top, &lower) {
+                        let closed = open_stack.pop().unwrap();
+                        out.push_str("</");
+                        out.push_str(&closed);
+                        out.push('>');
+                    } else {
+                        break;
+                    }
+                }
+                out.push_str(&input[i..tag_end]);
+                if !self_closing && !is_void_tag(&lower) && !lower.starts_with('!') && !lower.starts_with('?') {
+                    open_stack.push(lower);
+                }
+                i = tag_end;
+                continue;
+            }
+        }
+
+        // Copy until the next '<' (or end of string) as a single UTF-8 slice.
+        let next_lt = find_byte(&bytes[i..], b'<').map_or(len, |off| {
+            if off == 0 {
+                // Single literal '<' that didn't match a comment or open tag.
+                let ch_len = input[i..].chars().next().map_or(1, char::len_utf8);
+                i + ch_len
+            } else {
+                i + off
+            }
+        });
+        out.push_str(&input[i..next_lt]);
+        i = next_lt;
+    }
+
+    while let Some(unclosed) = open_stack.pop() {
+        out.push_str("</");
+        out.push_str(&unclosed);
+        out.push('>');
+    }
+
+    PreprocessedHtml {
+        html: out,
+        styles,
+        titles,
+    }
+}
+
+fn scan_close_tag(input: &str, start: usize) -> Option<(&str, usize)> {
+    let bytes = input.as_bytes();
+    if start + 2 >= bytes.len() || bytes[start] != b'<' || bytes[start + 1] != b'/' {
+        return None;
+    }
+    let name_start = start + 2;
+    let mut j = name_start;
+    while j < bytes.len()
+        && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'-' || bytes[j] == b':' || bytes[j] == b'_')
+    {
+        j += 1;
+    }
+    if j == name_start {
+        return None;
+    }
+    let name = &input[name_start..j];
+    while j < bytes.len() && bytes[j] != b'>' {
+        j += 1;
+    }
+    if j < bytes.len() && bytes[j] == b'>' {
+        Some((name, j + 1))
+    } else {
+        None
+    }
+}
+
+/// Scans an opening tag starting at `start` (which must point to `<`).
+/// Returns `(tag_name, index_after_gt, self_closing)`.
+fn scan_open_tag(input: &str, start: usize) -> Option<(&str, usize, bool)> {
+    let bytes = input.as_bytes();
+    if start >= bytes.len() || bytes[start] != b'<' {
+        return None;
+    }
+    let name_start = start + 1;
+    if name_start >= bytes.len() {
+        return None;
+    }
+    let first = bytes[name_start];
+    if first == b'/' || first == b'?' {
+        return None;
+    }
+    if !(first.is_ascii_alphabetic() || first == b'!') {
+        return None;
+    }
+
+    let mut j = name_start + 1;
+    while j < bytes.len() {
+        let b = bytes[j];
+        if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':' {
+            j += 1;
+        } else {
+            break;
+        }
+    }
+    let name = &input[name_start..j];
+
+    // Scan attributes respecting single/double quotes.
+    let mut quote: Option<u8> = None;
+    let mut k = j;
+    while k < bytes.len() {
+        let b = bytes[k];
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+            k += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => {
+                quote = Some(b);
+                k += 1;
+            }
+            b'>' => {
+                let mut prev = k;
+                while prev > j && bytes[prev - 1].is_ascii_whitespace() {
+                    prev -= 1;
+                }
+                let self_closing = prev > j && bytes[prev - 1] == b'/';
+                return Some((name, k + 1, self_closing));
+            }
+            _ => k += 1,
+        }
+    }
+
+    None
+}
+
+/// Scans forward from `start` until a matching closing tag `</tag_name...>` is found.
+/// Returns `(raw_inner_content, index_after_closing_tag)`.
+fn scan_until_close_tag<'a>(input: &'a str, start: usize, tag_name: &str) -> (&'a str, usize) {
+    let bytes = input.as_bytes();
+    let target = tag_name.as_bytes();
+    let mut i = start;
+    while i < bytes.len() {
+        if bytes[i] == b'<' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            let name_start = i + 2;
+            let name_end = name_start + target.len();
+            if name_end <= bytes.len() && bytes[name_start..name_end].eq_ignore_ascii_case(target) {
+                let mut j = name_end;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'>' {
+                    return (&input[start..i], j + 1);
+                }
+            }
+        }
+        i += 1;
+    }
+    (&input[start..], bytes.len())
+}
+
+/// Skips the body of an element that may contain nested tags of the same name
+/// (such as `<noscript>` or `<template>`).
+fn skip_nested_element(input: &str, start: usize, tag_name: &str) -> usize {
+    let bytes = input.as_bytes();
+    let target = tag_name.as_bytes();
+    let mut depth: usize = 1;
+    let mut i = start;
+
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            if bytes[i..].starts_with(b"<!--") {
+                if let Some(rel_end) = find_bytes(&bytes[i + 4..], b"-->") {
+                    i = i + 4 + rel_end + 3;
+                    continue;
+                } else {
+                    return bytes.len();
+                }
+            }
+            if i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                let name_start = i + 2;
+                let name_end = name_start + target.len();
+                if name_end <= bytes.len()
+                    && bytes[name_start..name_end].eq_ignore_ascii_case(target)
+                {
+                    let mut j = name_end;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    if j < bytes.len() && bytes[j] == b'>' {
+                        depth -= 1;
+                        i = j + 1;
+                        if depth == 0 {
+                            return i;
+                        }
+                        continue;
+                    }
+                }
+            } else if let Some((open_name, tag_end, self_closing)) = scan_open_tag(input, i) {
+                if open_name.eq_ignore_ascii_case(tag_name) && !self_closing {
+                    depth += 1;
+                }
+                i = tag_end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+fn find_byte(haystack: &[u8], needle: u8) -> Option<usize> {
+    haystack.iter().position(|&b| b == needle)
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn is_void_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "command"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "keygen"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+
+fn convert_tl_handle(
+    handle: tl::NodeHandle,
+    parser: &Parser<'_>,
+    state: &mut BuildState,
+    depth: usize,
+    out: &mut Vec<DomNode>,
+) {
+    if depth >= MAX_DOM_DEPTH {
+        return;
+    }
+    let Some(node) = handle.get(parser) else {
+        return;
+    };
+
+    match node {
+        Node::Comment(_) => {}
+        Node::Raw(bytes) => {
+            let raw = bytes.as_utf8_str();
+            if raw.is_empty() {
+                return;
+            }
+            if is_doctype_text(&raw) {
+                return;
+            }
+            let decoded = decode_html_entities(&raw);
+            if !decoded.is_empty() {
+                out.push(DomNode {
+                    kind: DomNodeKind::Text(decoded),
+                    children: Vec::new(),
+                });
+            }
+        }
+        Node::Tag(tag) => {
+            let tag_name = tag.name().as_utf8_str().to_ascii_lowercase();
+
+            // Skip declarations like <!doctype>.
+            if tag_name.starts_with('!') || tag_name.starts_with('?') {
+                return;
+            }
+
+            // Collect raw <style> contents in exact document order.
+            if tag_name == "style" {
+                let mut found_placeholder = false;
+                for (k, v) in tag.attributes().iter() {
+                    if k.eq_ignore_ascii_case("data-lp-style") {
+                        if let Some(idx_str) = v {
+                            if let Ok(idx) = idx_str.parse::<usize>() {
+                                if let Some(css) = state.extracted_styles.get(idx) {
+                                    state.styles.push(css.clone());
+                                    found_placeholder = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if !found_placeholder {
+                    let inner = tag.inner_html(parser);
+                    if !inner.is_empty() {
+                        state.styles.push(inner);
+                    }
+                }
+                return;
+            }
+
+            // Collect decoded <title>.
+            if tag_name == "title" {
+                if state.title.is_empty() {
+                    let mut raw_title = None;
+                    for (k, v) in tag.attributes().iter() {
+                        if k.eq_ignore_ascii_case("data-lp-title") {
+                            if let Some(idx_str) = v {
+                                if let Ok(idx) = idx_str.parse::<usize>() {
+                                    raw_title = state.extracted_titles.get(idx).cloned();
+                                }
+                            }
+                        }
+                    }
+                    let text = raw_title.unwrap_or_else(|| tag.inner_text(parser).into_owned());
+                    let decoded = decode_html_entities(&text);
+                    state.title = collapse_ascii_whitespace(&decoded);
+                }
+                return;
+            }
+
+            // Ignore <script>, <noscript>, <template>.
+            if matches!(tag_name.as_str(), "script" | "noscript" | "template") {
+                return;
+            }
+
+            // Build attributes, id, classes.
+            let mut id: Option<String> = None;
+            let mut classes: Vec<String> = Vec::new();
+            let mut attrs: Vec<(String, String)> = Vec::new();
+
+            for (k, v) in tag.attributes().iter() {
+                let key = k.to_ascii_lowercase();
+                let val = match v {
+                    Some(raw_v) => decode_html_entities(&raw_v),
+                    None => String::new(),
+                };
+                if key == "id" {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        id = Some(trimmed.to_string());
+                    }
+                } else if key == "class" {
+                    for cls in val.split_ascii_whitespace() {
+                        if !cls.is_empty() {
+                            classes.push(cls.to_string());
+                        }
+                    }
+                }
+                // Avoid duplicate keys if malformed HTML repeats an attribute.
+                if !attrs.iter().any(|(ek, _)| ek == &key) {
+                    attrs.push((key, val));
+                }
+            }
+
+            // Capture <html lang="...">
+            if tag_name == "html" && state.lang.is_empty() {
+                if let Some((_, lang_val)) = attrs.iter().find(|(k, _)| k == "lang") {
+                    let trimmed = lang_val.trim();
+                    if !trimmed.is_empty() {
+                        state.lang = trimmed.to_string();
+                    }
+                }
+            }
+
+            let element = ElementData {
+                tag: tag_name.clone(),
+                id,
+                classes,
+                attrs,
+            };
+
+            let mut children = Vec::new();
+            for child_handle in tag.children().top().iter() {
+                convert_tl_handle(*child_handle, parser, state, depth + 1, &mut children);
+            }
+
+            if is_void_tag(&tag_name) {
+                // Hoist any children that `tl` nested inside a void element out as siblings.
+                out.push(DomNode {
+                    kind: DomNodeKind::Element(element),
+                    children: Vec::new(),
+                });
+                out.extend(children);
+            } else {
+                out.push(DomNode {
+                    kind: DomNodeKind::Element(element),
+                    children,
+                });
+            }
+        }
+    }
+}
+
+/// Normalizes implicitly-closed HTML5 elements (`<p>`, `<li>`, `<tr>`, `<td>`,
+/// `<th>`, `<thead>`, `<tbody>`, `<tfoot>`, `<dt>`, `<dd>`, `<option>`, etc.)
+/// that `tl` may nest inside one another.
+fn normalize_siblings(nodes: Vec<DomNode>) -> Vec<DomNode> {
+    let mut out = Vec::with_capacity(nodes.len());
+    for mut node in nodes {
+        if let DomNodeKind::Element(el) = node.kind {
+            let tag = el.tag.clone();
+            let norm_children = normalize_siblings(node.children);
+
+            if let Some(split_idx) = norm_children.iter().position(|child| {
+                matches!(
+                    &child.kind,
+                    DomNodeKind::Element(c_el) if is_implicit_closer(&tag, &c_el.tag)
+                )
+            }) {
+                let mut kept = norm_children;
+                let hoisted = kept.split_off(split_idx);
+                out.push(DomNode {
+                    kind: DomNodeKind::Element(el),
+                    children: kept,
+                });
+                // Re-normalize hoisted siblings in case they also trigger splits at parent level.
+                out.extend(hoisted);
+            } else {
+                out.push(DomNode {
+                    kind: DomNodeKind::Element(el),
+                    children: norm_children,
+                });
+            }
+        } else {
+            node.children.clear();
+            out.push(node);
+        }
+    }
+    out
+}
+
+fn is_implicit_closer(open_tag: &str, next_tag: &str) -> bool {
+    match open_tag {
+        "p" => matches!(
+            next_tag,
+            "p" | "address"
+                | "article"
+                | "aside"
+                | "blockquote"
+                | "details"
+                | "dialog"
+                | "div"
+                | "dl"
+                | "fieldset"
+                | "figcaption"
+                | "figure"
+                | "footer"
+                | "form"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "h4"
+                | "h5"
+                | "h6"
+                | "header"
+                | "hgroup"
+                | "hr"
+                | "main"
+                | "menu"
+                | "nav"
+                | "ol"
+                | "pre"
+                | "section"
+                | "table"
+                | "ul"
+        ),
+        "li" => next_tag == "li",
+        "dt" | "dd" => matches!(next_tag, "dt" | "dd"),
+        "option" => matches!(next_tag, "option" | "optgroup"),
+        "optgroup" => next_tag == "optgroup",
+        "td" | "th" => matches!(next_tag, "td" | "th" | "tr" | "thead" | "tbody" | "tfoot"),
+        "tr" => matches!(next_tag, "tr" | "thead" | "tbody" | "tfoot"),
+        "thead" | "tbody" | "tfoot" => matches!(next_tag, "thead" | "tbody" | "tfoot"),
+        "colgroup" => matches!(next_tag, "colgroup" | "thead" | "tbody" | "tfoot" | "tr"),
+        _ => false,
+    }
+}
+
+fn collapse_ascii_whitespace(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut prev_ws = false;
+    for ch in input.trim().chars() {
+        if ch.is_ascii_whitespace() {
+            if !prev_ws {
+                out.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            out.push(ch);
+            prev_ws = false;
+        }
+    }
+    out
+}
+
+pub fn decode_html_entities(input: &str) -> String {
+    if !input.contains('&') {
+        return input.to_string();
+    }
+
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+
+    while i < len {
+        if bytes[i] == b'&' {
+            if let Some((decoded, consumed)) = parse_entity_at(&input[i..]) {
+                out.push_str(&decoded);
+                i += consumed;
+                continue;
+            }
+            out.push('&');
+            i += 1;
+            continue;
+        }
+
+        let next_amp = find_byte(&bytes[i..], b'&').map_or(len, |off| i + off);
+        out.push_str(&input[i..next_amp]);
+        i = next_amp;
+    }
+
+    out
+}
+
+fn parse_entity_at(s: &str) -> Option<(String, usize)> {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'&') {
+        return None;
+    }
+    // Look ahead up to 16 bytes for ';' to keep scanning O(1).
+    let max_look = bytes.len().min(16);
+    let semi_pos = bytes[1..max_look].iter().position(|&b| b == b';')? + 1;
+    let body = &s[1..semi_pos];
+    if body.is_empty() {
+        return None;
+    }
+
+    let consumed = semi_pos + 1;
+
+    if let Some(num) = body.strip_prefix('#') {
+        let code_opt = if let Some(hex) = num.strip_prefix('x').or_else(|| num.strip_prefix('X')) {
+            if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            u32::from_str_radix(hex, 16).ok()
+        } else {
+            if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            num.parse::<u32>().ok()
+        };
+        let ch = code_opt
+            .and_then(|c| if c == 0 { None } else { char::from_u32(c) })
+            .unwrap_or('\u{FFFD}');
+        return Some((ch.to_string(), consumed));
+    }
+
+    let replacement = lookup_named_entity(body)?;
+    Some((replacement.to_string(), consumed))
+}
+
+fn lookup_named_entity(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "amp" => "&",
+        "lt" => "<",
+        "gt" => ">",
+        "quot" => "\"",
+        "apos" => "'",
+        "nbsp" => "\u{00A0}",
+        "mdash" => "\u{2014}",
+        "ndash" => "\u{2013}",
+        "hellip" => "\u{2026}",
+        "copy" => "\u{00A9}",
+        "reg" => "\u{00AE}",
+        "trade" => "\u{2122}",
+        "euro" => "\u{20AC}",
+        "pound" => "\u{00A3}",
+        "yen" => "\u{00A5}",
+        "cent" => "\u{00A2}",
+        "bull" => "\u{2022}",
+        "middot" => "\u{00B7}",
+        "times" => "\u{00D7}",
+        "divide" => "\u{00F7}",
+        "plusmn" => "\u{00B1}",
+        "deg" => "\u{00B0}",
+        "laquo" => "\u{00AB}",
+        "raquo" => "\u{00BB}",
+        "lsquo" => "\u{2018}",
+        "rsquo" => "\u{2019}",
+        "ldquo" => "\u{201C}",
+        "rdquo" => "\u{201D}",
+        "larr" => "\u{2190}",
+        "rarr" => "\u{2192}",
+        "uarr" => "\u{2191}",
+        "darr" => "\u{2193}",
+        "check" => "\u{2713}",
+        "cross" => "\u{2717}",
+        "sect" => "\u{00A7}",
+        "para" => "\u{00B6}",
+        "frac12" => "\u{00BD}",
+        "frac14" => "\u{00BC}",
+        "frac34" => "\u{00BE}",
+        "shy" => "\u{00AD}",
+        "ensp" => "\u{2002}",
+        "emsp" => "\u{2003}",
+        "thinsp" => "\u{2009}",
+        "minus" => "\u{2212}",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn elem(node: &DomNode) -> &ElementData {
+        match &node.kind {
+            DomNodeKind::Element(e) => e,
+            DomNodeKind::Text(t) => panic!("Expected element, got text: {t:?}"),
+        }
+    }
+
+    fn text_of(node: &DomNode) -> String {
+        match &node.kind {
+            DomNodeKind::Text(t) => t.clone(),
+            DomNodeKind::Element(_) => node.children.iter().map(text_of).collect(),
+        }
+    }
+
+    #[test]
+    fn decodes_named_and_numeric_entities() {
+        assert_eq!(
+            decode_html_entities("&lt;div&gt; &amp; &quot;hi&quot; &apos;ok&apos;"),
+            "<div> & \"hi\" 'ok'"
+        );
+        assert_eq!(
+            decode_html_entities("A&nbsp;B &mdash; C &ndash; D &hellip;"),
+            "A\u{00A0}B \u{2014} C \u{2013} D \u{2026}"
+        );
+        assert_eq!(
+            decode_html_entities(
+                "&copy;&reg;&trade;&euro;&pound;&yen;&cent;&bull;&middot;&times;&divide;&plusmn;&deg;"
+            ),
+            "\u{00A9}\u{00AE}\u{2122}\u{20AC}\u{00A3}\u{00A5}\u{00A2}\u{2022}\u{00B7}\u{00D7}\u{00F7}\u{00B1}\u{00B0}"
+        );
+        assert_eq!(
+            decode_html_entities(
+                "&laquo;&raquo;&lsquo;&rsquo;&ldquo;&rdquo;&larr;&rarr;&uarr;&darr;&check;&cross;&sect;&para;&frac12;&frac14;&frac34;"
+            ),
+            "\u{00AB}\u{00BB}\u{2018}\u{2019}\u{201C}\u{201D}\u{2190}\u{2192}\u{2191}\u{2193}\u{2713}\u{2717}\u{00A7}\u{00B6}\u{00BD}\u{00BC}\u{00BE}"
+        );
+        assert_eq!(decode_html_entities("&#65;&#x42;&#X63;"), "ABc");
+        assert_eq!(decode_html_entities("A & B &unknown; &amp;lt;"), "A & B &unknown; &lt;");
+        assert_eq!(decode_html_entities("&#0;"), "\u{FFFD}");
+    }
+
+    #[test]
+    fn parses_full_document_with_styles_title_and_lang() {
+        let html = r#"<!DOCTYPE html>
+<html lang="en-US">
+<head>
+  <meta charset="utf-8">
+  <title>Invoice &amp; Receipt</title>
+  <style>div > p { color: red; } /* <b>comment</b> */</style>
+  <script>if (a < b) { console.log("<style>nope</style>"); }</script>
+  <noscript><style>.nope { color: blue; }</style></noscript>
+</head>
+<body id="main" class="pdf doc" style="margin: 0">
+  <style>.inside { font-weight: bold; }</style>
+  <h1>Hello</h1>
+  <!-- ignore me -->
+  <template><p>hidden</p><style>.tmpl { color: green; }</style></template>
+</body>
+</html>"#;
+
+        let doc = parse_html(html);
+        assert_eq!(doc.lang, "en-US");
+        assert_eq!(doc.title, "Invoice & Receipt");
+        assert_eq!(doc.styles.len(), 2);
+        assert!(doc.styles[0].contains("div > p { color: red; }"));
+        assert!(doc.styles[1].contains(".inside"));
+
+        let body_el = elem(&doc.body);
+        assert_eq!(body_el.tag, "body");
+        assert_eq!(body_el.id.as_deref(), Some("main"));
+        assert!(body_el.has_class("pdf"));
+        assert!(body_el.has_class("doc"));
+        assert_eq!(body_el.attr("style"), Some("margin: 0"));
+
+        let tags: Vec<&str> = doc
+            .body
+            .children
+            .iter()
+            .filter_map(|n| match &n.kind {
+                DomNodeKind::Element(e) => Some(e.tag.as_str()),
+                DomNodeKind::Text(_) => None,
+            })
+            .collect();
+        assert_eq!(tags, vec!["h1"]);
+    }
+
+    #[test]
+    fn parses_fragment_without_body() {
+        let html = r#"<style>p { color: blue; }</style><div class="box"><p>Hello</p></div>"#;
+        let doc = parse_html(html);
+        assert_eq!(doc.styles, vec!["p { color: blue; }"]);
+        let body = elem(&doc.body);
+        assert_eq!(body.tag, "body");
+        assert_eq!(doc.body.children.len(), 1);
+        assert_eq!(elem(&doc.body.children[0]).tag, "div");
+        assert_eq!(text_of(&doc.body.children[0]), "Hello");
+    }
+
+    #[test]
+    fn hoists_children_out_of_void_elements() {
+        let html = r#"<div><img src="a.png" alt="A"><br><hr><span>after</span></div>"#;
+        let doc = parse_html(html);
+        let div = &doc.body.children[0];
+        let child_tags: Vec<&str> = div
+            .children
+            .iter()
+            .filter_map(|n| match &n.kind {
+                DomNodeKind::Element(e) => Some(e.tag.as_str()),
+                DomNodeKind::Text(_) => None,
+            })
+            .collect();
+        assert_eq!(child_tags, vec!["img", "br", "hr", "span"]);
+        for c in &div.children[..3] {
+            assert!(c.children.is_empty());
+        }
+        assert_eq!(elem(&div.children[0]).attr("src"), Some("a.png"));
+        assert_eq!(elem(&div.children[0]).attr("alt"), Some("A"));
+    }
+
+    #[test]
+    fn handles_unclosed_paragraphs_lists_and_tables() {
+        let html = r##"
+<p>First<p>Second<div>Third</div>
+<ul><li>One<li>Two<ul><li>Nested</ul><li>Three</ul>
+<table border="1" cellpadding="4" cellspacing="0">
+  <tr><th align="left">A<th>B
+  <tr><td colspan="2" bgcolor="#eee">Cell
+  <tr><td>C<td>D
+</table>
+"##;
+        let doc = parse_html(html);
+        let top_tags: Vec<&str> = doc
+            .body
+            .children
+            .iter()
+            .filter_map(|n| match &n.kind {
+                DomNodeKind::Element(e) => Some(e.tag.as_str()),
+                DomNodeKind::Text(_) => None,
+            })
+            .collect();
+        assert_eq!(top_tags, vec!["p", "p", "div", "ul", "table"]);
+
+        let ul = doc
+            .body
+            .children
+            .iter()
+            .find(|n| matches!(&n.kind, DomNodeKind::Element(e) if e.tag == "ul"))
+            .unwrap();
+        let li_nodes: Vec<&DomNode> = ul
+            .children
+            .iter()
+            .filter(|n| matches!(&n.kind, DomNodeKind::Element(e) if e.tag == "li"))
+            .collect();
+        assert_eq!(li_nodes.len(), 3);
+        assert!(li_nodes[1]
+            .children
+            .iter()
+            .any(|n| matches!(&n.kind, DomNodeKind::Element(e) if e.tag == "ul")));
+
+        let table = doc
+            .body
+            .children
+            .iter()
+            .find(|n| matches!(&n.kind, DomNodeKind::Element(e) if e.tag == "table"))
+            .unwrap();
+        assert_eq!(elem(table).attr("border"), Some("1"));
+        assert_eq!(elem(table).attr("cellpadding"), Some("4"));
+        assert_eq!(elem(table).attr("cellspacing"), Some("0"));
+        let trs: Vec<&DomNode> = table
+            .children
+            .iter()
+            .filter(|n| matches!(&n.kind, DomNodeKind::Element(e) if e.tag == "tr"))
+            .collect();
+        assert_eq!(trs.len(), 3);
+        let first_row_cells: Vec<&str> = trs[0]
+            .children
+            .iter()
+            .filter_map(|n| match &n.kind {
+                DomNodeKind::Element(e) => Some(e.tag.as_str()),
+                DomNodeKind::Text(_) => None,
+            })
+            .collect();
+        assert_eq!(first_row_cells, vec!["th", "th"]);
+        assert_eq!(elem(&trs[1].children[0]).attr("colspan"), Some("2"));
+        assert_eq!(elem(&trs[1].children[0]).attr("bgcolor"), Some("#eee"));
+    }
+
+    #[test]
+    fn preserves_nested_tables_and_inline_whitespace() {
+        let html = r#"<table><tr><td><table><tr><td>Inner</td></tr></table></td></tr></table><p><b>Hi</b> <i>there</i></p>"#;
+        let doc = parse_html(html);
+        let outer_table = &doc.body.children[0];
+        let outer_tr = &outer_table.children[0];
+        let outer_td = &outer_tr.children[0];
+        assert_eq!(elem(&outer_td.children[0]).tag, "table");
+        assert_eq!(text_of(&doc.body.children[1]), "Hi there");
+    }
+
+    #[test]
+    fn handles_uppercase_tags_and_boolean_attrs() {
+        let html = r#"<HTML LANG="pt-BR"><BODY><DIV ID="x" CLASS="a b" DISABLED>Hi</DIV></BODY></HTML>"#;
+        let doc = parse_html(html);
+        assert_eq!(doc.lang, "pt-BR");
+        let div = &doc.body.children[0];
+        let el = elem(div);
+        assert_eq!(el.tag, "div");
+        assert_eq!(el.id.as_deref(), Some("x"));
+        assert_eq!(el.classes, vec!["a", "b"]);
+        assert_eq!(el.attr("disabled"), Some(""));
+    }
+}

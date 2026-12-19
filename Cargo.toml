@@ -6,6 +6,7 @@ members = [
 
 [profile.release]
 codegen-units = 1
-incremental = true
-lto = true
+lto = "thin"
 opt-level = "z"
+panic = "abort"
+strip = true

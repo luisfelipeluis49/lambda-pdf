@@ -13,6 +13,9 @@
 # Deno / test outputs
 /deno.lock
 /coverage/
+/benchmarks/.tmp/
+/benchmarks/artifacts/
+/migrations/*/.tmp/
 
 # Node / tooling caches
 /node_modules/

@@ -1,81 +1,112 @@
-import { instantiate } from "./_wasm/lambda_pdf.js";
+/**
+ * `@pdfs/lambda-pdf` — Lightweight, Puppeteer-compatible HTML-to-PDF rendering
+ * engine powered by Skia & WebAssembly.
+ *
+ * Runs with zero Chromium binary in AWS Lambda, Deno, Node.js, Bun, and Web
+ * Workers.
+ *
+ * @example Functional API
+ * ```ts
+ * import { pdf } from "@pdfs/lambda-pdf";
+ *
+ * const bytes = await pdf("<h1>Hello, Lambda PDF!</h1>", {
+ *   format: "A4",
+ *   printBackground: true,
+ *   margin: { top: "20mm", bottom: "20mm", left: "15mm", right: "15mm" },
+ * });
+ * ```
+ *
+ * @example Puppeteer drop-in API
+ * ```ts
+ * import puppeteer from "@pdfs/lambda-pdf";
+ *
+ * const browser = await puppeteer.launch();
+ * const page = await browser.newPage();
+ * await page.setContent("<h1>Invoice #1042</h1>");
+ * const bytes = await page.pdf({ format: "Letter", printBackground: true });
+ * await browser.close();
+ * ```
+ *
+ * @module
+ */
+
+import { Browser, launch } from "./src/browser.ts";
+import { createPdfReadableStream } from "./src/io.ts";
+import { Page } from "./src/page.ts";
+import type { PDFOptions } from "./src/types.ts";
+
+export { Browser, launch, Page };
+
+export {
+  PAPER_FORMATS_INCHES,
+  PAPER_FORMATS_PT,
+  PAPER_FORMATS_PX,
+} from "./src/paper.ts";
+
+export type {
+  CustomFontInput,
+  FrameAddStyleTagOptions,
+  GoToOptions,
+  LaunchOptions,
+  LowerCasePaperFormat,
+  MediaFeature,
+  PaperFormat,
+  PDFMargin,
+  PDFOptions,
+  PdfOptions,
+  PuppeteerLifeCycleEvent,
+  Viewport,
+  WaitForOptions,
+} from "./src/types.ts";
 
 /**
- * Configuration options mirroring Puppeteer's `page.pdf()` options.
+ * Convenience functional entry point that renders an HTML string directly to
+ * PDF bytes without manually managing a {@link Browser} or {@link Page}.
+ *
+ * @param html - HTML document markup to render.
+ * @param options - Optional Puppeteer-compatible PDF options.
+ * @returns Complete PDF document bytes as a `Uint8Array`.
  */
-export interface PdfOptions {
-  /**
-   * Scale of the webpage rendering. Defaults to 1.
-   * @default 1
-   */
-  scale?: number;
-
-  /**
-   * Print background graphics. Defaults to false.
-   * @default false
-   */
-  printBackground?: boolean;
-
-  /**
-   * Paper format. If set, takes priority over width or height options.
-   * @default 'Letter'
-   */
-  format?: 'Letter' | 'Legal' | 'Tabloid' | 'Ledger' | 'A0' | 'A1' | 'A2' | 'A3' | 'A4' | 'A5' | 'A6';
-
-  /**
-   * Paper orientation. Defaults to false.
-   * @default false
-   */
-  landscape?: boolean;
-
-  /**
-   * Paper ranges to print, e.g., '1-5, 8, 11-13'. 
-   * Empty string, which means print all pages.
-   * @default ''
-   */
-  pageRanges?: string;
-
-  /**
-   * Paper width, accepts values labeled with units.
-   */
-  width?: string | number;
-
-  /**
-   * Paper height, accepts values labeled with units.
-   */
-  height?: string | number;
-
-  /**
-   * Paper margins, defaults to none.
-   */
-  margin?: {
-    top?: string | number;
-    bottom?: string | number;
-    left?: string | number;
-    right?: string | number;
-  };
-}
-
-let wasmModule: Awaited<ReturnType<typeof instantiate>>| undefined
-
-/**
- * The core API entry point.
- * @param html The raw HTML string to render.
- * @param options Configuration options.
- * @returns A Uint8Array containing the generated PDF buffer.
- */
-export async function pdf(html: string, options: PdfOptions = {}): Promise<Uint8Array>{
-    if (!wasmModule) {
-    wasmModule = await instantiate();
-  }
-
-  const generator = new wasmModule.LambdaPDF(options);
-
+export async function pdf(
+  html: string,
+  options?: PDFOptions,
+): Promise<Uint8Array> {
+  const page = new Page();
   try {
-    const pdfBuffer = generator.generate(html);
-    return pdfBuffer;
-  }
-  finally {
-    generator.free();
+    await page.setContent(html);
+    return await page.pdf(options);
+  } finally {
+    await page.close();
   }
 }
+
+/**
+ * Convenience functional entry point that renders an HTML string directly to a
+ * Web `ReadableStream<Uint8Array>` of PDF bytes.
+ *
+ * @param html - HTML document markup to render.
+ * @param options - Optional Puppeteer-compatible PDF options.
+ * @returns A readable stream yielding chunks of the generated PDF.
+ */
+export async function createPDFStream(
+  html: string,
+  options?: PDFOptions,
+): Promise<ReadableStream<Uint8Array>> {
+  const bytes = await pdf(html, options);
+  return createPdfReadableStream(bytes);
+}
+
+/**
+ * Default Puppeteer-compatible namespace export.
+ */
+const puppeteer: {
+  readonly launch: typeof launch;
+  readonly pdf: typeof pdf;
+  readonly createPDFStream: typeof createPDFStream;
+} = {
+  launch,
+  pdf,
+  createPDFStream,
+};
+
+export default puppeteer;

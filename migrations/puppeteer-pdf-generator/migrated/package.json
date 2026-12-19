@@ -1,0 +1,11 @@
+{
+  "name": "puppeteer-pdf-generator",
+  "version": "2.0.0",
+  "type": "module",
+  "description": "Customer Fashion Report PDF generator migrated from puppeteer to @pdfs/lambda-pdf",
+  "license": "ISC",
+  "dependencies": {
+    "@pdfs/lambda-pdf": "npm:@jsr/pdfs__lambda-pdf@^0.1.0",
+    "handlebars": "^4.0.12"
+  }
+}
