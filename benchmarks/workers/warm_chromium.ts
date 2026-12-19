@@ -1,19 +1,30 @@
 /**
- * Warm steady-state benchmark worker for headless Chromium via native CDP.
+ * Warm steady-state benchmark worker for real Puppeteer (`npm:puppeteer-core@24.43.1`,
+ * https://pptr.dev/) driving headless Chromium.
  *
- * Reuses one warm `CdpBrowser` process while opening and closing a fresh page
- * target per iteration to mirror real-world serverless/worker pooling.
+ * Reuses one warm `puppeteer.launch(...)` browser instance while opening and
+ * closing a fresh page per iteration to mirror real-world serverless/worker pooling.
  *
  * Usage:
  *   deno run -A benchmarks/workers/warm_chromium.ts \
  *     --html-file <path> --opts-json <json> --chrome-path <path> [--iterations 15] [--pages 1] [--media-type print|screen]
  */
 
+import puppeteer, {
+  type Browser,
+  type PDFOptions as PuppeteerPdfOptions,
+} from "npm:puppeteer-core@24.43.1";
 import type { PDFOptions } from "../../mod.ts";
 import type { WarmSteadyStateResult } from "../schema.ts";
-import { CdpBrowser } from "../lib/chromium_runner.ts";
 import { measureProcessTreePssKb } from "../lib/resource_harness.ts";
 import { computeLatencyStats, computeOlsSlope, round2 } from "../lib/stats.ts";
+
+const CHROME_ARGS = [
+  "--no-sandbox",
+  "--disable-setuid-sandbox",
+  "--disable-dev-shm-usage",
+  "--disable-gpu",
+];
 
 function parseArgs(argv: string[]): {
   htmlFile: string;
@@ -67,6 +78,22 @@ function parseArgs(argv: string[]): {
   };
 }
 
+async function renderOnce(
+  browser: Browser,
+  html: string,
+  opts: PuppeteerPdfOptions,
+  mediaType: "print" | "screen",
+): Promise<Uint8Array> {
+  const page = await browser.newPage();
+  try {
+    await page.emulateMediaType(mediaType);
+    await page.setContent(html, { waitUntil: "load" });
+    return await page.pdf(opts);
+  } finally {
+    await page.close().catch(() => undefined);
+  }
+}
+
 async function main(): Promise<void> {
   const {
     htmlFile,
@@ -78,16 +105,25 @@ async function main(): Promise<void> {
     mediaType,
   } = parseArgs(Deno.args);
   const html = await Deno.readTextFile(htmlFile);
-  const opts = JSON.parse(optsJson) as PDFOptions;
+  const opts = JSON.parse(
+    optsJson,
+  ) as PDFOptions as unknown as PuppeteerPdfOptions;
 
-  const profileDir = await Deno.makeTempDir({ prefix: "cdp-warm-" });
-  let browser: CdpBrowser | null = null;
+  const profileDir = await Deno.makeTempDir({ prefix: "pptr-warm-" });
+  let browser: Browser | null = null;
+  let browserPid: number | undefined;
 
   try {
-    browser = await CdpBrowser.launch(chromePath, profileDir);
+    browser = await puppeteer.launch({
+      executablePath: chromePath,
+      headless: true,
+      userDataDir: profileDir,
+      args: CHROME_ARGS,
+    });
+    browserPid = browser.process()?.pid;
 
     for (let i = 0; i < warmup; i++) {
-      await browser.renderPdf(html, opts, mediaType);
+      await renderOnce(browser, html, opts, mediaType);
     }
 
     const latencies: number[] = [];
@@ -102,14 +138,14 @@ async function main(): Promise<void> {
     const tBatch0 = performance.now();
     for (let i = 0; i < iterations; i++) {
       const t0 = performance.now();
-      const render = await browser.renderPdf(html, opts, mediaType);
+      const bytes = await renderOnce(browser, html, opts, mediaType);
       const elapsed = performance.now() - t0;
-      if (render.bytes.byteLength < 5) {
-        throw new Error(`Invalid Chromium PDF output on iter ${i}`);
+      if (bytes.byteLength < 5) {
+        throw new Error(`Invalid Puppeteer PDF output on iter ${i}`);
       }
       latencies.push(elapsed);
 
-      const pssKb = await measureProcessTreePssKb(browser.pid);
+      const pssKb = await measureProcessTreePssKb(Deno.pid);
       if (pssKb > peakPssKb) {
         peakPssKb = pssKb;
       }
@@ -121,11 +157,15 @@ async function main(): Promise<void> {
         heapUsedMb: pssMb,
       });
     }
-    const batchSec = Math.max(0.0001, (performance.now() - tBatch0) / 1000);
+    const batchSec = Math.max(
+      0.0001,
+      latencies.reduce((acc, ms) => acc + ms, 0) / 1000,
+    );
     const stats = computeLatencyStats(latencies);
 
     const result: WarmSteadyStateResult = {
       engine: "chromium",
+      competitorLabel: "Puppeteer (pptr.dev)",
       iterations,
       stats,
       pdfsPerSec: round2(iterations / batchSec),
@@ -140,6 +180,13 @@ async function main(): Promise<void> {
   } finally {
     if (browser) {
       await browser.close().catch(() => undefined);
+      if (browserPid !== undefined) {
+        try {
+          Deno.kill(browserPid, "SIGKILL");
+        } catch {
+          // Process already exited.
+        }
+      }
     }
     await Deno.remove(profileDir, { recursive: true }).catch(() => undefined);
   }

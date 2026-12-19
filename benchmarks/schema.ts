@@ -30,8 +30,14 @@ export interface LatencyStats {
 }
 
 export interface ColdStartBreakdown {
-  readonly engine: "lambda-pdf-deno" | "lambda-pdf-node" | "chromium";
+  readonly engine:
+    | "lambda-pdf-deno"
+    | "lambda-pdf-node"
+    | "chromium"
+    | "playwright";
+  readonly competitorLabel?: string;
   readonly stats: LatencyStats;
+  readonly avgImportMs?: number;
   readonly avgSpawnMs: number;
   readonly avgInitMs: number;
   readonly avgFirstRenderMs: number;
@@ -40,7 +46,8 @@ export interface ColdStartBreakdown {
 }
 
 export interface WarmSteadyStateResult {
-  readonly engine: "lambda-pdf" | "chromium";
+  readonly engine: "lambda-pdf" | "chromium" | "playwright";
+  readonly competitorLabel?: string;
   readonly iterations: number;
   readonly stats: LatencyStats;
   readonly pdfsPerSec: number;
@@ -48,7 +55,9 @@ export interface WarmSteadyStateResult {
   readonly peakPssMb: number;
   readonly rssSlopeKbPerIter: number;
   readonly heapSlopeKbPerIter: number;
-  readonly memorySeriesMb: ReadonlyArray<{ iter: number; rssMb: number; heapUsedMb: number }>;
+  readonly memorySeriesMb: ReadonlyArray<
+    { iter: number; rssMb: number; heapUsedMb: number }
+  >;
 }
 
 export interface LambdaTierSimulation {
@@ -147,6 +156,47 @@ export interface PackageSizeAudit {
   readonly awsLambdaUnzippedLimitMb: number;
 }
 
+export interface CurrencyRate {
+  readonly code: "USD" | "EUR" | "BRL";
+  readonly symbol: string;
+  readonly locale: string;
+  readonly label: string;
+  readonly rateFromUsd: number;
+  readonly asOf: string;
+}
+
+export interface PricingAssumptions {
+  readonly awsX86PerGbSecUsd: number;
+  readonly awsArm64PerGbSecUsd: number;
+  readonly awsRequestsPer1MUsd: number;
+  readonly awsIncludesInitBilling: boolean;
+  readonly defaultColdStartRatio: number;
+  readonly sparticuzBrotliUnpackMs: number;
+}
+
+export interface CompetitorSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly url: string;
+  readonly category: "serverless-wasm" | "self-hosted-browser" | "managed-saas";
+  readonly engine: string;
+  readonly measurementSource:
+    | "measured"
+    | "measured-plus-model"
+    | "published-pricing";
+  readonly deploymentSizeMb: number | null;
+  readonly coldStartMs: number | null;
+  readonly warmP50Ms: number | null;
+  readonly warmP95Ms: number | null;
+  readonly pdfsPerSec: number | null;
+  readonly peakPssMb: number | null;
+  readonly minLambdaMemoryMb: number | null;
+  readonly usdPer1kPdfs: number;
+  readonly usdPer1MPdfs: number;
+  readonly pricingNotes: string;
+  readonly pricingAsOf: string;
+}
+
 export interface CostModelRow {
   readonly workloadId: string;
   readonly workloadName: string;
@@ -157,6 +207,11 @@ export interface CostModelRow {
   readonly chromium1769MbX86UsdPer1M: number;
   readonly chromium2048MbX86UsdPer1M: number;
   readonly savingsPercentVs1769Mb: number;
+  readonly lambdaPdf256MbArmWithInitUsdPer1M: number;
+  readonly puppeteer1769MbX86WithInitUsdPer1M: number;
+  readonly puppeteer2048MbSparticuzWithInitUsdPer1M: number;
+  readonly browserlessStarterUsdPer1M: number;
+  readonly pdfShift1MUsdPer1M: number;
 }
 
 export interface BenchmarkReport {
@@ -169,10 +224,15 @@ export interface BenchmarkReport {
     readonly cpuCores: number;
     readonly denoVersion: string;
     readonly nodeVersion: string;
+    readonly puppeteerVersion: string;
+    readonly playwrightVersion: string;
     readonly chromiumVersion: string;
     readonly chromiumPath: string;
     readonly resourceMode: "cgroup-v2" | "proc-pss-watchdog";
   };
+  readonly currencyRates: readonly CurrencyRate[];
+  readonly pricingAssumptions: PricingAssumptions;
+  readonly competitors: readonly CompetitorSummary[];
   readonly packageSize: PackageSizeAudit;
   readonly coldStarts: readonly ColdStartBreakdown[];
   readonly warmSteadyState: readonly WarmSteadyStateResult[];

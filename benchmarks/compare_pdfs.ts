@@ -1,13 +1,17 @@
 /**
  * Side-by-side workload comparison harness between `@pdfs/lambda-pdf` and
- * headless Chromium (CDP), combining latency, memory, PDF structure inspection,
+ * real Puppeteer (`npm:puppeteer-core@24.43.1`, https://pptr.dev/) driving
+ * headless Chromium, combining latency, memory, PDF structure inspection,
  * text similarity, visual SSIM/RMSE, and PNG diff previews.
  */
 
 import { join } from "node:path";
-import puppeteer, { type PDFOptions } from "../mod.ts";
+import realPuppeteer, {
+  type Browser as RealPuppeteerBrowser,
+  type PDFOptions as PuppeteerPdfOptions,
+} from "npm:puppeteer-core@24.43.1";
+import lambdaPdf, { type PDFOptions } from "../mod.ts";
 import type { WorkloadComparison } from "./schema.ts";
-import { CdpBrowser } from "./lib/chromium_runner.ts";
 import { inspectPdfBuffer } from "./lib/pdf_inspector.ts";
 import {
   measureProcessTreePssKb,
@@ -16,6 +20,13 @@ import {
 import { computeLatencyStats, round2 } from "./lib/stats.ts";
 import { computeTextSimilarity } from "./lib/text_similarity.ts";
 import { comparePdfVisuals } from "./lib/visual_metrics.ts";
+
+const CHROME_ARGS = [
+  "--no-sandbox",
+  "--disable-setuid-sandbox",
+  "--disable-dev-shm-usage",
+  "--disable-gpu",
+];
 
 export interface CompareWorkloadInput {
   readonly id: string;
@@ -38,10 +49,26 @@ function parseLastJsonLine<T>(stdout: string, label: string): T {
   throw new Error(`No JSON payload in ${label} output:\n${stdout.slice(-500)}`);
 }
 
+async function renderWithRealPuppeteer(
+  browser: RealPuppeteerBrowser,
+  html: string,
+  pdfOptions: PDFOptions,
+  mediaType: "print" | "screen",
+): Promise<Uint8Array> {
+  const page = await browser.newPage();
+  try {
+    await page.emulateMediaType(mediaType);
+    await page.setContent(html, { waitUntil: "load" });
+    return await page.pdf(pdfOptions as unknown as PuppeteerPdfOptions);
+  } finally {
+    await page.close().catch(() => undefined);
+  }
+}
+
 /**
- * Runs both `@pdfs/lambda-pdf` and headless Chromium on a single HTML workload,
- * computes cold/warm speedups, inspects both PDFs, measures text & visual
- * fidelity, and writes preview PNGs to `previewDir`.
+ * Runs both `@pdfs/lambda-pdf` and real Puppeteer (`puppeteer-core@24.43.1`) on
+ * a single HTML workload, computes cold/warm speedups, inspects both PDFs,
+ * measures text & visual fidelity, and writes preview PNGs to `previewDir`.
  */
 export async function compareWorkload(
   input: CompareWorkloadInput,
@@ -55,11 +82,12 @@ export async function compareWorkload(
 
   const tempDir = await Deno.makeTempDir({ prefix: `cmp-${input.id}-` });
   const htmlPath = join(tempDir, "input.html");
-  const chromeProfileDir = join(tempDir, "chrome-profile");
+  const chromeProfileDir = join(tempDir, "pptr-profile");
   await Deno.writeTextFile(htmlPath, input.html);
 
-  let chromeBrowser: CdpBrowser | null = null;
-  let lpBrowser: Awaited<ReturnType<typeof puppeteer.launch>> | null = null;
+  let chromeBrowser: RealPuppeteerBrowser | null = null;
+  let chromePid: number | undefined;
+  let lpBrowser: Awaited<ReturnType<typeof lambdaPdf.launch>> | null = null;
 
   try {
     // 1. Cold-start subprocess runs for both engines.
@@ -101,7 +129,7 @@ export async function compareWorkload(
     ]);
     if (crColdRun.code !== 0) {
       throw new Error(
-        `chromium cold run failed for "${input.id}": ${crColdRun.stderr}`,
+        `puppeteer cold run failed for "${input.id}": ${crColdRun.stderr}`,
       );
     }
     const crColdData = parseLastJsonLine<
@@ -112,7 +140,7 @@ export async function compareWorkload(
     );
 
     // 2. Warm steady-state loop for lambda-pdf (also captures final PDF bytes).
-    lpBrowser = await puppeteer.launch();
+    lpBrowser = await lambdaPdf.launch();
     const lpLatencies: number[] = [];
     let lpPdfBytes: Uint8Array = new Uint8Array(0);
     // Single warmup iteration
@@ -136,34 +164,43 @@ export async function compareWorkload(
     lpBrowser = null;
     const lpWarmStats = computeLatencyStats(lpLatencies);
 
-    // 3. Warm steady-state loop for Chromium (also captures final PDF bytes).
-    chromeBrowser = await CdpBrowser.launch(chromiumExec, chromeProfileDir);
+    // 3. Warm steady-state loop for real Puppeteer (also captures final PDF bytes).
+    chromeBrowser = await realPuppeteer.launch({
+      executablePath: chromiumExec,
+      headless: true,
+      userDataDir: chromeProfileDir,
+      args: CHROME_ARGS,
+    });
+    chromePid = chromeBrowser.process()?.pid;
+
     const crLatencies: number[] = [];
     let crPdfBytes: Uint8Array = new Uint8Array(0);
     let crPeakPssMb = crColdData.peakPssMb;
     // Single warmup iteration
     {
-      const warmRes = await chromeBrowser.renderPdf(
+      crPdfBytes = await renderWithRealPuppeteer(
+        chromeBrowser,
         input.html,
         input.pdfOptions,
         mediaType,
       );
-      crPdfBytes = warmRes.bytes;
     }
     for (let i = 0; i < iterations; i++) {
       const t0 = performance.now();
-      const res = await chromeBrowser.renderPdf(
+      crPdfBytes = await renderWithRealPuppeteer(
+        chromeBrowser,
         input.html,
         input.pdfOptions,
         mediaType,
       );
       crLatencies.push(performance.now() - t0);
-      crPdfBytes = res.bytes;
-      const pssMb = round2(
-        (await measureProcessTreePssKb(chromeBrowser.pid)) / 1024,
-      );
-      if (pssMb > crPeakPssMb) {
-        crPeakPssMb = pssMb;
+      if (chromePid !== undefined) {
+        const pssMb = round2(
+          (await measureProcessTreePssKb(chromePid)) / 1024,
+        );
+        if (pssMb > crPeakPssMb) {
+          crPeakPssMb = pssMb;
+        }
       }
     }
     await chromeBrowser.close();
@@ -238,6 +275,13 @@ export async function compareWorkload(
     }
     if (chromeBrowser) {
       await chromeBrowser.close().catch(() => undefined);
+      if (chromePid !== undefined) {
+        try {
+          Deno.kill(chromePid, "SIGKILL");
+        } catch {
+          // Process already exited.
+        }
+      }
     }
     await Deno.remove(tempDir, { recursive: true }).catch(() => undefined);
   }

@@ -11,7 +11,7 @@
 
 import puppeteer, { type PDFOptions } from "../../mod.ts";
 import type { WarmSteadyStateResult } from "../schema.ts";
-import { readSelfVmHwmMb } from "../lib/resource_harness.ts";
+import { measureProcessTreePssKb } from "../lib/resource_harness.ts";
 import { computeLatencyStats, computeOlsSlope, round2 } from "../lib/stats.ts";
 
 function parseArgs(argv: string[]): {
@@ -90,6 +90,7 @@ async function main(): Promise<void> {
     }> = [];
     const rssPoints: Array<{ x: number; y: number }> = [];
     const heapPoints: Array<{ x: number; y: number }> = [];
+    let peakPssKb = 0;
 
     const tBatch0 = performance.now();
     for (let i = 0; i < iterations; i++) {
@@ -102,19 +103,23 @@ async function main(): Promise<void> {
       latencies.push(elapsed);
 
       const mem = Deno.memoryUsage();
-      const rssKb = mem.rss / 1024;
+      const pssKb = await measureProcessTreePssKb(Deno.pid);
+      if (pssKb > peakPssKb) peakPssKb = pssKb;
       const heapKb = mem.heapUsed / 1024;
-      rssPoints.push({ x: i, y: rssKb });
+      rssPoints.push({ x: i, y: pssKb });
       heapPoints.push({ x: i, y: heapKb });
       memorySeriesMb.push({
         iter: i + 1,
-        rssMb: round2(rssKb / 1024),
+        rssMb: round2(pssKb / 1024),
         heapUsedMb: round2(heapKb / 1024),
       });
     }
-    const batchSec = Math.max(0.0001, (performance.now() - tBatch0) / 1000);
+    const batchSec = Math.max(
+      0.0001,
+      latencies.reduce((acc, ms) => acc + ms, 0) / 1000,
+    );
     const stats = computeLatencyStats(latencies);
-    const peakPssMb = await readSelfVmHwmMb();
+    const peakPssMb = round2(peakPssKb / 1024);
 
     const result: WarmSteadyStateResult = {
       engine: "lambda-pdf",

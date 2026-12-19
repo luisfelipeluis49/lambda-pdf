@@ -4,61 +4,87 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Documentation — @pdfs/lambda-pdf API, AWS Lambda Guide &amp; PDFOptions Reference</title>
-  <meta name="description" content="Complete developer documentation for @pdfs/lambda-pdf: Deno, Node.js 18+, Bun, and AWS Lambda deployment guides, all 18 Puppeteer PDFOptions, Browser and Page API reference, custom fonts, and security boundary.">
+  <meta name="description" content="Complete developer documentation for @pdfs/lambda-pdf: Deno, Node.js 18+, Bun and AWS Lambda quick starts, Puppeteer compatibility matrix, all 18 PDFOptions, Browser and Page API reference, embedded fonts, architecture and honest limitations.">
   <link rel="canonical" href="https://luisfelipeluis49.github.io/lambda-pdf/docs.html">
   <meta name="robots" content="index, follow">
-  <meta name="theme-color" content="#0b1120">
+  <meta name="theme-color" content="#faf9f5">
 
   <meta property="og:title" content="@pdfs/lambda-pdf Documentation — API &amp; AWS Lambda Guide">
-  <meta property="og:description" content="Full reference for all 18 PDFOptions, Browser &amp; Page APIs, AWS Lambda 256 MB deployment, embedded fonts, and the one-prompt Puppeteer migration skill.">
+  <meta property="og:description" content="Full reference for all 18 PDFOptions, Browser &amp; Page APIs, Puppeteer (pptr.dev) compatibility, AWS Lambda 256 MB deployment, embedded fonts and the one-prompt migration skill.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://luisfelipeluis49.github.io/lambda-pdf/docs.html">
   <meta property="og:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="@pdfs/lambda-pdf">
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="@pdfs/lambda-pdf Documentation">
   <meta name="twitter:description" content="Install, deploy on AWS Lambda, and migrate from Puppeteer with full 18-property PDFOptions parity.">
   <meta name="twitter:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
 
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%23c2461f%27/%3E%3Ctext%20x=%2716%27%20y=%2723%27%20font-family=%27Georgia%2Cserif%27%20font-size=%2720%27%20text-anchor=%27middle%27%20fill=%27white%27%3E%CE%BB%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap">
   <link rel="stylesheet" href="./styles.css">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
-    "@type": "FAQPage",
-    "mainEntity": [
+    "@graph": [
       {
-        "@type": "Question",
-        "name": "Does @pdfs/lambda-pdf require headless Chromium or system fonts on AWS Lambda?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "No. @pdfs/lambda-pdf compiles Rust and Google Skia into a single ~4.2 MB WebAssembly ESM bundle with embedded Open Sans, Liberation Serif, and Liberation Mono fonts."
-        }
+        "@type": "TechArticle",
+        "headline": "@pdfs/lambda-pdf documentation: API reference, AWS Lambda guide and PDFOptions",
+        "url": "https://luisfelipeluis49.github.io/lambda-pdf/docs.html",
+        "image": "https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png",
+        "dateModified": "2026-12-19",
+        "proficiencyLevel": "Beginner",
+        "author": { "@type": "Organization", "name": "@pdfs/lambda-pdf", "url": "https://github.com/luisfelipeluis49/lambda-pdf" }
       },
       {
-        "@type": "Question",
-        "name": "Does @pdfs/lambda-pdf execute client-side JavaScript?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "No. It renders static HTML and CSS directly with Skia and Taffy. For React, Vue, or Svelte apps, pre-render HTML server-side (for example with renderToStaticMarkup) and pass the string to pdf() or page.setContent()."
-        }
-      },
-      {
-        "@type": "Question",
-        "name": "What are the default values of printBackground and tagged?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Matching Puppeteer, printBackground defaults to false, tagged defaults to true, and page.pdf() uses CSS @media print unless page.emulateMediaType('screen') is called first."
-        }
-      },
-      {
-        "@type": "Question",
-        "name": "How much AWS Lambda memory does @pdfs/lambda-pdf need?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Typical workloads run cleanly in 256 MB to 512 MB AWS Lambda functions without Chromium Lambda layers or container images."
-        }
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Does @pdfs/lambda-pdf require headless Chromium or system fonts on AWS Lambda?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. @pdfs/lambda-pdf compiles Rust and Google Skia into a single ~4.2 MB WebAssembly ESM bundle with embedded Open Sans, Liberation Serif, and Liberation Mono fonts."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does @pdfs/lambda-pdf execute client-side JavaScript?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. It renders static HTML and CSS directly with Skia and Taffy. For React, Vue, or Svelte apps, pre-render HTML server-side (for example with renderToStaticMarkup) and pass the string to pdf() or page.setContent()."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What are the default values of printBackground and tagged?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Matching Puppeteer, printBackground defaults to false, tagged defaults to true, and page.pdf() uses CSS @media print unless page.emulateMediaType('screen') is called first."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How much AWS Lambda memory does @pdfs/lambda-pdf need?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Typical workloads run cleanly in 256 MB to 512 MB AWS Lambda functions without Chromium Lambda layers or container images."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Is @pdfs/lambda-pdf a drop-in replacement for Puppeteer?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "For PDF generation, yes: launch(), newPage(), setContent(), goto(), addStyleTag(), emulateMediaType(), pdf() and createPDFStream() keep Puppeteer's signatures and defaults. Browser automation features such as page.evaluate(), page.screenshot() and click/type interactions are not supported."
+            }
+          }
+        ]
       }
     ]
   }
@@ -69,62 +95,61 @@
 
   <header class="site-header">
     <div class="container nav-inner">
-      <a class="brand" href="./index.html" aria-label="@pdfs/lambda-pdf home">
-        <span class="brand-mark" aria-hidden="true">λ</span>
-        <span>@pdfs/lambda-pdf</span>
-      </a>
-      <button class="nav-toggle" type="button" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">
-        Menu
-      </button>
-      <nav aria-label="Primary navigation">
+      <a class="brand" href="./index.html" aria-label="@pdfs/lambda-pdf home"><span class="brand-mark" aria-hidden="true">λ</span><span class="brand-scope">@pdfs/</span>lambda-pdf</a>
+      <nav class="site-nav" aria-label="Primary">
         <ul class="nav-links" id="primary-nav">
-          <li><a href="./index.html">Home</a></li>
-          <li><a href="./docs.html" aria-current="page">Documentation</a></li>
-          <li><a href="./benchmarks.html">Benchmarks &amp; Migrations</a></li>
-          <li><a class="nav-external" href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR ↗</a></li>
-          <li><a class="nav-external" href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer">GitHub ↗</a></li>
+          <li><a href="./index.html">Overview</a></li>
+          <li><a href="./benchmarks.html">Benchmarks</a></li>
+          <li><a href="./docs.html" aria-current="page">Docs</a></li>
+          <li><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR</a></li>
+          <li><a href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer">GitHub</a></li>
         </ul>
       </nav>
+      <div class="currency">
+        <span class="currency-label" id="currency-label">Currency</span>
+        <div class="seg" role="radiogroup" aria-labelledby="currency-label" data-currency-switch>
+          <button type="button" class="seg-btn" role="radio" aria-checked="true" tabindex="0" data-currency="USD">USD<span class="seg-sym">$</span></button>
+          <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-currency="EUR">EUR<span class="seg-sym">€</span></button>
+          <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-currency="BRL">BRL<span class="seg-sym">R$</span></button>
+        </div>
+      </div>
+      <button class="nav-toggle" type="button" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">Menu</button>
     </div>
   </header>
 
-  <section class="hero hero-compact">
+  <header class="report-hero">
     <div class="container">
-      <div class="hero-badge">
-        <span class="hero-badge-dot" aria-hidden="true"></span>
-        <span>Developer Documentation</span>
-      </div>
-      <h1 style="font-size:clamp(1.85rem,3.4vw,2.7rem);margin-bottom:0.65rem;">API Reference &amp; AWS Lambda Guide</h1>
-      <p class="hero-subtitle" style="margin-bottom:0;">
-        Everything you need to install, deploy, and migrate HTML-to-PDF workloads from Puppeteer to <code>@pdfs/lambda-pdf</code>.
-      </p>
+      <div class="hero-kicker"><span class="tag">Documentation</span><span>@pdfs/lambda-pdf 0.1.0 on JSR</span></div>
+      <h1>API reference and AWS Lambda guide</h1>
+      <p class="hero-lede">Install, render your first PDF, deploy to a 256 MB Lambda function, and move an existing Puppeteer codebase across, with every option and default documented.</p>
+      <div class="data-error" data-error-slot role="alert" hidden></div>
     </div>
-  </section>
+  </header>
 
   <main id="main-content" class="container docs-layout">
-    <aside class="docs-toc" aria-label="Documentation table of contents">
+    <aside class="docs-toc" aria-label="On this page">
       <p class="docs-toc-title">On this page</p>
       <ul>
         <li><a href="#installation">Installation</a></li>
-        <li><a href="#quick-start">Quick Start</a></li>
-        <li><a href="#aws-lambda">AWS Lambda Deployment</a></li>
-        <li><a href="#pdf-options">18 PDFOptions Reference</a></li>
-        <li><a href="#api-reference">Browser &amp; Page API</a></li>
-        <li><a href="#fonts">Embedded &amp; Custom Fonts</a></li>
-        <li><a href="#migration-skill">One-Prompt Migration Skill</a></li>
-        <li><a href="#security-scope">Security &amp; Scope</a></li>
+        <li><a href="#quick-start">Quick start</a></li>
+        <li><a href="#aws-lambda">AWS Lambda deployment</a></li>
+        <li><a href="#puppeteer-compat">Puppeteer compatibility</a></li>
+        <li><a href="#pdf-options">PDFOptions reference</a></li>
+        <li><a href="#api-reference">Browser and Page API</a></li>
+        <li><a href="#fonts">Embedded and custom fonts</a></li>
+        <li><a href="#architecture">Architecture</a></li>
+        <li><a href="#migration-skill">One-prompt migration skill</a></li>
+        <li><a href="#tradeoffs">Tradeoffs and limitations</a></li>
+        <li><a href="#security-scope">Security and scope</a></li>
       </ul>
     </aside>
 
     <article class="docs-content">
       <section id="installation">
         <h2>Installation</h2>
-        <p><code>@pdfs/lambda-pdf</code> is published on <a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR</a> as a single self-contained ESM package with explicit TypeScript types (no slow types) and zero native binary downloads.</p>
+        <p><code>@pdfs/lambda-pdf</code> is published on <a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR</a> as one self-contained ESM package with explicit TypeScript types (no slow types) and no native binary downloads.</p>
         <div class="code-card">
-          <div class="code-card-header">
-            <span>Install for your runtime</span>
-            <button class="copy-btn" type="button" data-copy-target="doc-install">Copy</button>
-          </div>
+          <div class="code-card-header"><span>Install for your runtime</span><button class="copy-btn" type="button" data-copy-target="doc-install">Copy</button></div>
           <pre><code id="doc-install"># Deno 2.x
 deno add jsr:@pdfs/lambda-pdf
 
@@ -138,20 +163,52 @@ pnpm dlx jsr add @pdfs/lambda-pdf
 bunx jsr add @pdfs/lambda-pdf</code></pre>
         </div>
         <div class="callout">
-          <strong>Node.js 18 compatibility:</strong> The bundled Wasm glue uses <code>.mjs</code> (works with or without <code>"type": "module"</code>) and lazily polyfills <code>globalThis.crypto</code> from <code>node:crypto</code> when missing.
+          <strong>Node.js 18 compatibility:</strong> the bundled Wasm glue uses <code>.mjs</code> (works with or without <code>"type": "module"</code>) and lazily polyfills <code>globalThis.crypto</code> from <code>node:crypto</code> when it is missing.
         </div>
       </section>
 
       <section id="quick-start">
-        <h2>Quick Start</h2>
+        <h2>Quick start</h2>
 
-        <h3>1. Functional API (<code>pdf()</code> &amp; <code>createPDFStream()</code>)</h3>
-        <p>Recommended for AWS Lambda handlers, API routes, and serverless workers that turn an HTML string directly into PDF bytes or a Web <code>ReadableStream&lt;Uint8Array&gt;</code>.</p>
-        <div class="code-card">
-          <div class="code-card-header">
-            <span>quick-start.ts</span>
-            <button class="copy-btn" type="button" data-copy-target="doc-quick-fn">Copy</button>
+        <h3>Your runtime</h3>
+        <div class="tabs" role="tablist" aria-label="Runtime" data-tabs>
+          <button class="tab" type="button" role="tab" aria-selected="true" aria-controls="rt-deno" id="rt-tab-deno" tabindex="0">Deno</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="rt-node" id="rt-tab-node" tabindex="-1">Node.js</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="rt-bun" id="rt-tab-bun" tabindex="-1">Bun</button>
+        </div>
+        <div id="rt-deno" role="tabpanel" aria-labelledby="rt-tab-deno">
+          <div class="code-card" style="margin-top:0">
+            <div class="code-card-header"><span>main.ts (deno run --allow-write main.ts)</span><button class="copy-btn" type="button" data-copy-target="doc-rt-deno">Copy</button></div>
+            <pre><code id="doc-rt-deno"><span class="tok-kw">import</span> { pdf } <span class="tok-kw">from</span> <span class="tok-str">"jsr:@pdfs/lambda-pdf"</span>;
+
+<span class="tok-kw">const</span> bytes = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(<span class="tok-str">"&lt;h1&gt;Hello from Deno&lt;/h1&gt;"</span>, { format: <span class="tok-str">"A4"</span> });
+<span class="tok-kw">await</span> Deno.<span class="tok-fn">writeFile</span>(<span class="tok-str">"hello.pdf"</span>, bytes);</code></pre>
           </div>
+        </div>
+        <div id="rt-node" role="tabpanel" aria-labelledby="rt-tab-node" hidden>
+          <div class="code-card" style="margin-top:0">
+            <div class="code-card-header"><span>main.mjs (node main.mjs)</span><button class="copy-btn" type="button" data-copy-target="doc-rt-node">Copy</button></div>
+            <pre><code id="doc-rt-node"><span class="tok-kw">import</span> { writeFile } <span class="tok-kw">from</span> <span class="tok-str">"node:fs/promises"</span>;
+<span class="tok-kw">import</span> { pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
+
+<span class="tok-kw">const</span> bytes = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(<span class="tok-str">"&lt;h1&gt;Hello from Node.js&lt;/h1&gt;"</span>, { format: <span class="tok-str">"A4"</span> });
+<span class="tok-kw">await</span> <span class="tok-fn">writeFile</span>(<span class="tok-str">"hello.pdf"</span>, bytes);</code></pre>
+          </div>
+        </div>
+        <div id="rt-bun" role="tabpanel" aria-labelledby="rt-tab-bun" hidden>
+          <div class="code-card" style="margin-top:0">
+            <div class="code-card-header"><span>main.ts (bun main.ts)</span><button class="copy-btn" type="button" data-copy-target="doc-rt-bun">Copy</button></div>
+            <pre><code id="doc-rt-bun"><span class="tok-kw">import</span> { pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
+
+<span class="tok-kw">const</span> bytes = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(<span class="tok-str">"&lt;h1&gt;Hello from Bun&lt;/h1&gt;"</span>, { format: <span class="tok-str">"A4"</span> });
+<span class="tok-kw">await</span> Bun.<span class="tok-fn">write</span>(<span class="tok-str">"hello.pdf"</span>, bytes);</code></pre>
+          </div>
+        </div>
+
+        <h3>1. Functional API (<code>pdf()</code> and <code>createPDFStream()</code>)</h3>
+        <p>Recommended for AWS Lambda handlers, API routes and serverless workers that turn an HTML string into PDF bytes or a Web <code>ReadableStream&lt;Uint8Array&gt;</code>.</p>
+        <div class="code-card">
+          <div class="code-card-header"><span>quick-start.ts</span><button class="copy-btn" type="button" data-copy-target="doc-quick-fn">Copy</button></div>
           <pre><code id="doc-quick-fn"><span class="tok-kw">import</span> { createPDFStream, pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
 
 <span class="tok-kw">const</span> bytes: <span class="tok-type">Uint8Array</span> = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(
@@ -170,12 +227,9 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
 );</code></pre>
         </div>
 
-        <h3>2. Drop-In Puppeteer API (<code>puppeteer.launch()</code>)</h3>
+        <h3>2. Drop-in Puppeteer API (<code>puppeteer.launch()</code>)</h3>
         <div class="code-card">
-          <div class="code-card-header">
-            <span>puppeteer-compat.ts</span>
-            <button class="copy-btn" type="button" data-copy-target="doc-quick-pup">Copy</button>
-          </div>
+          <div class="code-card-header"><span>puppeteer-compat.ts</span><button class="copy-btn" type="button" data-copy-target="doc-quick-pup">Copy</button></div>
           <pre><code id="doc-quick-pup"><span class="tok-kw">import</span> puppeteer <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
 
 <span class="tok-kw">const</span> browser = <span class="tok-kw">await</span> puppeteer.<span class="tok-fn">launch</span>();
@@ -197,19 +251,16 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
       </section>
 
       <section id="aws-lambda">
-        <h2>AWS Lambda Deployment Guide</h2>
-        <p>With <code>@pdfs/lambda-pdf</code>, PDF generation becomes a standard zip-deployed Node.js 20/22 ESM Lambda function:</p>
+        <h2>AWS Lambda deployment</h2>
+        <p>PDF generation becomes a standard ZIP-deployed Node.js 20/22 ESM function:</p>
         <ol>
-          <li><strong>Remove Chromium layers &amp; dependencies:</strong> Uninstall <code>puppeteer</code>, <code>puppeteer-core</code>, <code>@sparticuz/chromium</code>, and <code>chrome-aws-lambda</code>. Delete Chromium Lambda layers and <code>--no-sandbox</code> launch arguments.</li>
-          <li><strong>Downsize memory:</strong> Start at <strong>256 MB–512 MB</strong> instead of 1769 MB–2048 MB. See the <a href="./benchmarks.html#lambda-tiers">AWS Lambda Tier Survival Matrix</a> for measured PASS/OOM results.</li>
-          <li><strong>Use ESM &amp; return binary base64:</strong> Set API Gateway binary media types to include <code>application/pdf</code> and return <code>isBase64Encoded: true</code> (or upload <code>Uint8Array</code> directly via S3 <code>PutObjectCommand</code>).</li>
-          <li><strong>Reuse warm containers naturally:</strong> The compiled Wasm module stays initialized across warm invocations with flat memory behavior (see OLS memory slope in <a href="./benchmarks.html#warm-steady-state">Benchmarks</a>).</li>
+          <li><strong>Remove Chromium layers and dependencies.</strong> Uninstall <code>puppeteer</code>, <code>puppeteer-core</code>, <code>@sparticuz/chromium</code> and <code>chrome-aws-lambda</code>. Delete Chromium Lambda layers and <code>--no-sandbox</code> launch arguments.</li>
+          <li><strong>Downsize memory.</strong> Start at <strong>256–512 MB</strong> instead of 1769–2048 MB. The <a href="./benchmarks.html#lambda-tiers">Lambda memory tier matrix</a> shows measured pass/OOM results.</li>
+          <li><strong>Use ESM and return binary as base64.</strong> Add <code>application/pdf</code> to API Gateway binary media types and return <code>isBase64Encoded: true</code>, or upload the <code>Uint8Array</code> directly with S3 <code>PutObjectCommand</code>.</li>
+          <li><strong>Let warm containers do the work.</strong> The compiled Wasm module stays initialized across warm invocations, with flat memory behavior (see the RSS slope in <a href="./benchmarks.html#warm-steady-state">Benchmarks</a>).</li>
         </ol>
         <div class="code-card">
-          <div class="code-card-header">
-            <span>index.mjs — API Gateway Lambda Proxy Response</span>
-            <button class="copy-btn" type="button" data-copy-target="doc-lambda-handler">Copy</button>
-          </div>
+          <div class="code-card-header"><span>index.mjs (API Gateway Lambda proxy response)</span><button class="copy-btn" type="button" data-copy-target="doc-lambda-handler">Copy</button></div>
           <pre><code id="doc-lambda-handler"><span class="tok-kw">import</span> { pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
 
 <span class="tok-kw">export const</span> <span class="tok-fn">handler</span> = <span class="tok-kw">async</span> (event) =&gt; {
@@ -238,30 +289,50 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
   };
 };</code></pre>
         </div>
-        <div class="callout win">
-          <strong>Tip for cost savings:</strong> Deploying on <code>arm64</code> (AWS Graviton2) cuts Lambda GB-second compute cost by ~20% compared to <code>x86_64</code>. Estimate your savings on the <a href="./index.html#cost-calculator">interactive AWS Lambda Cost Calculator</a>.
+        <div class="callout callout-accent">
+          <strong>Cost.</strong> On the canonical invoice, a million PDFs cost <span data-bind="c.lambda-pdf.usdPer1MPdfs" data-fmt="money" data-usd="0.33">$0.33</span> on 256 MB arm64,
+          against <span data-bind="c.puppeteer.usdPer1MPdfs" data-fmt="money" data-usd="3.14">$3.14</span> for Puppeteer on 1769 MB x86_64 and
+          <span data-bind="c.puppeteer-sparticuz.usdPer1MPdfs" data-fmt="money" data-usd="4.53">$4.53</span> with <code>@sparticuz/chromium</code>. Graviton (<code>arm64</code>) is about 20% cheaper per GB-second than <code>x86_64</code>.
+          Try your own volume in the <a href="./benchmarks.html#economics">cost calculator</a>. <span data-fx-note>Shown in US dollars.</span>
+        </div>
+      </section>
+
+      <section id="puppeteer-compat">
+        <h2>Puppeteer compatibility</h2>
+        <p>The PDF path of <a href="https://pptr.dev/" target="_blank" rel="noopener noreferrer">Puppeteer</a> keeps its names, signatures and defaults. Browser automation beyond rendering does not exist here, because there is no browser.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">Puppeteer API</th><th scope="col">@pdfs/lambda-pdf</th><th scope="col">Notes</th></tr></thead>
+            <tbody>
+              <tr><td><code>puppeteer.launch()</code></td><td class="compat-yes">✓ Supported</td><td>Returns a lightweight <code>Browser</code>; launch options are accepted and Chromium flags are ignored.</td></tr>
+              <tr><td><code>browser.newPage()</code>, <code>pages()</code>, <code>close()</code>, <code>connected</code></td><td class="compat-yes">✓ Supported</td><td>Plus <code>await using</code> via <code>Symbol.asyncDispose</code>.</td></tr>
+              <tr><td><code>page.setContent()</code>, <code>page.goto()</code></td><td class="compat-yes">✓ Supported</td><td><code>about:blank</code>, <code>data:</code>, <code>file://</code>, <code>http(s)://</code>; <code>waitUntil</code>, <code>timeout</code> and <code>signal</code> honored.</td></tr>
+              <tr><td><code>page.pdf()</code>, <code>page.createPDFStream()</code></td><td class="compat-yes">✓ Supported</td><td>All 18 <code>PDFOptions</code> with Puppeteer's defaults.</td></tr>
+              <tr><td><code>page.addStyleTag()</code></td><td class="compat-yes">✓ Supported</td><td><code>content</code>, <code>path</code> and <code>url</code>.</td></tr>
+              <tr><td><code>page.emulateMediaType()</code>, <code>emulateMediaFeatures()</code></td><td class="compat-yes">✓ Supported</td><td><code>print</code> is the default for PDF output, as in Chromium.</td></tr>
+              <tr><td><code>page.setViewport()</code>, <code>viewport()</code>, <code>setDefaultTimeout()</code></td><td class="compat-yes">✓ Supported</td><td>Default viewport <code>800×600</code>, default timeout <code>30_000</code> ms.</td></tr>
+              <tr><td><code>page.content()</code>, <code>title()</code>, <code>url()</code></td><td class="compat-yes">✓ Supported</td><td>Inspect the current document.</td></tr>
+              <tr><td><code>page.addFont()</code></td><td class="compat-part">+ Extension</td><td>Not in Puppeteer; registers TTF/OTF/WOFF bytes without a font server.</td></tr>
+              <tr><td><code>page.evaluate()</code>, <code>$eval</code>, <code>waitForFunction()</code></td><td class="compat-no">✕ Not available</td><td>No JavaScript runs. Pre-render on the server (for example <code>renderToStaticMarkup</code>).</td></tr>
+              <tr><td><code>page.screenshot()</code></td><td class="compat-no">✕ Not available</td><td>PDF output only.</td></tr>
+              <tr><td><code>click()</code>, <code>type()</code>, network interception</td><td class="compat-no">✕ Not available</td><td>Browser automation is out of scope.</td></tr>
+            </tbody>
+          </table>
         </div>
       </section>
 
       <section id="pdf-options">
-        <h2>Complete 18-Property <code>PDFOptions</code> Reference</h2>
-        <p>Every property from Puppeteer's <code>PDFOptions</code> interface is supported with exact matching types and defaults. A deprecated compatibility alias <code>PdfOptions</code> is also exported.</p>
+        <h2>The 18 <code>PDFOptions</code></h2>
+        <p>Every property of Puppeteer's <code>PDFOptions</code> interface is supported with matching types and defaults. A deprecated compatibility alias <code>PdfOptions</code> is also exported.</p>
         <div class="table-wrap">
           <table>
-            <thead>
-              <tr>
-                <th>Property</th>
-                <th>Type</th>
-                <th>Default</th>
-                <th>Behavior</th>
-              </tr>
-            </thead>
+            <thead><tr><th scope="col">Property</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr></thead>
             <tbody>
               <tr><td><code>scale</code></td><td><code>number</code></td><td><code>1</code></td><td>Content render scale in <code>[0.1, 2.0]</code>; throws <code>RangeError</code> outside bounds.</td></tr>
-              <tr><td><code>displayHeaderFooter</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Renders header &amp; footer templates in top/bottom margin bands.</td></tr>
+              <tr><td><code>displayHeaderFooter</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Renders header and footer templates in the top and bottom margin bands.</td></tr>
               <tr><td><code>headerTemplate</code></td><td><code>string</code></td><td>Chromium default</td><td>HTML template supporting <code>.date</code>, <code>.title</code>, <code>.url</code>, <code>.pageNumber</code>, <code>.totalPages</code>.</td></tr>
               <tr><td><code>footerTemplate</code></td><td><code>string</code></td><td>Chromium default</td><td>HTML template with the same injected classes as <code>headerTemplate</code>.</td></tr>
-              <tr><td><code>printBackground</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Suppresses element backgrounds/gradients unless <code>true</code> or <code>print-color-adjust: exact</code>.</td></tr>
+              <tr><td><code>printBackground</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Suppresses element backgrounds and gradients unless <code>true</code> or <code>print-color-adjust: exact</code>.</td></tr>
               <tr><td><code>landscape</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Swaps resolved paper width and height.</td></tr>
               <tr><td><code>pageRanges</code></td><td><code>string</code></td><td><code>""</code></td><td>Comma-separated ranges (e.g. <code>"1-3, 5, 7-"</code>, <code>"-2"</code>); preserves total page count.</td></tr>
               <tr><td><code>format</code></td><td><code>PaperFormat</code></td><td><code>'letter'</code></td><td>Case-insensitive: <code>Letter</code>, <code>Legal</code>, <code>Tabloid</code>, <code>Ledger</code>, <code>A0</code>–<code>A6</code> (overrides <code>width</code>/<code>height</code>).</td></tr>
@@ -269,11 +340,11 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
               <tr><td><code>height</code></td><td><code>string | number</code></td><td>Letter (<code>11in</code>)</td><td>Number (CSS <code>px</code>) or string with unit (<code>px</code>, <code>in</code>, <code>cm</code>, <code>mm</code>, <code>pt</code>, <code>pc</code>).</td></tr>
               <tr><td><code>preferCSSPageSize</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Gives CSS <code>@page { size; margin; }</code> priority over <code>format</code>/<code>width</code>/<code>height</code>/<code>margin</code>.</td></tr>
               <tr><td><code>margin</code></td><td><code>PDFMargin</code></td><td><code>undefined</code> (0)</td><td><code>{ top?, right?, bottom?, left? }</code> in CSS units or numbers (<code>px</code>).</td></tr>
-              <tr><td><code>path</code></td><td><code>string</code></td><td><code>undefined</code></td><td>Writes output PDF directly to disk (relative to CWD) on Deno, Node.js, and Bun.</td></tr>
-              <tr><td><code>omitBackground</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Hides default white page canvas to allow transparent PDFs.</td></tr>
-              <tr><td><code>tagged</code></td><td><code>boolean</code></td><td><code>true</code></td><td>Emits PDF accessibility structure tree (<code>SkPDF::StructureElementNode</code>).</td></tr>
-              <tr><td><code>outline</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Generates PDF bookmarks/outline from document headings (<code>&lt;h1&gt;</code>–<code>&lt;h6&gt;</code>).</td></tr>
-              <tr><td><code>timeout</code></td><td><code>number</code></td><td><code>30_000</code></td><td>Timeout in milliseconds (<code>0</code> disables timeout; respects <code>page.setDefaultTimeout</code>).</td></tr>
+              <tr><td><code>path</code></td><td><code>string</code></td><td><code>undefined</code></td><td>Writes the PDF to disk (relative to CWD) on Deno, Node.js and Bun.</td></tr>
+              <tr><td><code>omitBackground</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Hides the default white page canvas to allow transparent PDFs.</td></tr>
+              <tr><td><code>tagged</code></td><td><code>boolean</code></td><td><code>true</code></td><td>Emits the PDF accessibility structure tree (<code>SkPDF::StructureElementNode</code>).</td></tr>
+              <tr><td><code>outline</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Generates PDF bookmarks from document headings (<code>&lt;h1&gt;</code>–<code>&lt;h6&gt;</code>).</td></tr>
+              <tr><td><code>timeout</code></td><td><code>number</code></td><td><code>30_000</code></td><td>Timeout in milliseconds (<code>0</code> disables it; respects <code>page.setDefaultTimeout</code>).</td></tr>
               <tr><td><code>waitForFonts</code></td><td><code>boolean</code></td><td><code>true</code></td><td>Awaits external <code>@font-face</code> fetches before rendering.</td></tr>
             </tbody>
           </table>
@@ -281,9 +352,9 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
       </section>
 
       <section id="api-reference">
-        <h2>Complete <code>Browser</code> &amp; <code>Page</code> API Reference</h2>
+        <h2><code>Browser</code> and <code>Page</code> API</h2>
 
-        <h3>Module Exports (<code>@pdfs/lambda-pdf</code>)</h3>
+        <h3>Module exports (<code>@pdfs/lambda-pdf</code>)</h3>
         <ul>
           <li><code>pdf(html, options?)</code> → <code>Promise&lt;Uint8Array&gt;</code></li>
           <li><code>createPDFStream(html, options?)</code> → <code>Promise&lt;ReadableStream&lt;Uint8Array&gt;&gt;</code></li>
@@ -297,13 +368,11 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
         <h3><code>Browser</code></h3>
         <div class="table-wrap">
           <table>
-            <thead>
-              <tr><th>Member</th><th>Signature / Return</th><th>Notes</th></tr>
-            </thead>
+            <thead><tr><th scope="col">Member</th><th scope="col">Signature / return</th><th scope="col">Notes</th></tr></thead>
             <tbody>
               <tr><td><code>connected</code></td><td><code>boolean</code> (getter)</td><td><code>true</code> until <code>close()</code> is called.</td></tr>
-              <tr><td><code>newPage()</code></td><td><code>Promise&lt;Page&gt;</code></td><td>Creates a lightweight page inheriting default viewport (<code>800×600</code>) and timeout (<code>30_000</code> ms).</td></tr>
-              <tr><td><code>pages()</code></td><td><code>Promise&lt;Page[]&gt;</code></td><td>Returns all currently open <code>Page</code> instances.</td></tr>
+              <tr><td><code>newPage()</code></td><td><code>Promise&lt;Page&gt;</code></td><td>Creates a lightweight page with the default viewport (<code>800×600</code>) and timeout (<code>30_000</code> ms).</td></tr>
+              <tr><td><code>pages()</code></td><td><code>Promise&lt;Page[]&gt;</code></td><td>Returns all open <code>Page</code> instances.</td></tr>
               <tr><td><code>close()</code></td><td><code>Promise&lt;void&gt;</code></td><td>Closes all open pages and disconnects the browser.</td></tr>
               <tr><td><code>[Symbol.asyncDispose]()</code></td><td><code>Promise&lt;void&gt;</code></td><td>Supports <code>await using browser = await launch()</code>.</td></tr>
             </tbody>
@@ -313,21 +382,19 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
         <h3><code>Page</code></h3>
         <div class="table-wrap">
           <table>
-            <thead>
-              <tr><th>Member</th><th>Notes</th></tr>
-            </thead>
+            <thead><tr><th scope="col">Member</th><th scope="col">Notes</th></tr></thead>
             <tbody>
-              <tr><td><code>setContent(html, options?)</code></td><td>Sets raw HTML markup and extracts <code>&lt;title&gt;</code>; accepts <code>WaitForOptions</code> (<code>timeout</code>, <code>waitUntil</code>, <code>signal</code>).</td></tr>
-              <tr><td><code>goto(url, options?)</code></td><td>Supports <code>about:blank</code>, <code>data:</code>, <code>file://</code>, and <code>http(s)://</code> URLs with timeout/abort handling.</td></tr>
-              <tr><td><code>addStyleTag({ url?, path?, content? })</code></td><td>Injects raw CSS, local stylesheet file, or remote stylesheet URL.</td></tr>
-              <tr><td><code>addFont({ family, data, weight?, italic? })</code></td><td>Registers raw TTF/OTF/WOFF bytes for custom brand or non-Latin typography.</td></tr>
+              <tr><td><code>setContent(html, options?)</code></td><td>Sets raw HTML and extracts <code>&lt;title&gt;</code>; accepts <code>WaitForOptions</code> (<code>timeout</code>, <code>waitUntil</code>, <code>signal</code>).</td></tr>
+              <tr><td><code>goto(url, options?)</code></td><td>Supports <code>about:blank</code>, <code>data:</code>, <code>file://</code> and <code>http(s)://</code> URLs with timeout and abort handling.</td></tr>
+              <tr><td><code>addStyleTag({ url?, path?, content? })</code></td><td>Injects raw CSS, a local stylesheet file or a remote stylesheet URL.</td></tr>
+              <tr><td><code>addFont({ family, data, weight?, italic? })</code></td><td>Registers raw TTF/OTF/WOFF bytes for brand or non-Latin typography.</td></tr>
               <tr><td><code>emulateMediaType(type)</code></td><td>Switches between <code>"print"</code> (default for <code>pdf()</code>) and <code>"screen"</code>.</td></tr>
               <tr><td><code>emulateMediaFeatures(features)</code></td><td>Sets CSS media feature overrides (<code>MediaFeature[]</code>).</td></tr>
-              <tr><td><code>setViewport(viewport)</code> / <code>viewport()</code></td><td>Gets or sets emulated viewport width/height (default <code>800×600</code>).</td></tr>
-              <tr><td><code>setDefaultTimeout(ms)</code> / <code>getDefaultTimeout()</code></td><td>Configures default page timeout (<code>0</code> disables).</td></tr>
+              <tr><td><code>setViewport(viewport)</code> / <code>viewport()</code></td><td>Gets or sets the emulated viewport (default <code>800×600</code>).</td></tr>
+              <tr><td><code>setDefaultTimeout(ms)</code> / <code>getDefaultTimeout()</code></td><td>Configures the default page timeout (<code>0</code> disables it).</td></tr>
               <tr><td><code>pdf(options?)</code></td><td>Renders and returns <code>Promise&lt;Uint8Array&gt;</code> (and writes to <code>options.path</code> when set).</td></tr>
               <tr><td><code>createPDFStream(options?)</code></td><td>Renders and returns <code>Promise&lt;ReadableStream&lt;Uint8Array&gt;&gt;</code>.</td></tr>
-              <tr><td><code>content()</code> / <code>title()</code> / <code>url()</code></td><td>Inspects current document markup, extracted title, and location URL.</td></tr>
+              <tr><td><code>content()</code> / <code>title()</code> / <code>url()</code></td><td>Current document markup, extracted title and location URL.</td></tr>
               <tr><td><code>close()</code> / <code>isClosed()</code> / <code>[Symbol.asyncDispose]()</code></td><td>Releases page state and supports <code>await using</code>.</td></tr>
             </tbody>
           </table>
@@ -335,13 +402,11 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
       </section>
 
       <section id="fonts">
-        <h2>Embedded &amp; Custom Fonts</h2>
-        <p>Seven font faces are compiled directly into the WebAssembly binary via <code>include_bytes!</code> in <code>rs_lib/src/fonts.rs</code> — no <code>/usr/share/fonts</code>, fontconfig, or Lambda font layer required:</p>
+        <h2>Embedded and custom fonts</h2>
+        <p>Seven font faces are compiled into the WebAssembly binary via <code>include_bytes!</code> in <code>rs_lib/src/fonts.rs</code>. No <code>/usr/share/fonts</code>, fontconfig or Lambda font layer is needed:</p>
         <div class="table-wrap">
           <table>
-            <thead>
-              <tr><th>Generic CSS Family</th><th>Embedded Typeface</th><th>Included Weights &amp; Styles</th></tr>
-            </thead>
+            <thead><tr><th scope="col">Generic CSS family</th><th scope="col">Embedded typeface</th><th scope="col">Weights and styles</th></tr></thead>
             <tbody>
               <tr><td><code>sans-serif</code></td><td>Open Sans</td><td>Regular (400), Bold (700), Italic (400i), Bold Italic (700i)</td></tr>
               <tr><td><code>serif</code></td><td>Liberation Serif</td><td>Regular (400), Bold (700)</td></tr>
@@ -349,13 +414,10 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
             </tbody>
           </table>
         </div>
-        <h3>Loading Custom Brand or Non-Latin Fonts</h3>
-        <p>Use <code>page.addFont()</code> or standard CSS <code>@font-face</code> rules (<code>data:</code> URIs or remote URLs fetched in TypeScript when <code>waitForFonts: true</code>):</p>
+        <h3>Loading brand or non-Latin fonts</h3>
+        <p>Use <code>page.addFont()</code> or standard CSS <code>@font-face</code> rules (<code>data:</code> URIs, or remote URLs fetched in TypeScript when <code>waitForFonts: true</code>):</p>
         <div class="code-card">
-          <div class="code-card-header">
-            <span>custom-font.ts</span>
-            <button class="copy-btn" type="button" data-copy-target="doc-custom-font">Copy</button>
-          </div>
+          <div class="code-card-header"><span>custom-font.ts</span><button class="copy-btn" type="button" data-copy-target="doc-custom-font">Copy</button></div>
           <pre><code id="doc-custom-font"><span class="tok-kw">import</span> { launch } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
 <span class="tok-kw">import</span> { readFile } <span class="tok-kw">from</span> <span class="tok-str">"node:fs/promises"</span>;
 
@@ -373,27 +435,64 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
         </div>
       </section>
 
-      <section id="migration-skill">
-        <h2>One-Prompt AI Migration Skill</h2>
-        <p>Copy or link <a href="https://github.com/luisfelipeluis49/lambda-pdf/blob/main/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md" target="_blank" rel="noopener noreferrer"><code>skills/migrate-puppeteer-to-lambda-pdf/SKILL.md</code></a> into your repo's skills directory (for example <code>.claude/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md</code>), then run:</p>
-        <div class="code-card">
-          <div class="code-card-header">
-            <span>Copyable agent prompt</span>
-            <button class="copy-btn" type="button" data-copy-target="doc-skill-prompt">Copy prompt</button>
+      <section id="architecture">
+        <h2>Architecture</h2>
+        <p>A render is a one-way trip: TypeScript gathers everything the page needs, Rust lays it out and Skia draws it. Nothing inside the Wasm module can reach the filesystem or the network.</p>
+        <div class="arch-flow">
+          <div class="arch-step">
+            <div class="lbl">TypeScript</div>
+            <h3>Collect</h3>
+            <p>Resolves <code>goto()</code>, <code>addStyleTag({ path })</code>, remote stylesheets, images and fonts (<code>src/io.ts</code>, <code>src/assets.ts</code>) into one self-contained JSON <code>RenderRequest</code>.</p>
           </div>
+          <div class="arch-step">
+            <div class="lbl">Rust</div>
+            <h3>Lay out</h3>
+            <p>Parses HTML and CSS, applies <code>@media print</code>, computes Flexbox and Grid with Taffy, and paginates with repeating table headers and margin bands.</p>
+          </div>
+          <div class="arch-step">
+            <div class="lbl">Skia</div>
+            <h3>Draw</h3>
+            <p>Writes vector PDF pages with subsetted embedded fonts, links, named destinations, outlines and the tagged structure tree.</p>
+          </div>
+        </div>
+        <ul>
+          <li><strong>Units.</strong> Skia's PDF backend works in 72 DPI points; CSS and Puppeteer use 96 DPI pixels. Each page is scaled by <code>0.75</code> right after <code>begin_page()</code>, so all layout math stays in CSS pixels and matches Chromium's page geometry.</li>
+          <li><strong>Packaging.</strong> Rust + <code>skia-safe</code> compile to <code>wasm32-unknown-emscripten</code> and are gzip + base64 inlined into one ESM file (<span data-bind="pkg.lambdaPdfInlineEsmMb" data-fmt="mb2">4.17 MB</span>; raw Wasm <span data-bind="pkg.lambdaPdfRawWasmMb" data-fmt="mb2">7.35 MB</span>). No <code>wasm-bindgen</code>, no postinstall download.</li>
+          <li><strong>Fonts.</strong> Open Sans, Liberation Serif and Liberation Mono are embedded with <code>include_bytes!</code>, so output never depends on the host's fonts.</li>
+          <li><strong>Isolation.</strong> Emscripten is built with <code>-sNO_FILESYSTEM=1</code>. Wasm memory is freed in a <code>finally</code> block after every render.</li>
+        </ul>
+      </section>
+
+      <section id="migration-skill">
+        <h2>One-prompt AI migration skill</h2>
+        <p>Copy or link <a href="https://github.com/luisfelipeluis49/lambda-pdf/blob/master/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md" target="_blank" rel="noopener noreferrer"><code>skills/migrate-puppeteer-to-lambda-pdf/SKILL.md</code></a> into your repo's skills directory (for example <code>.claude/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md</code>), then run:</p>
+        <div class="code-card">
+          <div class="code-card-header"><span>Agent prompt</span><button class="copy-btn" type="button" data-copy-target="doc-skill-prompt">Copy prompt</button></div>
           <pre><code id="doc-skill-prompt">Use the migrate-puppeteer-to-lambda-pdf skill to migrate this repo's PDF generation from Puppeteer to @pdfs/lambda-pdf.</code></pre>
         </div>
-        <p style="margin-top:0.85rem;">The skill systematically audits every <code>puppeteer</code> / <code>@sparticuz/chromium</code> call site, flags client-side JS or non-PDF usage (like <code>page.screenshot()</code>), swaps dependencies cleanly, migrates templates preserving Puppeteer defaults, and verifies output PDFs.</p>
+        <p>The skill audits every <code>puppeteer</code> and <code>@sparticuz/chromium</code> call site, flags client-side JavaScript or non-PDF usage (like <code>page.screenshot()</code>), swaps dependencies, migrates templates while preserving Puppeteer defaults, and verifies the output PDFs.</p>
+      </section>
+
+      <section id="tradeoffs">
+        <h2>Tradeoffs and limitations</h2>
+        <p>From the <a href="./benchmarks.html#tradeoffs">benchmark report</a>: cases where Chromium is still the better tool, or where you should test your own templates first.</p>
+        <ul>
+          <li><strong>Very long documents.</strong> The 52-page stress tier renders in <span data-bind="w.tier6-stress-megadoc.lp.warm" data-fmt="ms">714.9 ms</span> warm vs <span data-bind="w.tier6-stress-megadoc.cr.warm" data-fmt="ms">256.7 ms</span> with Puppeteer.</li>
+          <li><strong>Image-heavy pages.</strong> A 4-page report with base64 header images is <span data-bind="w.repo-dharmesh-fashion-report.crFasterWarm" data-fmt="x">1.5×</span> faster warm on Puppeteer.</li>
+          <li><strong>Node.js cold starts.</strong> Wasm compilation adds about <span data-bind="cold.lambda-pdf-node.init" data-fmt="ms0">479 ms</span> on Node.js 18, for a <span data-bind="cold.lambda-pdf-node.p50" data-fmt="ms0">645 ms</span> first PDF. That still beats <code>@sparticuz/chromium</code> on Lambda (<span data-bind="c.puppeteer-sparticuz.coldStartMs" data-fmt="ms0">1,696 ms</span>), but not a pre-installed Chromium (<span data-bind="cold.chromium.p50" data-fmt="ms0">296 ms</span>).</li>
+          <li><strong>Pixel fidelity.</strong> Text matches closely, but anti-aliasing and font metrics differ from Chromium. Check the <a href="./benchmarks.html#visual-comparator">visual comparator</a> for a template like yours.</li>
+          <li><strong>No JavaScript.</strong> Client-rendered pages, Canvas/WebGL charts and scripted DOM changes need server-side pre-rendering or Chromium.</li>
+        </ul>
       </section>
 
       <section id="security-scope">
-        <h2>Security &amp; Scope</h2>
+        <h2>Security and scope</h2>
         <ul>
-          <li><strong>Strict I/O boundary:</strong> The Rust/Skia Wasm binary is compiled with <code>-sNO_FILESYSTEM=1</code> and has zero direct filesystem or network access. All <code>path</code>, <code>addStyleTag({ path })</code>, <code>file://</code>, and <code>http(s)://</code> fetches run solely inside TypeScript (<code>src/io.ts</code>, <code>src/assets.ts</code>) before passing a self-contained JSON payload into Wasm.</li>
-          <li><strong>Memory safety:</strong> Wasm allocations are strictly freed via <code>_lambda_pdf_dealloc</code> and <code>_lambda_pdf_clear</code> in <code>finally</code> blocks after every render.</li>
-          <li><strong>No client-side JavaScript execution:</strong> <code>@pdfs/lambda-pdf</code> renders HTML &amp; CSS statically with Skia + Taffy. That eliminates untrusted JS execution inside your PDF renderer. For SPAs (React/Vue/Svelte), pre-render HTML server-side (e.g. <code>renderToStaticMarkup</code>) before calling <code>pdf()</code>.</li>
-          <li><strong>CSS limitations (honest scope):</strong> Advanced browser-only visual effects like <code>backdrop-filter</code>, <code>position: sticky</code>, Canvas/WebGL JavaScript charts, or interactive DOM scripts are out of scope. Use static HTML/CSS or inline SVG charts for best results.</li>
-          <li><strong>Private/auth assets:</strong> Inline stylesheets, images, and fonts as <code>&lt;style&gt;</code>, <code>data:</code> URIs, <code>page.addStyleTag({ content })</code>, or <code>page.addFont()</code> when they live behind authentication or VPC boundaries.</li>
+          <li><strong>Strict I/O boundary.</strong> The Rust/Skia Wasm binary is compiled with <code>-sNO_FILESYSTEM=1</code> and has no direct filesystem or network access. All <code>path</code>, <code>addStyleTag({ path })</code>, <code>file://</code> and <code>http(s)://</code> fetches run in TypeScript (<code>src/io.ts</code>, <code>src/assets.ts</code>) before a self-contained JSON payload is passed into Wasm.</li>
+          <li><strong>Memory safety.</strong> Wasm allocations are freed via <code>_lambda_pdf_dealloc</code> and <code>_lambda_pdf_clear</code> in <code>finally</code> blocks after every render.</li>
+          <li><strong>No client-side JavaScript execution.</strong> HTML and CSS are rendered statically with Skia and Taffy, so untrusted scripts never run inside your PDF renderer. For SPAs (React, Vue, Svelte), pre-render HTML on the server (e.g. <code>renderToStaticMarkup</code>) before calling <code>pdf()</code>.</li>
+          <li><strong>CSS scope.</strong> Browser-only visual effects like <code>backdrop-filter</code>, <code>position: sticky</code>, Canvas/WebGL charts and interactive DOM scripts are out of scope. Use static HTML/CSS or inline SVG charts.</li>
+          <li><strong>Private or authenticated assets.</strong> Inline stylesheets, images and fonts as <code>&lt;style&gt;</code>, <code>data:</code> URIs, <code>page.addStyleTag({ content })</code> or <code>page.addFont()</code> when they sit behind authentication or a VPC.</li>
         </ul>
       </section>
     </article>
@@ -401,9 +500,42 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
 
   <footer class="site-footer">
     <div class="container">
-      <div class="footer-bottom" style="border-top:0;padding-top:0;">
-        <span>© @pdfs/lambda-pdf · MIT License</span>
-        <span><a href="./index.html" style="color:#cbd5e1;">Home</a> · <a href="./benchmarks.html" style="color:#cbd5e1;">Benchmarks</a> · <a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;">JSR</a> · <a href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;">GitHub</a></span>
+      <div class="footer-grid">
+        <div class="footer-col">
+          <a class="brand" href="./index.html"><span class="brand-mark" aria-hidden="true">λ</span><span class="brand-scope">@pdfs/</span>lambda-pdf</a>
+          <p>Puppeteer-compatible HTML and CSS to PDF, powered by Rust and Google Skia WebAssembly.</p>
+        </div>
+        <div class="footer-col">
+          <h3>Documentation</h3>
+          <ul>
+            <li><a href="#installation">Installation</a></li>
+            <li><a href="#aws-lambda">AWS Lambda guide</a></li>
+            <li><a href="#pdf-options">PDFOptions reference</a></li>
+            <li><a href="#api-reference">Browser and Page API</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h3>Benchmarks</h3>
+          <ul>
+            <li><a href="./benchmarks.html">Full report</a></li>
+            <li><a href="./benchmarks.html#economics">Cost calculator</a></li>
+            <li><a href="./benchmarks.html#lambda-tiers">Lambda memory tiers</a></li>
+            <li><a href="./benchmarks.html#migrated-repos">Four migrated repos</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h3>Project</h3>
+          <ul>
+            <li><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR package</a></li>
+            <li><a href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer">GitHub repository</a></li>
+            <li><a href="https://pptr.dev/" target="_blank" rel="noopener noreferrer">Puppeteer docs (pptr.dev)</a></li>
+            <li><a href="https://github.com/luisfelipeluis49/lambda-pdf/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">MIT license</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>MIT License. Built with Rust, Skia, Taffy and WebAssembly.</span>
+        <span>No cookies or tracking. Typefaces load from Google Fonts.</span>
       </div>
     </div>
   </footer>

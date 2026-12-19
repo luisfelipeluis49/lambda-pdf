@@ -4,25 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>@pdfs/lambda-pdf — Puppeteer-Compatible HTML to PDF in 4.2 MB of Skia WebAssembly</title>
-  <meta name="description" content="Replace headless Chromium on AWS Lambda, Node.js, Deno, and Bun with a 4.2 MB single-file Skia WebAssembly ESM bundle. Drop-in Puppeteer PDFOptions parity, zero system fonts, tagged PDFs, and real-world benchmark proof.">
+  <meta name="description" content="A Puppeteer-compatible HTML-to-PDF engine in a 4.2 MB Rust + Skia WebAssembly bundle. Measured against Puppeteer (pptr.dev): 2.7× faster warm renders, 67× smaller deployment and 89.5% lower AWS Lambda cost per million PDFs.">
   <link rel="canonical" href="https://luisfelipeluis49.github.io/lambda-pdf/">
   <meta name="robots" content="index, follow">
-  <meta name="theme-color" content="#0b1120">
+  <meta name="theme-color" content="#faf9f5">
 
-  <meta property="og:title" content="@pdfs/lambda-pdf — HTML to PDF in 4.2 MB of Skia WebAssembly">
-  <meta property="og:description" content="Puppeteer-compatible HTML/CSS-to-PDF engine for AWS Lambda, Deno, Node.js 18+, and Bun. Zero Chromium binary, zero system fonts, 18/18 PDFOptions parity.">
+  <meta property="og:title" content="@pdfs/lambda-pdf — HTML to PDF without shipping a browser">
+  <meta property="og:description" content="Puppeteer-compatible HTML/CSS-to-PDF for AWS Lambda, Deno, Node.js 18+ and Bun. Measured vs Puppeteer: 35.9 ms vs 97.1 ms warm p50, 4.17 MB vs 280 MB, $0.33 vs $3.14 per 1M PDFs.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://luisfelipeluis49.github.io/lambda-pdf/">
   <meta property="og:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="@pdfs/lambda-pdf vs Puppeteer: 2.7× faster warm renders, 67× smaller deployment, 89.5% lower cost per million PDFs">
   <meta property="og:site_name" content="@pdfs/lambda-pdf">
 
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="@pdfs/lambda-pdf — HTML to PDF in 4.2 MB of Skia WebAssembly">
-  <meta name="twitter:description" content="Drop-in Puppeteer HTML-to-PDF engine powered by Rust + Google Skia WebAssembly. Zero Chromium required.">
+  <meta name="twitter:title" content="@pdfs/lambda-pdf — HTML to PDF without shipping a browser">
+  <meta name="twitter:description" content="Drop-in Puppeteer page.pdf() replacement in 4.2 MB of Rust + Skia WebAssembly. Benchmarked against Puppeteer, Playwright, Browserless, PDFShift and DocRaptor.">
   <meta name="twitter:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
 
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%23c2461f%27/%3E%3Ctext%20x=%2716%27%20y=%2723%27%20font-family=%27Georgia%2Cserif%27%20font-size=%2720%27%20text-anchor=%27middle%27%20fill=%27white%27%3E%CE%BB%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap">
   <link rel="stylesheet" href="./styles.css">
   <script type="application/ld+json">
   {
@@ -36,6 +41,7 @@
         "description": "Puppeteer-compatible HTML and CSS to PDF rendering engine powered by Rust and Google Skia compiled to a single 4.2 MB WebAssembly ESM bundle with zero Chromium binary.",
         "url": "https://luisfelipeluis49.github.io/lambda-pdf/",
         "downloadUrl": "https://jsr.io/@pdfs/lambda-pdf",
+        "softwareVersion": "0.1.0",
         "license": "https://opensource.org/licenses/MIT",
         "offers": {
           "@type": "Offer",
@@ -61,22 +67,25 @@
 
   <header class="site-header">
     <div class="container nav-inner">
-      <a class="brand" href="./index.html" aria-label="@pdfs/lambda-pdf home">
-        <span class="brand-mark" aria-hidden="true">λ</span>
-        <span>@pdfs/lambda-pdf</span>
-      </a>
-      <button class="nav-toggle" type="button" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">
-        Menu
-      </button>
-      <nav aria-label="Primary navigation">
+      <a class="brand" href="./index.html" aria-label="@pdfs/lambda-pdf home"><span class="brand-mark" aria-hidden="true">λ</span><span class="brand-scope">@pdfs/</span>lambda-pdf</a>
+      <nav class="site-nav" aria-label="Primary">
         <ul class="nav-links" id="primary-nav">
-          <li><a href="./index.html" aria-current="page">Home</a></li>
-          <li><a href="./docs.html">Documentation</a></li>
-          <li><a href="./benchmarks.html">Benchmarks &amp; Migrations</a></li>
-          <li><a class="nav-external" href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR ↗</a></li>
-          <li><a class="nav-external" href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer">GitHub ↗</a></li>
+          <li><a href="./index.html" aria-current="page">Overview</a></li>
+          <li><a href="./benchmarks.html">Benchmarks</a></li>
+          <li><a href="./docs.html">Docs</a></li>
+          <li><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR</a></li>
+          <li><a href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer">GitHub</a></li>
         </ul>
       </nav>
+      <div class="currency">
+        <span class="currency-label" id="currency-label">Currency</span>
+        <div class="seg" role="radiogroup" aria-labelledby="currency-label" data-currency-switch>
+          <button type="button" class="seg-btn" role="radio" aria-checked="true" tabindex="0" data-currency="USD">USD<span class="seg-sym">$</span></button>
+          <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-currency="EUR">EUR<span class="seg-sym">€</span></button>
+          <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-currency="BRL">BRL<span class="seg-sym">R$</span></button>
+        </div>
+      </div>
+      <button class="nav-toggle" type="button" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">Menu</button>
     </div>
   </header>
 
@@ -84,99 +93,272 @@
     <section class="hero">
       <div class="container hero-grid">
         <div>
-          <div class="hero-badge">
-            <span class="hero-badge-dot" aria-hidden="true"></span>
-            <span>Rust + Google Skia · Single-File WebAssembly ESM</span>
+          <div class="hero-kicker">
+            <span class="tag">v0.1.0</span>
+            <span>Benchmarked against Puppeteer <span data-bind="env.puppeteerVersion">24.43.1</span> on <span data-bind="env.generatedAt" data-fmt="date">2026-12-19</span></span>
           </div>
-          <h1>
-            Puppeteer-Compatible HTML to PDF in
-            <span class="gradient-text">4.2 MB of Skia WebAssembly</span>
-            — Zero Chromium
-          </h1>
-          <p class="hero-subtitle">
-            Drop headless Chromium layers, <code>/tmp</code> font hacks, and 2 GB AWS Lambda containers.
-            <code>@pdfs/lambda-pdf</code> renders vector PDFs natively in AWS Lambda, Node.js 18+, Deno, and Bun
-            with full 18-property <code>PDFOptions</code> parity.
+          <h1>HTML to PDF, without shipping a browser.</h1>
+          <p class="hero-lede">
+            <code>@pdfs/lambda-pdf</code> renders the same <code>page.pdf()</code> output you get from Puppeteer, using Rust and Google Skia compiled to a
+            <span data-bind="c.lambda-pdf.deploymentSizeMb" data-fmt="mb2">4.17 MB</span> WebAssembly module. Same 18 <code>PDFOptions</code>, no Chromium binary,
+            no font layer, and it runs in a 256 MB AWS Lambda function.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="./docs.html">Read Docs</a>
-            <a class="btn btn-secondary" href="./benchmarks.html">Explore Benchmarks</a>
+            <a class="btn btn-primary" href="./benchmarks.html">Read the benchmark report</a>
+            <a class="btn btn-secondary" href="./docs.html#installation">Install guide</a>
           </div>
-        </div>
 
-        <div class="install-box" aria-label="Install commands">
-          <div class="install-tabs" role="tablist" aria-label="Package manager">
-            <button class="install-tab" type="button" role="tab" aria-selected="true" data-install-pm="deno">Deno</button>
-            <button class="install-tab" type="button" role="tab" aria-selected="false" data-install-pm="node">Node.js</button>
-            <button class="install-tab" type="button" role="tab" aria-selected="false" data-install-pm="pnpm">pnpm</button>
-            <button class="install-tab" type="button" role="tab" aria-selected="false" data-install-pm="bun">Bun</button>
+          <div class="install" aria-label="Install command">
+            <div class="install-tabs" role="tablist" aria-label="Package manager">
+              <button class="install-tab" type="button" role="tab" aria-selected="true" data-install-pm="deno">Deno</button>
+              <button class="install-tab" type="button" role="tab" aria-selected="false" data-install-pm="node">Node.js</button>
+              <button class="install-tab" type="button" role="tab" aria-selected="false" data-install-pm="pnpm">pnpm</button>
+              <button class="install-tab" type="button" role="tab" aria-selected="false" data-install-pm="bun">Bun</button>
+            </div>
+            <div class="install-row">
+              <code class="install-cmd"><span class="prompt" aria-hidden="true">$</span><span id="install-cmd-text">deno add jsr:@pdfs/lambda-pdf</span></code>
+              <button class="copy-btn" type="button" data-copy-target="install-cmd-text">Copy</button>
+            </div>
           </div>
-          <div class="install-cmd-row">
-            <code class="install-cmd" id="install-cmd"><span class="prompt">$</span><span id="install-cmd-text">deno add jsr:@pdfs/lambda-pdf</span></code>
-            <button class="copy-btn" type="button" id="install-copy-btn" data-copy-target="install-cmd-text">Copy</button>
-          </div>
-          <ul class="hero-meta-list">
-            <li>Zero Chromium binary</li>
-            <li>Zero system font dependencies</li>
+          <ul class="hero-facts">
+            <li>No Chromium binary</li>
+            <li>No system fonts</li>
+            <li>Tagged PDFs by default</li>
             <li>MIT licensed</li>
-            <li>AWS Lambda 256 MB ready</li>
           </ul>
         </div>
-      </div>
-    </section>
 
-    <section class="kpi-section" aria-label="Live benchmark highlights">
-      <div class="container">
-        <div class="kpi-grid" id="hero-kpi-grid">
-          <div class="kpi-card">
-            <div class="kpi-label">Inline ESM vs Chromium</div>
-            <div class="kpi-value win" id="kpi-bundle">—</div>
-            <div class="kpi-sub" id="kpi-bundle-sub">Loading live benchmark data…</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Cold-Start Speedup</div>
-            <div class="kpi-value win" id="kpi-cold">—</div>
-            <div class="kpi-sub" id="kpi-cold-sub">Loading live benchmark data…</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Warm Render Latency</div>
-            <div class="kpi-value" id="kpi-warm">—</div>
-            <div class="kpi-sub" id="kpi-warm-sub">Loading live benchmark data…</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Est. AWS Lambda Savings</div>
-            <div class="kpi-value win" id="kpi-savings">—</div>
-            <div class="kpi-sub" id="kpi-savings-sub">vs 1769 MB Chromium (arm64 / x86_64)</div>
-          </div>
-        </div>
-        <div id="data-error-slot" role="alert" hidden></div>
-      </div>
-    </section>
-
-    <section class="section" id="migration-tabs">
-      <div class="container">
-        <div class="section-header">
-          <span class="section-eyebrow">Drop-In Replacement</span>
-          <h2>Migrate from Puppeteer in Minutes — or One Prompt</h2>
-          <p>
-            Keep your existing <code>launch()</code> → <code>newPage()</code> → <code>page.pdf()</code> flow,
-            simplify to a single serverless <code>pdf()</code> call, or let your coding agent migrate the repo using our shipped <code>SKILL.md</code>.
-          </p>
-        </div>
-
-        <div class="tab-bar" role="tablist" aria-label="Migration examples">
-          <button class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="panel-diff" id="tab-diff" data-mig-tab="diff">Drop-in Puppeteer Swap</button>
-          <button class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-lambda" id="tab-lambda" data-mig-tab="lambda">AWS Lambda Handler</button>
-          <button class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-skill" id="tab-skill" data-mig-tab="skill">One-Prompt AI Skill</button>
-        </div>
-
-        <div id="panel-diff" role="tabpanel" aria-labelledby="tab-diff" data-mig-panel="diff">
-          <div class="code-card">
-            <div class="code-card-header">
-              <span>invoice-pdf.ts — unified diff</span>
-              <button class="copy-btn" type="button" data-copy-target="code-mig-diff">Copy</button>
+        <figure class="h2h" style="margin:0" aria-labelledby="h2h-title">
+          <div class="h2h-head">
+            <div>
+              <div class="fig-no">Figure 1</div>
+              <h2 class="h2h-title" id="h2h-title">Head to head with Puppeteer</h2>
             </div>
-            <pre><code id="code-mig-diff"><span class="diff-line diff-del">- import puppeteer from "puppeteer-core";</span>
+            <div class="h2h-legend">
+              <span class="key key-lp">@pdfs/lambda-pdf</span>
+              <span class="key key-pptr"><a href="https://pptr.dev/" target="_blank" rel="noopener noreferrer" style="color:inherit">Puppeteer (pptr.dev)</a></span>
+            </div>
+          </div>
+          <ul class="h2h-rows">
+            <li class="h2h-row">
+              <div class="h2h-metric">Warm render, p50<small>Lower is better</small></div>
+              <div class="h2h-ratio"><span data-bind="ratio.warm" data-fmt="x">2.7×</span><small>faster</small></div>
+              <div class="duo" data-duo="c.lambda-pdf.warmP50Ms,c.puppeteer.warmP50Ms">
+                <div class="duo-row"><span class="duo-name">@pdfs/lambda-pdf</span><span class="duo-track"><span class="duo-area"><span class="duo-bar lp" style="--w:36.9%"></span></span><span class="duo-val" data-bind="c.lambda-pdf.warmP50Ms" data-fmt="ms">35.9 ms</span></span></div>
+                <div class="duo-row"><span class="duo-name">Puppeteer</span><span class="duo-track"><span class="duo-area"><span class="duo-bar" style="--w:100%"></span></span><span class="duo-val" data-bind="c.puppeteer.warmP50Ms" data-fmt="ms">97.1 ms</span></span></div>
+              </div>
+            </li>
+            <li class="h2h-row">
+              <div class="h2h-metric">Throughput, one process<small>PDFs per second, higher is better</small></div>
+              <div class="h2h-ratio"><span data-bind="ratio.tput" data-fmt="x">2.6×</span><small>more PDFs/s</small></div>
+              <div class="duo" data-duo="c.lambda-pdf.pdfsPerSec,c.puppeteer.pdfsPerSec">
+                <div class="duo-row"><span class="duo-name">@pdfs/lambda-pdf</span><span class="duo-track"><span class="duo-area"><span class="duo-bar lp" style="--w:100%"></span></span><span class="duo-val"><span data-bind="c.lambda-pdf.pdfsPerSec" data-fmt="num2">26.44</span> /s</span></span></div>
+                <div class="duo-row"><span class="duo-name">Puppeteer</span><span class="duo-track"><span class="duo-area"><span class="duo-bar" style="--w:39.1%"></span></span><span class="duo-val"><span data-bind="c.puppeteer.pdfsPerSec" data-fmt="num2">10.35</span> /s</span></span></div>
+              </div>
+            </li>
+            <li class="h2h-row">
+              <div class="h2h-metric">Deployment size<small>What you ship to Lambda</small></div>
+              <div class="h2h-ratio"><span data-bind="ratio.size" data-fmt="x">67×</span><small>smaller</small></div>
+              <div class="duo" data-duo="c.lambda-pdf.deploymentSizeMb,c.puppeteer.deploymentSizeMb">
+                <div class="duo-row"><span class="duo-name">@pdfs/lambda-pdf</span><span class="duo-track"><span class="duo-area"><span class="duo-bar lp" style="--w:1.5%"></span></span><span class="duo-val" data-bind="c.lambda-pdf.deploymentSizeMb" data-fmt="mb">4.17 MB</span></span></div>
+                <div class="duo-row"><span class="duo-name">Puppeteer</span><span class="duo-track"><span class="duo-area"><span class="duo-bar" style="--w:100%"></span></span><span class="duo-val" data-bind="c.puppeteer.deploymentSizeMb" data-fmt="mb">280 MB</span></span></div>
+              </div>
+            </li>
+            <li class="h2h-row">
+              <div class="h2h-metric">Cost per 1,000,000 PDFs<small>AWS Lambda, INIT billed, <span data-bind="price.coldPct" data-fmt="num0">2</span>% cold starts</small></div>
+              <div class="h2h-ratio"><span data-bind="pct.cost" data-fmt="pct">89.5%</span><small>cheaper</small></div>
+              <div class="duo" data-duo="c.lambda-pdf.usdPer1MPdfs,c.puppeteer.usdPer1MPdfs">
+                <div class="duo-row"><span class="duo-name">@pdfs/lambda-pdf</span><span class="duo-track"><span class="duo-area"><span class="duo-bar lp" style="--w:10.5%"></span></span><span class="duo-val" data-bind="c.lambda-pdf.usdPer1MPdfs" data-fmt="money" data-usd="0.33">$0.33</span></span></div>
+                <div class="duo-row"><span class="duo-name">Puppeteer</span><span class="duo-track"><span class="duo-area"><span class="duo-bar" style="--w:100%"></span></span><span class="duo-val" data-bind="c.puppeteer.usdPer1MPdfs" data-fmt="money" data-usd="3.14">$3.14</span></span></div>
+              </div>
+            </li>
+          </ul>
+          <figcaption class="h2h-foot">
+            Steady state on the canonical business-invoice workload, measured on an <span data-bind="env.cpuModel">AMD Ryzen 7 3700X 8-Core Processor</span>.
+            Cost assumes 256 MB arm64 for <code>@pdfs/lambda-pdf</code> and 1769 MB x86_64 for Puppeteer, using desktop-core latency, so it is a lower bound until measured on Lambda.
+            Puppeteer still starts faster on Node.js and uses less process memory in this run; see <a href="./benchmarks.html#tradeoffs">the tradeoffs</a>.
+          </figcaption>
+        </figure>
+      </div>
+      <div class="container"><div class="data-error" data-error-slot role="alert" hidden></div></div>
+    </section>
+
+    <section class="section" id="findings" aria-labelledby="findings-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="findings-title">What the measurements say</h2>
+          <p>Six synthetic workloads and four real open-source Puppeteer repositories, each rendered by both engines. Most favor WebAssembly. Two don't, and we report them.</p>
+        </div>
+        <div class="findings">
+          <div class="finding">
+            <div class="finding-fig win"><span data-bind="count.wins.warm" data-fmt="int">8</span> of <span data-bind="count.workloads" data-fmt="int">10</span></div>
+            <h3>workloads render faster when warm</h3>
+            <p>Up to <span data-bind="max.speedupWarm" data-fmt="x">12.7×</span> faster on a migrated AWS Lambda sales report. The ledger tier is a near tie at <span data-bind="w.tier4-financial-ledger.speedupWarm" data-fmt="x">1.03×</span>.</p>
+          </div>
+          <div class="finding">
+            <div class="finding-fig win">Up to <span data-bind="max.speedupCold" data-fmt="x">24.9×</span></div>
+            <h3>faster cold start</h3>
+            <p>On the migrated ARautio AWS Lambda sales report, originally built on <code>chrome-aws-lambda</code>. On Node.js 18, Wasm init takes <span data-bind="cold.lambda-pdf-node.init" data-fmt="ms0">479 ms</span>, so a bare Puppeteer launch (<span data-bind="cold.chromium.p50" data-fmt="ms0">296 ms</span>) still starts sooner.</p>
+          </div>
+          <div class="finding">
+            <div class="finding-fig">2 of <span data-bind="count.workloads" data-fmt="int">10</span></div>
+            <h3>workloads favor Chromium</h3>
+            <p>On the 52-page stress document Puppeteer is <span data-bind="w.tier6-stress-megadoc.crFasterWarm" data-fmt="x">2.8×</span> faster warm, and <span data-bind="w.repo-dharmesh-fashion-report.crFasterWarm" data-fmt="x">1.5×</span> faster on an image-heavy 4-page report. Long, image-dense documents are where native Chromium still leads.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tint" id="economics" aria-labelledby="economics-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="economics-title">What a million PDFs costs</h2>
+          <p>Self-hosted options are priced from measured latency with the exact AWS Lambda formula; hosted APIs use their published per-PDF price. Switch currency in the top bar.</p>
+        </div>
+        <figure class="fig">
+          <div class="fig-top">
+            <div>
+              <div class="fig-no">Figure 2</div>
+              <div class="fig-title">Cost per 1,000,000 PDFs, seven ways to render</div>
+            </div>
+            <div class="chart-legend">
+              <span><i class="swatch" style="background:#c2461f"></i>@pdfs/lambda-pdf</span>
+              <span><i class="swatch" style="background:#64748b"></i>Self-hosted browser on Lambda</span>
+              <span><i class="swatch" style="background:#94a3b8"></i>Hosted API</span>
+            </div>
+          </div>
+          <div class="chart" id="chart-economics"><!--SSR:chart-economics--><svg width="1100" height="348" viewBox="0 0 1100 348" role="img" aria-label="Cost per one million PDFs for seven PDF rendering options, log scale" xmlns="http://www.w3.org/2000/svg"><line class="viz-grid" x1="262.5" x2="262.5" y1="10" y2="326"/><text class="viz-tick" x="262.5" y="341" text-anchor="middle">$0.1</text><line class="viz-grid" x1="370.5" x2="370.5" y1="10" y2="326"/><text class="viz-tick" x="370.5" y="341" text-anchor="middle">$1</text><line class="viz-grid" x1="479.5" x2="479.5" y1="10" y2="326"/><text class="viz-tick" x="479.5" y="341" text-anchor="middle">$10</text><line class="viz-grid" x1="587.5" x2="587.5" y1="10" y2="326"/><text class="viz-tick" x="587.5" y="341" text-anchor="middle">$100</text><line class="viz-grid" x1="695.5" x2="695.5" y1="10" y2="326"/><text class="viz-tick" x="695.5" y="341" text-anchor="middle">$1K</text><line class="viz-grid" x1="804.5" x2="804.5" y1="10" y2="326"/><text class="viz-tick" x="804.5" y="341" text-anchor="middle">$10K</text><line class="viz-grid" x1="912.5" x2="912.5" y1="10" y2="326"/><text class="viz-tick" x="912.5" y="341" text-anchor="middle">$100K</text><line class="viz-axis" x1="262" x2="262" y1="10" y2="326"/><text class="viz-sub" x="1100" y="10" text-anchor="end">× lambda-pdf cost</text><text class="viz-label" x="250" y="33" text-anchor="end" font-weight="600">@pdfs/lambda-pdf</text><text class="viz-sub" x="250" y="48" text-anchor="end">256 MB arm64, measured</text><g data-tip="@pdfs/lambda-pdf
+$0.33 per 1,000,000 PDFs
+$0.00033 per 1,000 PDFs
+Baseline
+AWS Lambda 256 MB arm64, 98% warm + 2% cold (INIT billed), + $0.20/1M requests."><rect x="262" y="16" width="734" height="40" fill="transparent"/><path d="M262,28h52.172343486771126a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-52.172343486771126z" fill="#c2461f"/><text class="viz-val" x="324.1723434867711" y="40">$0.33</text></g><text class="viz-annot viz-annot-win" x="1100" y="40" text-anchor="end">1×</text><text class="viz-label" x="250" y="77" text-anchor="end">Puppeteer (pptr.dev)</text><text class="viz-sub" x="250" y="92" text-anchor="end">1769 MB x86_64, measured</text><g data-tip="Puppeteer (pptr.dev)
+$3.14 per 1,000,000 PDFs
+$0.0031 per 1,000 PDFs
+9.5× the cost of @pdfs/lambda-pdf
+AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="60" width="734" height="40" fill="transparent"/><path d="M262,72h158.16737854126495a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-158.16737854126495z" fill="#64748b"/><text class="viz-val" x="430.16737854126495" y="84">$3.14</text></g><text class="viz-annot" x="1100" y="84" text-anchor="end">9.5×</text><text class="viz-label" x="250" y="121" text-anchor="end">Playwright (playwright.dev)</text><text class="viz-sub" x="250" y="136" text-anchor="end">1769 MB x86_64, measured</text><g data-tip="Playwright (playwright.dev)
+$3.35 per 1,000,000 PDFs
+$0.0034 per 1,000 PDFs
+10.2× the cost of @pdfs/lambda-pdf
+AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="104" width="734" height="40" fill="transparent"/><path d="M262,116h161.21318742899155a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-161.21318742899155z" fill="#64748b"/><text class="viz-val" x="433.21318742899155" y="128">$3.35</text></g><text class="viz-annot" x="1100" y="128" text-anchor="end">10.2×</text><text class="viz-label" x="250" y="165" text-anchor="end">Puppeteer + @sparticuz/chromium</text><text class="viz-sub" x="250" y="180" text-anchor="end">2048 MB x86_64, measured + model</text><g data-tip="Puppeteer + @sparticuz/chromium
+$4.53 per 1,000,000 PDFs
+$0.0045 per 1,000 PDFs
+13.7× the cost of @pdfs/lambda-pdf
+AWS Lambda 2048 MB x86_64, 98% warm + 2% cold including +1400 ms brotli /tmp unpack."><rect x="262" y="148" width="734" height="40" fill="transparent"/><path d="M262,160h175.4106385513901a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-175.4106385513901z" fill="#64748b"/><text class="viz-val" x="447.4106385513901" y="172">$4.53</text></g><text class="viz-annot" x="1100" y="172" text-anchor="end">13.7×</text><text class="viz-label" x="250" y="209" text-anchor="end">Browserless</text><text class="viz-sub" x="250" y="224" text-anchor="end">published pricing</text><g data-tip="Browserless
+$780 per 1,000,000 PDFs
+$0.78 per 1,000 PDFs
+2,364× the cost of @pdfs/lambda-pdf
+Published Dec 2026 pricing: $0.78/1k Starter plan ($1.25/1k Prototyping)."><rect x="262" y="192" width="734" height="40" fill="transparent"/><path d="M262,204h417.6435819581354a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-417.6435819581354z" fill="#94a3b8"/><text class="viz-val" x="689.6435819581354" y="216">$780</text></g><text class="viz-annot" x="1100" y="216" text-anchor="end">2,364×</text><text class="viz-label" x="250" y="253" text-anchor="end">PDFShift</text><text class="viz-sub" x="250" y="268" text-anchor="end">published pricing</text><g data-tip="PDFShift
+$999 per 1,000,000 PDFs
+$1.00 per 1,000 PDFs
+3,027× the cost of @pdfs/lambda-pdf
+Published Dec 2026 pricing: $999/1M ($1.00/1k) 1M plan; $2.98/1k 50k; $9.60/1k Boost."><rect x="262" y="236" width="734" height="40" fill="transparent"/><path d="M262,248h429.28626122448145a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-429.28626122448145z" fill="#94a3b8"/><text class="viz-val" x="701.2862612244814" y="260">$999</text></g><text class="viz-annot" x="1100" y="260" text-anchor="end">3,027×</text><text class="viz-label" x="250" y="297" text-anchor="end">DocRaptor</text><text class="viz-sub" x="250" y="312" text-anchor="end">published pricing</text><g data-tip="DocRaptor
+$25,000 per 1,000,000 PDFs
+$25.00 per 1,000 PDFs
+75,758× the cost of @pdfs/lambda-pdf
+Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262" y="280" width="734" height="40" fill="transparent"/><path d="M262,292h580.7768342728041a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-580.7768342728041z" fill="#94a3b8"/><text class="viz-val" x="852.7768342728041" y="304">$25,000</text></g><text class="viz-annot" x="1100" y="304" text-anchor="end">75,758×</text></svg><!--/SSR:chart-economics--></div>
+          <figcaption><b>Log scale.</b> Each gridline is ten times the last. Lambda rows assume 98% warm and 2% cold invocations with INIT billed, plus $0.20 per million requests. <span data-fx-note>Shown in US dollars.</span></figcaption>
+        </figure>
+
+        <div class="table-wrap" style="margin-top:20px">
+          <table>
+            <caption class="sr-only">Cost comparison per 1,000 and per 1,000,000 PDFs</caption>
+            <thead>
+              <tr>
+                <th scope="col">Option</th>
+                <th scope="col">Source</th>
+                <th scope="col" class="num">Per 1,000 PDFs</th>
+                <th scope="col" class="num">Per 1,000,000 PDFs</th>
+                <th scope="col" class="num">× lambda-pdf</th>
+                <th scope="col" class="num">lambda-pdf saves</th>
+              </tr>
+            </thead>
+            <tbody id="tbl-economics"><!--SSR:tbl-economics--><tr class="row-lp"><td class="cell-name"><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">@pdfs/lambda-pdf</a><span class="cell-sub">Rust + Skia Wasm</span></td><td><span class="badge badge-src">measured</span></td><td class="num"><span data-usd="0.00033">$0.00033</span></td><td class="num"><span data-usd="0.33">$0.33</span></td><td class="num cell-muted">1×</td><td class="num cell-muted">baseline</td></tr><tr class=""><td class="cell-name"><a href="https://pptr.dev/" target="_blank" rel="noopener noreferrer">Puppeteer (pptr.dev)</a><span class="cell-sub">puppeteer-core@24.43.1 + Chromium (Container Image)</span></td><td><span class="badge badge-src">measured</span></td><td class="num"><span data-usd="0.00314">$0.0031</span></td><td class="num"><span data-usd="3.14">$3.14</span></td><td class="num">9.5×</td><td class="num cell-win">89.5%</td></tr><tr class=""><td class="cell-name"><a href="https://github.com/Sparticuz/chromium" target="_blank" rel="noopener noreferrer">Puppeteer + @sparticuz/chromium</a><span class="cell-sub">puppeteer-core@24.43.1 + @sparticuz/chromium (ZIP/Layer)</span></td><td><span class="badge badge-src">measured + model</span></td><td class="num"><span data-usd="0.00453">$0.0045</span></td><td class="num"><span data-usd="4.53">$4.53</span></td><td class="num">13.7×</td><td class="num cell-win">92.7%</td></tr><tr class=""><td class="cell-name"><a href="https://playwright.dev/" target="_blank" rel="noopener noreferrer">Playwright (playwright.dev)</a><span class="cell-sub">playwright-core@1.66.1 + Chromium</span></td><td><span class="badge badge-src">measured</span></td><td class="num"><span data-usd="0.00335">$0.0034</span></td><td class="num"><span data-usd="3.35">$3.35</span></td><td class="num">10.2×</td><td class="num cell-win">90.1%</td></tr><tr class=""><td class="cell-name"><a href="https://www.browserless.io/pricing" target="_blank" rel="noopener noreferrer">Browserless</a><span class="cell-sub">Hosted Chrome API</span></td><td><span class="badge badge-src">published price</span></td><td class="num"><span data-usd="0.78">$0.78</span></td><td class="num"><span data-usd="780">$780</span></td><td class="num">2,364×</td><td class="num cell-win">99.958%</td></tr><tr class=""><td class="cell-name"><a href="https://pdfshift.io/pricing" target="_blank" rel="noopener noreferrer">PDFShift</a><span class="cell-sub">Hosted Chromium API</span></td><td><span class="badge badge-src">published price</span></td><td class="num"><span data-usd="1">$1.00</span></td><td class="num"><span data-usd="999">$999</span></td><td class="num">3,027×</td><td class="num cell-win">99.967%</td></tr><tr class=""><td class="cell-name"><a href="https://docraptor.com/pricing" target="_blank" rel="noopener noreferrer">DocRaptor</a><span class="cell-sub">Hosted Prince XML API</span></td><td><span class="badge badge-src">published price</span></td><td class="num"><span data-usd="25">$25.00</span></td><td class="num"><span data-usd="25000">$25,000</span></td><td class="num">75,758×</td><td class="num cell-win">99.999%</td></tr><!--/SSR:tbl-economics--></tbody>
+          </table>
+        </div>
+        <p class="tbl-note">Hosted API prices from <a href="https://www.browserless.io/pricing" target="_blank" rel="noopener noreferrer">browserless.io</a>, <a href="https://pdfshift.io/pricing" target="_blank" rel="noopener noreferrer">pdfshift.io</a> and <a href="https://docraptor.com/pricing" target="_blank" rel="noopener noreferrer">docraptor.com</a>, as of <span data-bind="fx.asOf">2026-12-19</span>. Hosted APIs include servers and operations you would otherwise run yourself.</p>
+      </div>
+    </section>
+
+    <section class="section" id="cost-calculator" aria-labelledby="calc-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="calc-title">Estimate your own bill</h2>
+          <p>Pick a measured workload and your monthly volume. The <a href="./benchmarks.html#economics">full calculator</a> adds architecture, memory, deployment mode, a custom exchange rate and the formula behind every number.</p>
+        </div>
+
+        <div class="calc calc-compact" data-calc="compact">
+          <div class="calc-controls">
+            <div class="field">
+              <label class="field-label" for="calc-idx-workload">Workload</label>
+              <select class="select" id="calc-idx-workload" data-c="workload">
+                <option value="tier2-business-invoice">Tier 2: Styled Business Invoice</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="calc-idx-volume">Monthly volume <span class="field-value" data-o="volume">1,000,000 PDFs / month</span></label>
+              <input type="range" id="calc-idx-volume" min="0" max="1000" step="1" value="600" data-c="volume" aria-describedby="calc-idx-volume-help">
+              <div class="pill-row" role="group" aria-label="Volume presets">
+                <button class="pill" type="button" data-volume="10000" aria-pressed="false">10k</button>
+                <button class="pill" type="button" data-volume="100000" aria-pressed="false">100k</button>
+                <button class="pill" type="button" data-volume="500000" aria-pressed="false">500k</button>
+                <button class="pill" type="button" data-volume="1000000" aria-pressed="true">1M</button>
+                <button class="pill" type="button" data-volume="5000000" aria-pressed="false">5M</button>
+                <button class="pill" type="button" data-volume="10000000" aria-pressed="false">10M</button>
+                <button class="pill" type="button" data-volume="50000000" aria-pressed="false">50M</button>
+              </div>
+              <p class="field-help" id="calc-idx-volume-help">Log scale from 1,000 to 100 million PDFs.</p>
+            </div>
+            <div class="field">
+              <label class="field-label" for="calc-idx-cold">Cold-start share <span class="field-value" data-o="cold">2.0%</span></label>
+              <input type="range" id="calc-idx-cold" min="0" max="25" step="0.5" value="2" data-c="cold">
+            </div>
+            <label class="switch"><input type="checkbox" checked data-c="init"><span class="switch-track" aria-hidden="true"></span><span data-o="init">INIT duration billed</span></label>
+          </div>
+          <div class="calc-output" aria-live="polite">
+            <div class="calc-headline">
+              <div class="k" data-o="headline-k">Annual savings vs Puppeteer (pptr.dev)</div>
+              <div class="v" data-o="headline">$32.19</div>
+              <div class="d" data-o="headline-d">88.8% lower bill: $0.34 vs $3.02 per month at 1M PDFs.</div>
+            </div>
+            <div class="calc-cards">
+              <div class="calc-card"><div class="k">Monthly bill</div><div class="v" data-o="monthly">$0.34</div></div>
+              <div class="calc-card"><div class="k">Annual bill</div><div class="v" data-o="annual">$4.07</div></div>
+              <div class="calc-card"><div class="k">Per 1,000 PDFs</div><div class="v" data-o="per1k">$0.00034</div></div>
+              <div class="calc-card"><div class="k">Per 1,000,000 PDFs</div><div class="v" data-o="per1m">$0.34</div></div>
+            </div>
+            <div class="calc-rows" data-o="rows"></div>
+            <p class="calc-note">@pdfs/lambda-pdf on 256 MB arm64; Puppeteer on a 1769 MB x86_64 container image. Bars use a log scale. <span data-fx-note>Shown in US dollars.</span></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <span id="migration-tabs" aria-hidden="true"></span>
+    <section class="section section-tint" id="migration" aria-labelledby="migration-title">
+      <div class="container">
+        <div class="split">
+          <div>
+            <div class="section-head" style="margin-bottom:24px">
+              <h2 id="migration-title">Migrate in a few lines, or one prompt</h2>
+              <p>Keep <code>launch()</code>, <code>newPage()</code> and <code>page.pdf()</code> as they are, switch to a single <code>pdf()</code> call, or hand the job to your coding agent with the shipped skill.</p>
+            </div>
+            <ol class="steps">
+              <li><strong>Swap the import</strong>Replace <code>puppeteer</code>, <code>puppeteer-core</code> and <code>@sparticuz/chromium</code> with <code>@pdfs/lambda-pdf</code>.</li>
+              <li><strong>Delete launch flags</strong><code>executablePath</code>, <code>--no-sandbox</code> and Chromium layers have nothing to point at.</li>
+              <li><strong>Shrink the function</strong>Start at 256–512 MB instead of 1769–2048 MB, and deploy as a plain ZIP.</li>
+            </ol>
+          </div>
+          <div>
+            <div class="tabs" role="tablist" aria-label="Migration examples" data-tabs>
+              <button class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-diff" id="tab-diff" tabindex="0">Puppeteer swap</button>
+              <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-lambda" id="tab-lambda" tabindex="-1">Lambda handler</button>
+              <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-skill" id="tab-skill" tabindex="-1">AI migration skill</button>
+            </div>
+
+            <div id="panel-diff" role="tabpanel" aria-labelledby="tab-diff">
+              <div class="code-card">
+                <div class="code-card-header"><span>invoice-pdf.ts (unified diff)</span><button class="copy-btn" type="button" data-copy-target="code-mig-diff">Copy</button></div>
+                <pre><code id="code-mig-diff"><span class="diff-line diff-del">- import puppeteer from "puppeteer-core";</span>
 <span class="diff-line diff-del">- import chromium from "@sparticuz/chromium";</span>
 <span class="diff-line diff-add">+ import puppeteer from "@pdfs/lambda-pdf";</span>
 
@@ -194,16 +376,13 @@
     margin: { top: "20mm", right: "15mm", bottom: "20mm", left: "15mm" },
   });
   await browser.close();</code></pre>
-          </div>
-        </div>
-
-        <div id="panel-lambda" role="tabpanel" aria-labelledby="tab-lambda" data-mig-panel="lambda" hidden>
-          <div class="code-card">
-            <div class="code-card-header">
-              <span>handler.mjs — AWS Lambda Node.js 20/22 ESM</span>
-              <button class="copy-btn" type="button" data-copy-target="code-mig-lambda">Copy</button>
+              </div>
             </div>
-            <pre><code id="code-mig-lambda"><span class="tok-kw">import</span> { pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
+
+            <div id="panel-lambda" role="tabpanel" aria-labelledby="tab-lambda" hidden>
+              <div class="code-card">
+                <div class="code-card-header"><span>handler.mjs (AWS Lambda, Node.js 20/22 ESM)</span><button class="copy-btn" type="button" data-copy-target="code-mig-lambda">Copy</button></div>
+                <pre><code id="code-mig-lambda"><span class="tok-kw">import</span> { pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
 
 <span class="tok-kw">export const</span> <span class="tok-fn">handler</span> = <span class="tok-kw">async</span> (event) =&gt; {
   <span class="tok-kw">const</span> html = <span class="tok-str">`&lt;!doctype html&gt;
@@ -233,189 +412,95 @@
     body: Buffer.<span class="tok-fn">from</span>(bytes).<span class="tok-fn">toString</span>(<span class="tok-str">"base64"</span>),
   };
 };</code></pre>
-          </div>
-        </div>
-
-        <div id="panel-skill" role="tabpanel" aria-labelledby="tab-skill" data-mig-panel="skill" hidden>
-          <div class="code-card">
-            <div class="code-card-header">
-              <span>skills/migrate-puppeteer-to-lambda-pdf/SKILL.md — One-Prompt Migration</span>
-              <button class="copy-btn" type="button" data-copy-target="code-mig-skill">Copy prompt</button>
-            </div>
-            <pre><code id="code-mig-skill">Use the migrate-puppeteer-to-lambda-pdf skill to migrate this repo's PDF generation from Puppeteer to @pdfs/lambda-pdf.</code></pre>
-          </div>
-          <p style="margin-top:0.85rem;color:var(--ink-secondary);font-size:0.94rem;">
-            The shipped skill audits <code>page.evaluate()</code> / SPA hydration paths, swaps Chromium dependencies and Lambda layers, preserves all 18 <code>PDFOptions</code> defaults, and verifies generated PDFs with <code>pdfinfo</code> / <code>pdftotext</code>.
-            <a href="https://github.com/luisfelipeluis49/lambda-pdf/blob/main/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md" target="_blank" rel="noopener noreferrer">View full SKILL.md on GitHub →</a>
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <section class="section section-alt" id="cost-calculator">
-      <div class="container">
-        <div class="section-header">
-          <span class="section-eyebrow">Live Cost Model</span>
-          <h2>AWS Lambda Cost Savings Calculator</h2>
-          <p>
-            Powered by real measured <code>warmP50Ms</code> and <code>coldStartMs</code> from <code>./data/results.json</code>
-            using official AWS Lambda on-demand pricing (<code>us-east-1</code> reference, 1 ms billing granularity).
-          </p>
-        </div>
-
-        <div class="calc-grid">
-          <div class="panel">
-            <div class="form-group">
-              <label class="form-label" for="calc-workload">
-                <span>Measured Workload</span>
-              </label>
-              <select class="form-select" id="calc-workload">
-                <option value="">Loading workloads…</option>
-              </select>
-            </div>
-
-            <div class="form-group">
-              <label class="form-label" for="calc-volume-slider">
-                <span>Monthly PDFs</span>
-                <span class="form-label-value" id="calc-volume-label">1,000,000</span>
-              </label>
-              <input class="range-slider" type="range" id="calc-volume-slider" min="0" max="100" value="44" step="1">
-              <div class="pill-group" role="group" aria-label="Monthly PDF presets">
-                <button class="pill-btn" type="button" data-volume-preset="100000">100k</button>
-                <button class="pill-btn active" type="button" data-volume-preset="1000000">1M</button>
-                <button class="pill-btn" type="button" data-volume-preset="5000000">5M</button>
-                <button class="pill-btn" type="button" data-volume-preset="25000000">25M</button>
               </div>
             </div>
 
-            <div class="form-group">
-              <span class="form-label"><span>CPU Architecture</span></span>
-              <div class="pill-group" role="group" aria-label="Lambda CPU architecture">
-                <button class="pill-btn active" type="button" data-arch="arm64" aria-pressed="true">arm64 (Graviton2)</button>
-                <button class="pill-btn" type="button" data-arch="x86_64" aria-pressed="false">x86_64</button>
+            <div id="panel-skill" role="tabpanel" aria-labelledby="tab-skill" hidden>
+              <div class="code-card">
+                <div class="code-card-header"><span>skills/migrate-puppeteer-to-lambda-pdf/SKILL.md</span><button class="copy-btn" type="button" data-copy-target="code-mig-skill">Copy prompt</button></div>
+                <pre><code id="code-mig-skill">Use the migrate-puppeteer-to-lambda-pdf skill to migrate this repo's PDF generation from Puppeteer to @pdfs/lambda-pdf.</code></pre>
               </div>
+              <p class="tab-note">
+                The skill audits <code>page.evaluate()</code> and SPA hydration paths, swaps Chromium dependencies and Lambda layers, keeps all 18 <code>PDFOptions</code> defaults,
+                and checks the generated PDFs with <code>pdfinfo</code> and <code>pdftotext</code>.
+                <a href="https://github.com/luisfelipeluis49/lambda-pdf/blob/master/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md" target="_blank" rel="noopener noreferrer">Read SKILL.md on GitHub</a>
+              </p>
             </div>
-
-            <div class="form-group">
-              <span class="form-label"><span>Cold-Start Ratio</span></span>
-              <div class="pill-group" role="group" aria-label="Cold start ratio">
-                <button class="pill-btn" type="button" data-cold-ratio="0.01" aria-pressed="false">1%</button>
-                <button class="pill-btn active" type="button" data-cold-ratio="0.05" aria-pressed="true">5%</button>
-                <button class="pill-btn" type="button" data-cold-ratio="0.10" aria-pressed="false">10%</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="panel" aria-live="polite">
-            <div class="calc-summary">
-              <div class="savings-box">
-                <div class="label">Monthly Savings vs 1769 MB</div>
-                <div class="value" id="calc-monthly-savings">—</div>
-                <div class="detail" id="calc-pct-savings">—</div>
-              </div>
-              <div class="savings-box">
-                <div class="label">Annual Savings vs 1769 MB</div>
-                <div class="value" id="calc-annual-savings">—</div>
-                <div class="detail" id="calc-annual-2048">—</div>
-              </div>
-            </div>
-
-            <div id="calc-bars">
-              <div class="bar-row">
-                <div class="bar-row-head"><span class="name">@pdfs/lambda-pdf (256 MB)</span><span class="cost">—</span></div>
-                <div class="bar-track"><div class="bar-fill win" style="width:0%"></div></div>
-              </div>
-            </div>
-
-            <p class="calc-footnote" id="calc-footnote">
-              Rates: $0.0000133334/GB-s (arm64), $0.0000166667/GB-s (x86_64), $0.20 per 1M requests.
-              Blended latency = (1 − cold ratio) × warm p50 + cold ratio × cold start.
-            </p>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="section" id="visual-comparator">
+    <section class="section" id="visual-comparator" aria-labelledby="cmp-title">
       <div class="container">
-        <div class="section-header">
-          <span class="section-eyebrow">Side-by-Side Proof</span>
-          <h2>Visual Output Comparator — All 10 Workloads</h2>
-          <p>
-            Inspect real rendered pages from <code>@pdfs/lambda-pdf</code> vs Headless Chromium plus pixel-level diff output
-            across all 6 complexity tiers and all 4 migrated public GitHub repositories. Click any image to zoom.
-          </p>
+        <div class="section-head">
+          <h2 id="cmp-title">Compare the output page by page</h2>
+          <p>First pages from all <span data-bind="count.workloads" data-fmt="int">10</span> workloads as rendered by <code>@pdfs/lambda-pdf</code> and by Puppeteer, with the pixel difference. Select any image to zoom.</p>
         </div>
-
-        <div class="comparator-toolbar">
-          <div style="min-width:260px;flex:1;max-width:440px;">
-            <label class="sr-only" for="comparator-select">Select workload</label>
-            <select class="form-select" id="comparator-select">
-              <option value="">Loading workloads…</option>
-            </select>
+        <div data-comparator>
+          <div class="cmp-toolbar">
+            <div class="cmp-toolbar-row">
+              <div class="pill-row" role="group" aria-label="Filter workloads">
+                <button class="pill" type="button" data-cmp-filter="all" aria-pressed="true">All <small>10</small></button>
+                <button class="pill" type="button" data-cmp-filter="tiers" aria-pressed="false">Complexity tiers <small>6</small></button>
+                <button class="pill" type="button" data-cmp-filter="repos" aria-pressed="false">Migrated repos <small>4</small></button>
+              </div>
+              <div class="pill-row" role="group" aria-label="View">
+                <button class="pill" type="button" data-cmp-view="all" aria-pressed="true">All three</button>
+                <button class="pill" type="button" data-cmp-view="side" aria-pressed="false">Side by side</button>
+                <button class="pill" type="button" data-cmp-view="diff" aria-pressed="false">Pixel diff</button>
+              </div>
+            </div>
+            <div class="cmp-workloads" data-cmp-workloads role="group" aria-label="Workload"></div>
           </div>
-          <div class="pill-group" role="group" aria-label="Preview view mode">
-            <button class="pill-btn active" type="button" data-preview-mode="all" aria-pressed="true">3-Up (All)</button>
-            <button class="pill-btn" type="button" data-preview-mode="side" aria-pressed="false">Side by Side</button>
-            <button class="pill-btn" type="button" data-preview-mode="diff" aria-pressed="false">Pixel Diff</button>
+          <div class="cmp-meta" data-cmp-meta>
+            <h3>Tier 1: Thermal Parcel Shipping Label</h3>
           </div>
-        </div>
-
-        <div class="workload-pills" id="comparator-pills" aria-label="Workload quick switcher"></div>
-
-        <div class="badge-strip" id="comparator-badges"></div>
-
-        <p id="comparator-desc" style="margin:0 0 1rem;color:var(--ink-secondary);font-size:0.95rem;"></p>
-
-        <div class="preview-grid" id="comparator-grid">
-          <div class="preview-card">
-            <div class="preview-card-head"><span>@pdfs/lambda-pdf</span><span>Skia Wasm</span></div>
-            <div style="padding:2rem;text-align:center;color:var(--ink-muted);">Loading preview…</div>
+          <div class="cmp-grid n3" data-cmp-grid>
+            <figure class="cmp-card lp" style="margin:0"><div class="cmp-card-head"><span>@pdfs/lambda-pdf</span></div><img src="./assets/previews/tier1-shipping-label-lambda-pdf.png" alt="Shipping label rendered by @pdfs/lambda-pdf" loading="lazy"></figure>
+            <figure class="cmp-card pptr" style="margin:0"><div class="cmp-card-head"><span>Puppeteer (pptr.dev)</span></div><img src="./assets/previews/tier1-shipping-label-chromium.png" alt="Shipping label rendered by Puppeteer" loading="lazy"></figure>
+            <figure class="cmp-card diff" style="margin:0"><div class="cmp-card-head"><span>Pixel diff</span></div><img src="./assets/previews/tier1-shipping-label-diff.png" alt="Pixel difference between the two shipping label renders" loading="lazy"></figure>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="section section-alt" id="why-skia-wasm">
+    <section class="section section-tint" id="why-skia-wasm" aria-labelledby="arch-title">
       <div class="container">
-        <div class="section-header">
-          <span class="section-eyebrow">Architecture</span>
-          <h2>Why Rust + Skia WebAssembly Beats Headless Chromium</h2>
-          <p>
-            Purpose-built for server-side PDF rendering instead of shipping an entire web browser just to print HTML.
-          </p>
+        <div class="section-head">
+          <h2 id="arch-title">A PDF renderer, not a browser</h2>
+          <p>Rust and Skia do one job: lay out HTML and CSS and draw vector PDF pages. Everything a browser carries beyond that stays out of your function.</p>
         </div>
-
-        <div class="feature-grid">
-          <article class="feature-card">
-            <div class="feature-icon" aria-hidden="true">4M</div>
-            <h3>4.2 MB Single-File ESM</h3>
-            <p>Compiled Rust + Skia gzip-inlined into a single ESM module with zero native addons, Lambda layers, or container images required.</p>
+        <div class="features">
+          <article class="feature">
+            <div class="feature-glyph" aria-hidden="true">4.2 MB</div>
+            <h3>One ESM file</h3>
+            <p>Rust + Skia compiled to WebAssembly, gzip-inlined into a single ESM module. No native addons, Lambda layers or container images.</p>
           </article>
-          <article class="feature-card">
-            <div class="feature-icon" aria-hidden="true">Aa</div>
-            <h3>Zero System Fonts</h3>
-            <p>Bundles Open Sans (Regular/Bold/Italic/BoldItalic), Liberation Serif (Regular/Bold), and Liberation Mono directly in Wasm, plus custom <code>@font-face</code> &amp; <code>page.addFont()</code>.</p>
+          <article class="feature">
+            <div class="feature-glyph" aria-hidden="true">Aa</div>
+            <h3>Fonts built in</h3>
+            <p>Open Sans (Regular, Bold, Italic, Bold Italic), Liberation Serif (Regular, Bold) and Liberation Mono ship inside the Wasm, plus <code>@font-face</code> and <code>page.addFont()</code>.</p>
           </article>
-          <article class="feature-card">
-            <div class="feature-icon" aria-hidden="true">18</div>
-            <h3>All 18 <code>PDFOptions</code></h3>
-            <p>Full Puppeteer parity for paper formats (<code>A0</code>–<code>A6</code>, <code>Letter</code>–<code>Ledger</code>), <code>scale</code>, <code>margin</code>, <code>pageRanges</code>, <code>preferCSSPageSize</code>, headers/footers, and defaults.</p>
+          <article class="feature">
+            <div class="feature-glyph" aria-hidden="true">18</div>
+            <h3>Every <code>PDFOptions</code> field</h3>
+            <p>Paper formats <code>A0</code>–<code>A6</code> and <code>Letter</code>–<code>Ledger</code>, <code>scale</code>, <code>margin</code>, <code>pageRanges</code>, <code>preferCSSPageSize</code>, headers and footers, with Puppeteer's defaults.</p>
           </article>
-          <article class="feature-card">
-            <div class="feature-icon" aria-hidden="true">▤</div>
-            <h3>Multi-Page Pagination &amp; <code>&lt;thead&gt;</code></h3>
-            <p>Flexbox and CSS Grid layout via Taffy with clean page breaks, repeating table headers, and dynamic <code>.pageNumber</code> / <code>.totalPages</code> margin bands.</p>
+          <article class="feature">
+            <div class="feature-glyph" aria-hidden="true">▤</div>
+            <h3>Real pagination</h3>
+            <p>Flexbox and CSS Grid through Taffy, clean page breaks, repeating <code>&lt;thead&gt;</code> rows and <code>.pageNumber</code> / <code>.totalPages</code> margin bands.</p>
           </article>
-          <article class="feature-card">
-            <div class="feature-icon" aria-hidden="true">⌘</div>
-            <h3>Tagged PDF &amp; Outlines</h3>
-            <p>Real Skia vector PDF output with subsetted text, clickable URI and internal anchor links, accessibility structure trees (<code>tagged: true</code>), and heading bookmarks (<code>outline</code>).</p>
+          <article class="feature">
+            <div class="feature-glyph" aria-hidden="true">⌘</div>
+            <h3>Tagged, linked, outlined</h3>
+            <p>Vector Skia output with subsetted text, URI and internal links, accessibility structure trees (<code>tagged: true</code>) and heading bookmarks (<code>outline</code>).</p>
           </article>
-          <article class="feature-card">
-            <div class="feature-icon" aria-hidden="true">🛡</div>
-            <h3>Deterministic Sandboxed Rust</h3>
-            <p>No filesystem or network access inside Wasm (<code>-sNO_FILESYSTEM=1</code>). All I/O stays cleanly audited in TypeScript with zero client-side JavaScript execution risk.</p>
+          <article class="feature">
+            <div class="feature-glyph" aria-hidden="true">∅</div>
+            <h3>No I/O inside Wasm</h3>
+            <p>Built with <code>-sNO_FILESYSTEM=1</code>. File and network access stays in audited TypeScript, and no page JavaScript ever runs.</p>
           </article>
         </div>
       </div>
@@ -426,45 +511,40 @@
     <div class="container">
       <div class="footer-grid">
         <div class="footer-col">
-          <a class="brand" href="./index.html" style="margin-bottom:0.75rem;">
-            <span class="brand-mark" aria-hidden="true">λ</span>
-            <span>@pdfs/lambda-pdf</span>
-          </a>
-          <p style="margin:0;font-size:0.9rem;color:#94a3b8;max-width:34ch;">
-            Lightweight, Puppeteer-compatible HTML/CSS-to-PDF engine powered by Rust + Google Skia WebAssembly.
-          </p>
+          <a class="brand" href="./index.html"><span class="brand-mark" aria-hidden="true">λ</span><span class="brand-scope">@pdfs/</span>lambda-pdf</a>
+          <p>Puppeteer-compatible HTML and CSS to PDF, powered by Rust and Google Skia WebAssembly.</p>
         </div>
         <div class="footer-col">
           <h3>Documentation</h3>
           <ul>
             <li><a href="./docs.html#installation">Installation</a></li>
-            <li><a href="./docs.html#aws-lambda">AWS Lambda Guide</a></li>
-            <li><a href="./docs.html#pdf-options">PDFOptions Reference</a></li>
-            <li><a href="./docs.html#api-reference">Browser &amp; Page API</a></li>
+            <li><a href="./docs.html#aws-lambda">AWS Lambda guide</a></li>
+            <li><a href="./docs.html#pdf-options">PDFOptions reference</a></li>
+            <li><a href="./docs.html#api-reference">Browser and Page API</a></li>
           </ul>
         </div>
         <div class="footer-col">
-          <h3>Proof &amp; Benchmarks</h3>
+          <h3>Benchmarks</h3>
           <ul>
-            <li><a href="./benchmarks.html">Live Benchmarks</a></li>
-            <li><a href="./benchmarks.html#lambda-tiers">Lambda Tier Matrix</a></li>
-            <li><a href="./benchmarks.html#complexity-tiers">6 Complexity Tiers</a></li>
-            <li><a href="./benchmarks.html#migrated-repos">4 Migrated Repos</a></li>
+            <li><a href="./benchmarks.html">Full report</a></li>
+            <li><a href="./benchmarks.html#economics">Cost calculator</a></li>
+            <li><a href="./benchmarks.html#complexity-tiers">Six complexity tiers</a></li>
+            <li><a href="./benchmarks.html#migrated-repos">Four migrated repos</a></li>
           </ul>
         </div>
         <div class="footer-col">
           <h3>Project</h3>
           <ul>
-            <li><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR Package ↗</a></li>
-            <li><a href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer">GitHub Repository ↗</a></li>
-            <li><a href="https://github.com/luisfelipeluis49/lambda-pdf/blob/main/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md" target="_blank" rel="noopener noreferrer">Migration SKILL.md ↗</a></li>
-            <li><a href="https://github.com/luisfelipeluis49/lambda-pdf/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License ↗</a></li>
+            <li><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR package</a></li>
+            <li><a href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer">GitHub repository</a></li>
+            <li><a href="https://github.com/luisfelipeluis49/lambda-pdf/blob/master/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md" target="_blank" rel="noopener noreferrer">Migration SKILL.md</a></li>
+            <li><a href="https://github.com/luisfelipeluis49/lambda-pdf/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">MIT license</a></li>
           </ul>
         </div>
       </div>
       <div class="footer-bottom">
-        <span>MIT License · Built with Rust, Skia, Taffy &amp; WebAssembly.</span>
-        <span>Zero runtime cookies, zero tracking scripts, zero external webfonts.</span>
+        <span>MIT License. Built with Rust, Skia, Taffy and WebAssembly.</span>
+        <span>No cookies or tracking. Typefaces load from Google Fonts.</span>
       </div>
     </div>
   </footer>
@@ -473,11 +553,9 @@
     <div class="lightbox-dialog">
       <div class="lightbox-header">
         <span id="lightbox-title">Preview</span>
-        <button class="lightbox-close" type="button" id="lightbox-close" aria-label="Close preview">Close ×</button>
+        <button class="lightbox-close" type="button" id="lightbox-close">Close</button>
       </div>
-      <div class="lightbox-body">
-        <img id="lightbox-img" src="" alt="">
-      </div>
+      <div class="lightbox-body"><img id="lightbox-img" alt=""></div>
     </div>
   </div>
 

@@ -70,7 +70,8 @@ interface LambdaColdWorkerJson {
   rssMb?: number;
 }
 
-interface ChromiumColdWorkerJson {
+interface BrowserColdWorkerJson {
+  importMs?: number;
   launchMs: number;
   newPageMs: number;
   setContentMs: number;
@@ -103,8 +104,10 @@ export async function runCloudBench(
     const denoColdWorker = join(workersDir, "cold_lambda_pdf_deno.ts");
     const nodeColdWorker = join(workersDir, "cold_lambda_pdf_node.mjs");
     const chromeColdWorker = join(workersDir, "cold_chromium.ts");
+    const playwrightColdWorker = join(workersDir, "cold_playwright.ts");
     const warmLambdaWorker = join(workersDir, "warm_lambda_pdf.ts");
     const warmChromeWorker = join(workersDir, "warm_chromium.ts");
+    const warmPlaywrightWorker = join(workersDir, "warm_playwright.ts");
 
     // 1. Cold starts: lambda-pdf (Deno)
     const denoTotals: number[] = [];
@@ -179,8 +182,9 @@ export async function runCloudBench(
       );
     }
 
-    // 3. Cold starts: Chromium (CDP)
+    // 3. Cold starts: Real Puppeteer (pptr.dev) + Chromium
     const chromeTotals: number[] = [];
+    const chromeImports: number[] = [];
     const chromeSpawns: number[] = [];
     const chromeInits: number[] = [];
     const chromeRenders: number[] = [];
@@ -204,12 +208,13 @@ export async function runCloudBench(
       if (run.code !== 0) {
         throw new Error(`cold_chromium failed: ${run.stderr}`);
       }
-      const data = parseLastJsonLine<ChromiumColdWorkerJson>(
+      const data = parseLastJsonLine<BrowserColdWorkerJson>(
         run.stdout,
         "cold_chromium",
       );
       chromeTotals.push(data.totalMs);
-      chromeSpawns.push(data.launchMs);
+      chromeImports.push(data.importMs ?? 0);
+      chromeSpawns.push((data.importMs ?? 0) + data.launchMs);
       chromeInits.push(data.newPageMs + data.setContentMs);
       chromeRenders.push(data.pdfMs);
       chromePeakPssMb = Math.max(
@@ -219,10 +224,54 @@ export async function runCloudBench(
       );
     }
 
+    // 4. Cold starts: Real Playwright (playwright.dev) + Chromium
+    const pwTotals: number[] = [];
+    const pwImports: number[] = [];
+    const pwSpawns: number[] = [];
+    const pwInits: number[] = [];
+    const pwRenders: number[] = [];
+    let pwPeakPssMb = 0;
+
+    for (let i = 0; i < coldRuns; i++) {
+      const run = await runMonitoredSubprocess([
+        Deno.execPath(),
+        "run",
+        "-A",
+        playwrightColdWorker,
+        "--html-file",
+        htmlPath,
+        "--opts-json",
+        optsJson,
+        "--chrome-path",
+        options.chromiumPath,
+        "--media-type",
+        mediaType,
+      ]);
+      if (run.code !== 0) {
+        throw new Error(`cold_playwright failed: ${run.stderr}`);
+      }
+      const data = parseLastJsonLine<BrowserColdWorkerJson>(
+        run.stdout,
+        "cold_playwright",
+      );
+      pwTotals.push(data.totalMs);
+      pwImports.push(data.importMs ?? 0);
+      pwSpawns.push((data.importMs ?? 0) + data.launchMs);
+      pwInits.push(data.newPageMs + data.setContentMs);
+      pwRenders.push(data.pdfMs);
+      pwPeakPssMb = Math.max(
+        pwPeakPssMb,
+        run.peakPssMb,
+        data.peakPssMb,
+      );
+    }
+
     const coldStarts: ColdStartBreakdown[] = [
       {
         engine: "lambda-pdf-deno",
+        competitorLabel: "@pdfs/lambda-pdf (Deno)",
         stats: computeLatencyStats(denoTotals),
+        avgImportMs: average(denoImports),
         avgSpawnMs: average(denoImports),
         avgInitMs: average(denoInits),
         avgFirstRenderMs: average(denoRenders),
@@ -231,7 +280,9 @@ export async function runCloudBench(
       },
       {
         engine: "lambda-pdf-node",
+        competitorLabel: "@pdfs/lambda-pdf (Node.js)",
         stats: computeLatencyStats(nodeTotals),
+        avgImportMs: average(nodeImports),
         avgSpawnMs: average(nodeImports),
         avgInitMs: average(nodeInits),
         avgFirstRenderMs: average(nodeRenders),
@@ -240,16 +291,29 @@ export async function runCloudBench(
       },
       {
         engine: "chromium",
+        competitorLabel: "Puppeteer (pptr.dev)",
         stats: computeLatencyStats(chromeTotals),
+        avgImportMs: average(chromeImports),
         avgSpawnMs: average(chromeSpawns),
         avgInitMs: average(chromeInits),
         avgFirstRenderMs: average(chromeRenders),
         peakPssMb: round2(chromePeakPssMb),
         peakVmHwmMb: round2(chromePeakPssMb),
       },
+      {
+        engine: "playwright",
+        competitorLabel: "Playwright (playwright.dev)",
+        stats: computeLatencyStats(pwTotals),
+        avgImportMs: average(pwImports),
+        avgSpawnMs: average(pwSpawns),
+        avgInitMs: average(pwInits),
+        avgFirstRenderMs: average(pwRenders),
+        peakPssMb: round2(pwPeakPssMb),
+        peakVmHwmMb: round2(pwPeakPssMb),
+      },
     ];
 
-    // 4. Warm steady-state: lambda-pdf
+    // 5. Warm steady-state: lambda-pdf
     const warmLambdaRun = await runMonitoredSubprocess([
       Deno.execPath(),
       "run",
@@ -274,7 +338,7 @@ export async function runCloudBench(
       "warm_lambda_pdf",
     );
 
-    // 5. Warm steady-state: Chromium
+    // 6. Warm steady-state: Real Puppeteer (pptr.dev)
     const warmChromeRun = await runMonitoredSubprocess([
       Deno.execPath(),
       "run",
@@ -301,7 +365,38 @@ export async function runCloudBench(
       "warm_chromium",
     );
 
-    const warmSteadyState: WarmSteadyStateResult[] = [warmLambda, warmChrome];
+    // 7. Warm steady-state: Real Playwright (playwright.dev)
+    const warmPlaywrightRun = await runMonitoredSubprocess([
+      Deno.execPath(),
+      "run",
+      "-A",
+      warmPlaywrightWorker,
+      "--html-file",
+      htmlPath,
+      "--opts-json",
+      optsJson,
+      "--chrome-path",
+      options.chromiumPath,
+      "--iterations",
+      String(warmChromiumIterations),
+      "--pages",
+      String(pages),
+      "--media-type",
+      mediaType,
+    ], { timeoutMs: 120_000 });
+    if (warmPlaywrightRun.code !== 0) {
+      throw new Error(`warm_playwright failed: ${warmPlaywrightRun.stderr}`);
+    }
+    const warmPlaywright = parseLastJsonLine<WarmSteadyStateResult>(
+      warmPlaywrightRun.stdout,
+      "warm_playwright",
+    );
+
+    const warmSteadyState: WarmSteadyStateResult[] = [
+      warmLambda,
+      warmChrome,
+      warmPlaywright,
+    ];
 
     // 6. 5-tier AWS Lambda memory simulation (128, 256, 512, 1024, 2048 MB)
     const lambdaTiers: LambdaTierSimulation[] = [];

@@ -26,7 +26,15 @@ import { findChromiumExecutable } from "./lib/chromium_runner.ts";
 import { auditPackageSizes } from "./package_size_audit.ts";
 import { runCloudBench } from "./cloud_bench.ts";
 import { compareWorkload } from "./compare_pdfs.ts";
-import { buildCostModel } from "./cost_model.ts";
+import {
+  buildCompetitorSummary,
+  buildCostModel,
+  CURRENCY_RATES,
+  PRICING_ASSUMPTIONS,
+} from "./cost_model.ts";
+
+const PUPPETEER_VERSION = "24.43.1";
+const PLAYWRIGHT_VERSION = "1.66.1";
 
 async function detectCpuModel(): Promise<string> {
   try {
@@ -60,7 +68,9 @@ async function main(): Promise<void> {
   await Deno.mkdir(previewDir, { recursive: true });
   await Deno.mkdir(join(repoRoot, "docs", "data"), { recursive: true });
 
-  console.log("=== @pdfs/lambda-pdf Cloud Function Benchmark & Migration Suite ===");
+  console.log(
+    "=== @pdfs/lambda-pdf Cloud Function Benchmark & Migration Suite ===",
+  );
 
   const denoJson = JSON.parse(
     await Deno.readTextFile(join(repoRoot, "deno.json")),
@@ -123,7 +133,9 @@ async function main(): Promise<void> {
   }
 
   // 4. Compare all 4 Real Cloned & Migrated Public GitHub Repositories
-  console.log("\n[4/5] Benchmarking & comparing 4 migrated public Puppeteer repos...");
+  console.log(
+    "\n[4/5] Benchmarking & comparing 4 migrated public Puppeteer repos...",
+  );
   const repoWorkloads = await loadMigratedRepoWorkloads();
   const migratedRepos: MigratedRepoCaseStudy[] = [];
   for (const repo of repoWorkloads) {
@@ -165,12 +177,22 @@ async function main(): Promise<void> {
     });
   }
 
-  // 5. AWS Lambda Cost Model across all workloads
-  console.log("\n[5/5] Computing AWS Lambda 1M-PDF cost model...");
+  // 5. AWS Lambda Cost Model across all workloads + 7-way competitor summary
+  console.log(
+    "\n[5/5] Computing AWS Lambda 1M-PDF cost model & competitor summary...",
+  );
   const costModel = buildCostModel([
     ...complexityWorkloads,
     ...migratedRepos.map((r) => r.benchmark),
   ]);
+  const competitors = buildCompetitorSummary({
+    packageSize,
+    coldStarts: cloudResult.coldStarts,
+    warmSteadyState: cloudResult.warmSteadyState,
+    lambdaTiers: cloudResult.lambdaTiers,
+    puppeteerVersion: PUPPETEER_VERSION,
+    playwrightVersion: PLAYWRIGHT_VERSION,
+  });
 
   const report: BenchmarkReport = {
     generatedAt: new Date().toISOString(),
@@ -182,10 +204,15 @@ async function main(): Promise<void> {
       cpuCores: navigator.hardwareConcurrency,
       denoVersion: Deno.version.deno,
       nodeVersion: await detectNodeVersion(),
+      puppeteerVersion: PUPPETEER_VERSION,
+      playwrightVersion: PLAYWRIGHT_VERSION,
       chromiumVersion: chromium.version,
       chromiumPath: chromium.path,
       resourceMode: "proc-pss-watchdog",
     },
+    currencyRates: CURRENCY_RATES,
+    pricingAssumptions: PRICING_ASSUMPTIONS,
+    competitors,
     packageSize,
     coldStarts: cloudResult.coldStarts,
     warmSteadyState: cloudResult.warmSteadyState,
@@ -196,8 +223,14 @@ async function main(): Promise<void> {
   };
 
   const jsonText = JSON.stringify(report, null, 2) + "\n";
-  await Deno.writeTextFile(join(repoRoot, "benchmarks", "results.json"), jsonText);
-  await Deno.writeTextFile(join(repoRoot, "docs", "data", "results.json"), jsonText);
+  await Deno.writeTextFile(
+    join(repoRoot, "benchmarks", "results.json"),
+    jsonText,
+  );
+  await Deno.writeTextFile(
+    join(repoRoot, "docs", "data", "results.json"),
+    jsonText,
+  );
 
   // Also refresh sitemap.xml <lastmod> if present
   const sitemapPath = join(repoRoot, "docs", "sitemap.xml");
@@ -214,7 +247,9 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `\nDone! Wrote benchmarks/results.json and docs/data/results.json (${(jsonText.length / 1024).toFixed(1)} KB).`,
+    `\nDone! Wrote benchmarks/results.json and docs/data/results.json (${
+      (jsonText.length / 1024).toFixed(1)
+    } KB).`,
   );
 }
 
