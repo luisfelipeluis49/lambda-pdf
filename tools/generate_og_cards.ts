@@ -2,16 +2,14 @@
 /**
  * Reproducible OpenGraph & Social Preview Card Generator for `@pdfs/lambda-pdf`.
  *
- * Generates four crisp, publication-grade 1200x630 PNG cards:
- *   - docs/assets/og-card.png         (Home / GitHub Social Preview)
- *   - docs/assets/og-benchmarks.png   (Benchmark Report vs Puppeteer)
- *   - docs/assets/og-docs.png         (Documentation & Cloud Guides)
- *   - docs/assets/og-playground.png   (Live In-Browser PDF Playground)
+ * Matches the site's warm paper & crisp white editorial design (`docs/styles.css`):
+ *   - Paper `#FAF9F5`, white cards `#FFFFFF`, ink `#141413`, secondary `#57534E`
+ *   - Hairlines `#E6E2D8`, vermilion accent `#C2461F`, slate `#64748B`
+ *   - Typography: Newsreader (display), Inter (body/UI), IBM Plex Mono (tabular metrics)
  *
  * Pipeline (anti-blur):
- *   1. Fetches and base64-inlines Inter (500/600/700/800) & IBM Plex Mono
- *      (500/600/700) WOFF2 fonts so Chrome never suffers font-load races.
- *      Falls back cleanly to local Fira Sans / Fira Mono if offline.
+ *   1. Fetches and base64-inlines Newsreader (400/500/600), Inter (400/500/600/700),
+ *      and IBM Plex Mono (400/500/600) WOFF2 fonts so Chrome never has font-load races.
  *   2. Renders each HTML card in headless Google Chrome at 3x deviceScaleFactor
  *      (3600x1890 master raster).
  *   3. Downsamples with Pillow Lanczos + subtle unsharp mask to exact 1200x630
@@ -27,7 +25,6 @@ import { join } from "node:path";
 interface CardSpec {
   filename: string;
   pillText: string;
-  pillLive?: boolean;
   bodyHtml: string;
   footerLeft: string;
   footerRight: string;
@@ -41,7 +38,7 @@ const TARGET_HEIGHT = 630;
 const DPR = 3;
 
 const GOOGLE_FONTS_URL =
-  "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700&family=Inter:wght@500;600;700;800&display=swap";
+  "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&display=swap";
 
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -56,18 +53,13 @@ async function fetchInlinedFontsCss(): Promise<string> {
   try {
     const cssResp = await fetch(GOOGLE_FONTS_URL, {
       headers: {
-        // Modern Chrome UA ensures Google Fonts returns compact WOFF2 subsets
         "User-Agent":
           "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
       },
     });
-    if (!cssResp.ok) {
-      throw new Error(`HTTP ${cssResp.status}`);
-    }
+    if (!cssResp.ok) throw new Error(`HTTP ${cssResp.status}`);
     const rawCss = await cssResp.text();
 
-    // Keep only the `latin` and `latin-ext` unicode blocks to avoid downloading
-    // Cyrillic/Greek/Vietnamese subsets we don't render.
     const blocks = rawCss.split(/\/\*\s*([a-z-]+)\s*\*\//i);
     const selectedChunks: string[] = [];
     for (let i = 1; i < blocks.length; i += 2) {
@@ -101,18 +93,24 @@ async function fetchInlinedFontsCss(): Promise<string> {
       (_match, url: string) => `url(${dataUriMap.get(url) ?? url})`,
     );
     console.log(
-      `Inlined ${dataUriMap.size} WOFF2 font files (Inter + IBM Plex Mono).`,
+      `Inlined ${dataUriMap.size} WOFF2 font files (Newsreader + Inter + IBM Plex Mono).`,
     );
     return inlined;
   } catch (err) {
     console.warn(
       `Warning: Could not inline Google Fonts (${
         err instanceof Error ? err.message : String(err)
-      }); falling back to system Fira Sans / Fira Mono.`,
+      }); falling back to system fonts.`,
     );
     return "";
   }
 }
+
+const BRAND_MARK_SVG =
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="44" height="44" aria-hidden="true">
+  <rect width="32" height="32" rx="7" fill="#C2461F"/>
+  <path d="M11.6 8.3h3.2c1.1 0 1.8.6 2.2 1.8l4.2 12.1h1.3v1.6h-3.6l-2.6-7.8-3.4 7.8h-2.5l4.7-10.3-1.2-3.4c-.2-.5-.5-.7-1.1-.7h-1.2V8.3z" fill="#FAF9F5"/>
+</svg>`;
 
 const SHARED_CSS = `
   *, *::before, *::after {
@@ -125,841 +123,517 @@ const SHARED_CSS = `
     width: 1200px;
     height: 630px;
     overflow: hidden;
-    background: #0d0e11;
-    color: #faf9f5;
-    font-family: "Inter", "Fira Sans", "Ubuntu Sans", system-ui, sans-serif;
+    background: #FAF9F5;
+    color: #141413;
+    font-family: "Inter", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     text-rendering: geometricPrecision;
   }
 
   .card {
-    position: relative;
     width: 1200px;
     height: 630px;
-    background: #0d0e11;
+    background: #FAF9F5;
     display: flex;
     flex-direction: column;
     overflow: hidden;
   }
 
-  /* Subtle architectural grid lines (compresses cleanly in lossless 24-bit PNG) */
-  .card::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background-image:
-      linear-gradient(to right, rgba(255, 255, 255, 0.032) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(255, 255, 255, 0.032) 1px, transparent 1px);
-    background-size: 48px 48px;
-    pointer-events: none;
-  }
-
-  /* Signature vermilion top accent stripe */
   .top-bar {
-    position: relative;
-    z-index: 2;
-    height: 8px;
     width: 100%;
-    background: #e85526;
-    flex-shrink: 0;
+    height: 7px;
+    background: #C2461F;
+    flex: none;
   }
 
   .inner {
-    position: relative;
-    z-index: 2;
     flex: 1;
-    padding: 36px 54px 32px;
+    padding: 36px 64px 32px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
   }
 
-  /* Header */
   .header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 20px;
   }
 
   .brand {
     display: flex;
     align-items: center;
-    gap: 16px;
-  }
-
-  .brand-mark {
-    width: 48px;
-    height: 48px;
-    border-radius: 12px;
-    background: #dc4c1f;
-    border: 2px solid #ff7a50;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
+    gap: 14px;
   }
 
   .brand-name {
-    font-size: 28px;
+    font-family: "Newsreader", Georgia, serif;
+    font-size: 31px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
     line-height: 1;
-    letter-spacing: -0.025em;
+    color: #141413;
   }
 
   .brand-scope {
-    color: #9ea4b0;
-    font-weight: 600;
-  }
-
-  .brand-pkg {
-    color: #ffffff;
-    font-weight: 800;
+    color: #78716C;
+    font-weight: 400;
   }
 
   .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    padding: 9px 20px;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 16px;
+    font-weight: 500;
+    color: #9E3716;
+    background: #FDF2EE;
+    border: 1.5px solid #EBC6B9;
     border-radius: 999px;
-    border: 2px solid rgba(255, 107, 61, 0.55);
-    background: rgba(232, 85, 38, 0.14);
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-    font-size: 18px;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    color: #ff8e6b;
-    white-space: nowrap;
+    padding: 9px 22px;
+    letter-spacing: -0.01em;
   }
 
-  .pill-live {
-    border-color: rgba(52, 211, 153, 0.6);
-    background: rgba(16, 185, 129, 0.14);
-    color: #5eead4;
-  }
-
-  .live-dot {
-    width: 11px;
-    height: 11px;
-    border-radius: 999px;
-    background: #34d399;
-    box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.28);
-  }
-
-  /* Typography */
-  .mono {
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-  }
-
-  .accent {
-    color: #ff6b3d;
-  }
-
-  .emerald {
-    color: #34d399;
-  }
-
-  .white {
-    color: #ffffff;
-  }
-
-  .hero-split {
+  .hero {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 32px;
-  }
-
-  .hero-copy {
-    flex: 1;
-    min-width: 0;
+    flex-direction: column;
+    gap: 14px;
   }
 
   h1 {
+    font-family: "Newsreader", Georgia, serif;
     font-size: 62px;
-    font-weight: 800;
+    font-weight: 500;
     line-height: 1.05;
-    letter-spacing: -0.038em;
-    color: #ffffff;
+    letter-spacing: -0.025em;
+    color: #141413;
+  }
+
+  h1 .accent {
+    color: #C2461F;
   }
 
   .subtitle {
-    margin-top: 16px;
-    font-size: 22px;
-    font-weight: 500;
-    line-height: 1.38;
-    color: #d4d7df;
+    font-size: 21px;
+    line-height: 1.42;
+    color: #44403C;
+    max-width: 1040px;
   }
 
   .subtitle strong {
-    color: #ffffff;
-    font-weight: 700;
+    color: #141413;
+    font-weight: 600;
   }
 
   .inline-code {
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-    font-weight: 700;
-    color: #ff8e6b;
-    background: rgba(232, 85, 38, 0.16);
-    border: 2px solid rgba(255, 107, 61, 0.42);
-    border-radius: 8px;
-    padding: 1px 10px;
-    font-size: 21px;
-  }
-
-  /* Right visual panel */
-  .panel {
-    background: #151820;
-    border: 2px solid #2e3442;
-    border-radius: 16px;
-    padding: 20px 24px;
-    flex-shrink: 0;
-  }
-
-  .panel-title {
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-    font-size: 18px;
-    font-weight: 700;
-    letter-spacing: 0.03em;
-    color: #b4bac6;
-    margin-bottom: 14px;
-  }
-
-  /* Comparison bars */
-  .bar-group {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-
-  .bar-row {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .bar-meta {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .bar-name {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
     font-size: 19px;
-    font-weight: 700;
-    color: #f4f5f7;
+    font-weight: 500;
+    color: #9E3716;
+    background: #F4EFE7;
+    border: 1px solid #E6E2D8;
+    border-radius: 5px;
+    padding: 2px 8px;
   }
 
-  .bar-name.muted {
-    color: #b4bac6;
-    font-weight: 600;
-  }
-
-  .bar-val {
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-    font-size: 20px;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .bar-track {
-    width: 100%;
-    height: 16px;
-    border-radius: 8px;
-    background: #232731;
-    overflow: hidden;
-  }
-
-  .bar-fill-accent {
-    height: 100%;
-    border-radius: 8px;
-    background: linear-gradient(90deg, #e04f22 0%, #ff7347 100%);
-  }
-
-  .bar-fill-slate {
-    height: 100%;
-    border-radius: 8px;
-    background: #64748b;
-  }
-
-  /* 4-up KPI Grid */
-  .kpi-grid {
+  /* Crisp white editorial metric strip (mirrors website Figure 1) */
+  .strip {
+    background: #FFFFFF;
+    border: 1px solid #E2DDD2;
+    border-top: 2.5px solid #141413;
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 16px;
   }
 
-  .kpi-grid-3 {
-    display: grid;
+  .strip-3 {
     grid-template-columns: repeat(3, 1fr);
-    gap: 18px;
   }
 
-  .kpi {
-    background: #151820;
-    border: 2px solid #2e3442;
-    border-radius: 14px;
-    padding: 18px 20px;
+  .cell {
+    padding: 22px 24px 20px;
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    justify-content: space-between;
+    gap: 6px;
+    border-right: 1px solid #E6E2D8;
   }
 
-  .kpi-highlight {
-    border-color: rgba(255, 107, 61, 0.58);
-    background: #1c1616;
+  .cell:last-child {
+    border-right: none;
   }
 
-  .kpi-pass {
-    border-color: rgba(52, 211, 153, 0.52);
-    background: #121c1a;
-  }
-
-  .kpi-num {
-    font-size: 48px;
-    font-weight: 800;
-    line-height: 1.04;
-    letter-spacing: -0.03em;
+  .kpi-val {
+    font-family: "Newsreader", Georgia, serif;
+    font-size: 46px;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: -0.025em;
     font-variant-numeric: tabular-nums;
+    color: #141413;
+  }
+
+  .kpi-val.accent {
+    color: #C2461F;
   }
 
   .kpi-label {
-    font-size: 20px;
-    font-weight: 700;
-    color: #f4f5f7;
-    margin-top: 2px;
+    font-size: 16px;
+    font-weight: 600;
+    color: #141413;
+    margin-top: 4px;
   }
 
   .kpi-sub {
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-    font-size: 18px;
-    font-weight: 600;
-    color: #b4bac6;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 14px;
+    font-weight: 500;
+    color: #57534E;
     font-variant-numeric: tabular-nums;
   }
 
-  /* Docs Feature Tiles (4x2) */
-  .tile-grid {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 14px;
-  }
-
-  .tile {
-    background: #151820;
-    border: 2px solid #2e3442;
-    border-radius: 12px;
-    padding: 15px 14px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: 18.5px;
-    font-weight: 700;
-    color: #f4f5f7;
-    white-space: nowrap;
-  }
-
-  .tile-accent {
-    border-color: rgba(255, 107, 61, 0.58);
-    background: #1c1616;
-  }
-
-  .tile-dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 999px;
-    background: #ff6b3d;
-    flex-shrink: 0;
-  }
-
-  .tile-dot.emerald-dot {
-    background: #34d399;
-  }
-
-  /* Code card (Docs) */
-  .code-panel {
-    width: 552px;
-    padding: 0;
-    overflow: hidden;
-  }
-
-  .code-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 12px 18px;
-    background: #1d2028;
-    border-bottom: 2px solid #2e3442;
-  }
-
-  .dots {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .dot {
-    width: 12px;
-    height: 12px;
-    border-radius: 999px;
-  }
-
-  .dot-r { background: #ef4444; }
-  .dot-y { background: #f59e0b; }
-  .dot-g { background: #22c55e; }
-
-  .code-file {
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-    font-size: 18px;
-    font-weight: 600;
-    color: #b4bac6;
-  }
-
-  .code-body {
-    padding: 20px 22px;
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-    font-size: 18px;
-    font-weight: 600;
-    line-height: 1.65;
-    color: #f4f5f7;
-    white-space: pre;
-  }
-
-  .tok-kw { color: #ff8e6b; }
-  .tok-str { color: #6ee7b7; }
-  .tok-fn { color: #93c5fd; }
-  .tok-dim { color: #9ea4b0; }
-
-  /* Playground Mockup */
-  .pg-panel {
-    width: 492px;
-    padding: 0;
-    overflow: hidden;
-  }
-
-  .pg-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 11px 18px;
-    background: #1d2028;
-    border-bottom: 2px solid #2b303b;
-  }
-
-  .pg-badge {
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-    font-size: 18px;
-    font-weight: 700;
-    color: #34d399;
-    background: rgba(16, 185, 129, 0.16);
-    border: 2px solid rgba(52, 211, 153, 0.45);
-    border-radius: 8px;
-    padding: 2px 10px;
-  }
-
-  .pg-split {
-    display: grid;
-    grid-template-columns: 1.08fr 0.92fr;
-    align-items: stretch;
-    position: relative;
-  }
-
-  .pg-editor {
-    padding: 18px 20px;
-    border-right: 2px solid #2e3442;
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-    font-size: 18px;
-    font-weight: 600;
-    line-height: 1.55;
-    color: #e4e7ee;
-    background: #12141a;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    white-space: pre;
-  }
-
-  .pg-preview {
-    padding: 16px 18px;
-    background: #1c1f27;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .pdf-sheet {
-    width: 100%;
-    background: #ffffff;
-    border-radius: 8px;
-    overflow: hidden;
-    color: #141413;
-  }
-
-  .pdf-stripe {
-    height: 7px;
-    background: #d94e22;
-  }
-
-  .pdf-content {
-    padding: 12px 14px 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .pdf-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .pdf-title {
-    font-size: 18px;
-    font-weight: 800;
-    color: #141413;
-    letter-spacing: -0.02em;
-  }
-
-  .pdf-tag {
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-    font-size: 15px;
-    font-weight: 700;
-    color: #ffffff;
-    background: #c9441a;
-    border-radius: 5px;
-    padding: 2px 7px;
-  }
-
-  .pdf-lines {
+  /* Mini comparison bars inside benchmarks card */
+  .mini-bars {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    margin: 2px 0;
+    margin-top: 4px;
   }
 
-  .pdf-line {
+  .mini-bar-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 13px;
+    font-weight: 500;
+    color: #44403C;
+  }
+
+  .mini-track {
+    flex: 1;
     height: 7px;
+    background: #F1EDE5;
     border-radius: 4px;
-    background: #cbd5e1;
+    overflow: hidden;
   }
 
-  .pdf-total {
-    margin-top: 2px;
-    padding-top: 8px;
-    border-top: 2px solid #e2e8f0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-    font-size: 18px;
-    font-weight: 700;
-    color: #c9441a;
+  .mini-fill-accent {
+    height: 100%;
+    background: #C2461F;
+    border-radius: 4px;
   }
 
-  .pg-arrow {
-    position: absolute;
-    left: 54%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    width: 34px;
-    height: 34px;
-    border-radius: 999px;
-    background: #e04f22;
-    border: 3px solid #0d0e11;
-    color: #ffffff;
-    font-size: 19px;
-    font-weight: 800;
+  .mini-fill-slate {
+    height: 100%;
+    background: #64748B;
+    border-radius: 4px;
+  }
+
+  /* Docs capability matrix card */
+  .matrix-box {
+    background: #FFFFFF;
+    border: 1px solid #E2DDD2;
+    border-top: 2.5px solid #141413;
+    padding: 22px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .matrix-row {
     display: flex;
     align-items: center;
+    gap: 14px;
+  }
+
+  .matrix-label {
+    width: 122px;
+    flex: none;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #57534E;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 10px;
+    flex: 1;
+  }
+
+  .chip {
+    font-size: 15px;
+    font-weight: 600;
+    color: #141413;
+    background: #FAF9F5;
+    border: 1.5px solid #DDD8CC;
+    border-radius: 6px;
+    padding: 8px 15px;
+    white-space: nowrap;
+  }
+
+  .chip.accent {
+    color: #9E3716;
+    background: #FDF2EE;
+    border-color: #EBC6B9;
+  }
+
+  /* Playground split preview box */
+  .play-box {
+    background: #FFFFFF;
+    border: 1px solid #E2DDD2;
+    border-top: 2.5px solid #141413;
+    display: grid;
+    grid-template-columns: 0.92fr 1.08fr;
+  }
+
+  .play-code {
+    padding: 20px 26px;
+    border-right: 1px solid #E6E2D8;
+    background: #FAF9F5;
+    display: flex;
+    flex-direction: column;
     justify-content: center;
+    gap: 8px;
   }
 
-  /* Benchmark pass callout row inside right panel */
-  .bench-status {
-    margin-top: 14px;
-    padding-top: 12px;
-    border-top: 2px solid #2b303b;
+  .play-code-tag {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 12.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #78716C;
+  }
+
+  .play-code pre {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 15.5px;
+    line-height: 1.55;
+    color: #141413;
+  }
+
+  .play-code .kw { color: #C2461F; font-weight: 600; }
+  .play-code .str { color: #166534; }
+
+  .play-stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    background: #FFFFFF;
+  }
+
+  .play-stat {
+    padding: 20px 18px;
+    border-right: 1px solid #E6E2D8;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-    font-size: 18px;
-    font-weight: 700;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
   }
 
-  /* Footer */
+  .play-stat:last-child {
+    border-right: none;
+  }
+
+  .play-stat .kpi-val {
+    font-size: 36px;
+  }
+
   .footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 20px;
     padding-top: 14px;
-    border-top: 2px solid #242832;
-    font-family: "IBM Plex Mono", "Fira Mono", monospace;
-    font-size: 19px;
+    border-top: 1px solid #E6E2D8;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 15px;
+    font-weight: 500;
+    color: #44403C;
+  }
+
+  .footer-left strong {
+    color: #141413;
     font-weight: 600;
   }
 
-  .footer-left {
-    color: #cfd3dc;
-  }
-
   .footer-right {
-    color: #ff8e6b;
-    font-weight: 700;
+    color: #141413;
+    font-weight: 500;
   }
 `;
-
-const BRAND_MARK_SVG = `
-<svg width="28" height="28" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-  <path d="M8.5 5.5H13.4L23.5 26.5H18.4L14.5 18.1L10.3 26.5H5.5L12.1 13.7L10.2 9.5H8.5V5.5Z" fill="#FFFFFF"/>
-</svg>
-`.trim();
 
 const CARDS: CardSpec[] = [
   {
     filename: "og-card.png",
-    pillText: "v0.8.7 · RUST + SKIA WASM",
+    pillText: "v0.8.7 · Rust + Google Skia WebAssembly",
     bodyHtml: `
-      <div class="hero-split">
-        <div class="hero-copy">
-          <h1>HTML to PDF<br>without <span class="accent">Chromium.</span></h1>
-          <p class="subtitle">
-            Drop-in Puppeteer <span class="inline-code">page.pdf()</span> in <strong>3.72 MB</strong> of Skia Wasm.
-          </p>
-        </div>
-        <div class="panel" style="width: 416px;">
-          <div class="panel-title">WARM P50 RENDER</div>
-          <div class="bar-group">
-            <div class="bar-row">
-              <div class="bar-meta">
-                <span class="bar-name">lambda-pdf</span>
-                <span class="bar-val accent">20.4 ms</span>
-              </div>
-              <div class="bar-track">
-                <div class="bar-fill-accent" style="width: 21.2%;"></div>
-              </div>
-            </div>
-            <div class="bar-row">
-              <div class="bar-meta">
-                <span class="bar-name muted">Puppeteer</span>
-                <span class="bar-val" style="color: #cbd5e1;">96.1 ms</span>
-              </div>
-              <div class="bar-track">
-                <div class="bar-fill-slate" style="width: 100%;"></div>
-              </div>
-            </div>
-          </div>
-        </div>
+      <div class="hero">
+        <h1>HTML to PDF, without shipping a browser.</h1>
+        <p class="subtitle">
+          Puppeteer-compatible <strong>page.pdf()</strong> in <strong>3.72 MB</strong> of Skia Wasm — passes
+          <strong>128 MB AWS Lambda</strong> (92.1 MB peak PSS) and <strong>Cloudflare Workers Free Plan</strong>.
+        </p>
       </div>
-
-      <div class="kpi-grid">
-        <div class="kpi kpi-highlight">
-          <div class="kpi-num accent">4.7×</div>
-          <div class="kpi-label">Faster warm p50</div>
-          <div class="kpi-sub">20.4 vs 96.1 ms</div>
+      <div class="strip">
+        <div class="cell">
+          <div class="kpi-val accent">4.7×</div>
+          <div class="kpi-label">faster warm p50</div>
+          <div class="kpi-sub">20.4 ms vs 96.1 ms</div>
         </div>
-        <div class="kpi">
-          <div class="kpi-num white">75×</div>
-          <div class="kpi-label">Smaller deploy</div>
-          <div class="kpi-sub">3.72 vs 280 MB</div>
+        <div class="cell">
+          <div class="kpi-val accent">4.5×</div>
+          <div class="kpi-label">more PDFs/s</div>
+          <div class="kpi-sub">46.1/s vs 10.3/s</div>
         </div>
-        <div class="kpi kpi-highlight">
-          <div class="kpi-num accent">91%</div>
-          <div class="kpi-label">Cheaper Lambda</div>
-          <div class="kpi-sub">$0.28 vs $3.10/1M</div>
+        <div class="cell">
+          <div class="kpi-val">75×</div>
+          <div class="kpi-label">smaller deploy</div>
+          <div class="kpi-sub">3.72 MB vs 280 MB</div>
         </div>
-        <div class="kpi kpi-pass">
-          <div class="kpi-num emerald">128 MB</div>
-          <div class="kpi-label">Lambda &amp; Edge</div>
-          <div class="kpi-sub">2.44 MiB Workers</div>
+        <div class="cell">
+          <div class="kpi-val accent">91.0%</div>
+          <div class="kpi-label">lower Lambda cost</div>
+          <div class="kpi-sub">$0.28 vs $3.10 / 1M</div>
         </div>
       </div>
     `,
-    footerLeft: "128 MB AWS Lambda · 2.44 MiB CF Workers · Deno · Node · Bun",
-    footerRight: "jsr.io/@pdfs/lambda-pdf",
+    footerLeft:
+      "<strong>128 MB AWS Lambda · 2.48 MiB CF Workers</strong> · Deno · Node 18+ · Bun",
+    footerRight: "luis-silva.me/lambda-pdf",
   },
   {
     filename: "og-benchmarks.png",
-    pillText: "v0.8.7 · BENCHMARK REPORT",
+    pillText: "v0.8.7 Benchmark Report · vs Puppeteer",
     bodyHtml: `
-      <div class="hero-split">
-        <div class="hero-copy">
-          <h1><span class="accent">Benchmark</span><br>vs Puppeteer.</h1>
-          <p class="subtitle">
-            Identical HTML across <strong>6 tiers</strong>, <strong>5 Lambda sizes</strong> &amp; <strong>workerd</strong>.
-          </p>
-        </div>
-        <div class="panel" style="width: 452px;">
-          <div class="panel-title">WARM P50 LATENCY · LOWER IS FASTER</div>
-          <div class="bar-group">
-            <div class="bar-row">
-              <div class="bar-meta">
-                <span class="bar-name">lambda-pdf</span>
-                <span class="bar-val accent">20.4 ms (4.7×)</span>
-              </div>
-              <div class="bar-track">
-                <div class="bar-fill-accent" style="width: 21.2%;"></div>
-              </div>
-            </div>
-            <div class="bar-row">
-              <div class="bar-meta">
-                <span class="bar-name muted">Puppeteer</span>
-                <span class="bar-val" style="color: #cbd5e1;">96.1 ms</span>
-              </div>
-              <div class="bar-track">
-                <div class="bar-fill-slate" style="width: 100%;"></div>
-              </div>
-            </div>
-          </div>
-          <div class="bench-status">
-            <span class="emerald">128 MB PASS · 92.1 MB</span>
-            <span style="color: #f87171;">Chrome OOM</span>
-          </div>
-        </div>
+      <div class="hero">
+        <h1><span class="accent">v0.8.7 Benchmark Report:</span><br>@pdfs/lambda-pdf vs Puppeteer</h1>
+        <p class="subtitle">
+          Measured on identical HTML across <strong>6 complexity tiers</strong>, <strong>5 AWS Lambda memory tiers</strong>,
+          and live <strong>Cloudflare Workers Free Plan</strong> — zero Chromium binary.
+        </p>
       </div>
-
-      <div class="kpi-grid">
-        <div class="kpi">
-          <div class="kpi-num white">6 / 6</div>
-          <div class="kpi-label">Tiers won warm</div>
-          <div class="kpi-sub">1.000 text match</div>
+      <div class="strip">
+        <div class="cell">
+          <div class="kpi-val accent">4.7×</div>
+          <div class="kpi-label">faster warm render</div>
+          <div class="mini-bars">
+            <div class="mini-bar-row">
+              <div class="mini-track"><div class="mini-fill-accent" style="width: 21%"></div></div>
+              <span>20.4ms</span>
+            </div>
+            <div class="mini-bar-row">
+              <div class="mini-track"><div class="mini-fill-slate" style="width: 100%"></div></div>
+              <span>96.1ms</span>
+            </div>
+          </div>
         </div>
-        <div class="kpi kpi-highlight">
-          <div class="kpi-num accent">4.7×</div>
-          <div class="kpi-label">Faster warm p50</div>
-          <div class="kpi-sub">46.1 vs 10.3/s</div>
+        <div class="cell">
+          <div class="kpi-val accent">91.0%</div>
+          <div class="kpi-label">lower Lambda cost</div>
+          <div class="kpi-sub">$0.28 vs $3.10 / 1M</div>
+          <div class="kpi-sub">256 MB arm64 vs 1769 MB</div>
         </div>
-        <div class="kpi kpi-highlight">
-          <div class="kpi-num accent">91%</div>
-          <div class="kpi-label">Cheaper Lambda</div>
-          <div class="kpi-sub">$0.28 vs $3.10/1M</div>
+        <div class="cell">
+          <div class="kpi-val">6 / 6</div>
+          <div class="kpi-label">tiers won warm</div>
+          <div class="kpi-sub">52-page stress 2.39×</div>
+          <div class="kpi-sub">1.000 text Jaccard</div>
         </div>
-        <div class="kpi kpi-pass">
-          <div class="kpi-num emerald">128 MB</div>
-          <div class="kpi-label">Lambda PASS</div>
-          <div class="kpi-sub">92.1 MB peak PSS</div>
+        <div class="cell">
+          <div class="kpi-val">128 MB</div>
+          <div class="kpi-label">AWS Lambda PASS</div>
+          <div class="kpi-sub">92.1 MB PSS (35.9 free)</div>
+          <div class="kpi-sub">Chromium OOM @ 173.7 MB</div>
         </div>
       </div>
     `,
-    footerLeft: "AWS · GCP · Azure · CF Workers 2.44 MiB wasm-lite",
-    footerRight: "luis-silva.me/lambda-pdf/benchmarks",
+    footerLeft:
+      "<strong>AWS · GCP · Azure · CF Workers 2.48 MiB</strong> live edge verified",
+    footerRight: "luis-silva.me/lambda-pdf/benchmarks.html",
   },
   {
     filename: "og-docs.png",
-    pillText: "v0.8.7 · API & CLOUD DOCS",
+    pillText: "v0.8.7 · API & Deployment Docs",
     bodyHtml: `
-      <div class="hero-split">
-        <div class="hero-copy">
-          <h1>Drop-in<br><span class="accent mono" style="font-size: 56px; letter-spacing: -0.04em;">page.pdf()</span> API.</h1>
-          <p class="subtitle">
-            Puppeteer-compatible API, serverless cloud guides &amp; enterprise PDF specs.
-          </p>
-        </div>
-        <div class="panel code-panel">
-          <div class="code-bar">
-            <div class="dots">
-              <span class="dot dot-r"></span>
-              <span class="dot dot-y"></span>
-              <span class="dot dot-g"></span>
-            </div>
-            <span class="code-file">render.ts · 3.72 MB Wasm</span>
-          </div>
-          <div class="code-body"><span class="tok-kw">import</span> puppeteer <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
-<span class="tok-kw">await</span> page.<span class="tok-fn">setContent</span>(html);
-<span class="tok-kw">const</span> pdf = <span class="tok-kw">await</span> page.<span class="tok-fn">pdf</span>({ format: <span class="tok-str">"A4"</span> });</div>
-        </div>
+      <div class="hero">
+        <h1>@pdfs/lambda-pdf v0.8.7<br>Documentation</h1>
+        <p class="subtitle">
+          Drop-in Puppeteer <span class="inline-code">page.pdf()</span> in <strong>3.72 MB of Rust + Skia WebAssembly</strong>
+          — API reference, serverless cloud guides, and enterprise PDF compliance.
+        </p>
       </div>
-
-      <div class="tile-grid">
-        <div class="tile tile-accent"><span class="tile-dot"></span>AWS Lambda 128 MB</div>
-        <div class="tile"><span class="tile-dot"></span>GCP Functions</div>
-        <div class="tile"><span class="tile-dot"></span>Azure Functions</div>
-        <div class="tile tile-accent"><span class="tile-dot"></span>CF Workers 2.44 MiB</div>
-        <div class="tile"><span class="tile-dot emerald-dot"></span>Tailwind CSS v4</div>
-        <div class="tile"><span class="tile-dot emerald-dot"></span>PDF/A-3b ZUGFeRD</div>
-        <div class="tile"><span class="tile-dot emerald-dot"></span>HarfBuzz RTL/CJK</div>
-        <div class="tile"><span class="tile-dot emerald-dot"></span>AES-256 &amp; PAdES</div>
+      <div class="matrix-box">
+        <div class="matrix-row">
+          <div class="matrix-label">Serverless</div>
+          <div class="chips">
+            <span class="chip accent">AWS Lambda 128 MB</span>
+            <span class="chip">GCP Cloud Functions</span>
+            <span class="chip">Azure Functions</span>
+            <span class="chip accent">CF Workers 2.48 MiB</span>
+          </div>
+        </div>
+        <div class="matrix-row">
+          <div class="matrix-label">Enterprise</div>
+          <div class="chips">
+            <span class="chip">Tailwind CSS v3/v4</span>
+            <span class="chip">PDF/A-3b &amp; PDF/UA-1</span>
+            <span class="chip">AES-256 &amp; PAdES</span>
+            <span class="chip">HarfBuzz RTL/CJK &amp; SVG</span>
+          </div>
+        </div>
       </div>
     `,
-    footerLeft: "18 PDFOptions · Zero Chromium · Deno · Node · Bun · llms.txt",
-    footerRight: "luis-silva.me/lambda-pdf/docs",
+    footerLeft:
+      "<strong>18 PDFOptions</strong> · Zero Chromium · Deno · Node 18+ · Bun · llms.txt",
+    footerRight: "luis-silva.me/lambda-pdf/docs.html",
   },
   {
     filename: "og-playground.png",
-    pillText: "LIVE · 100% IN-BROWSER WASM",
-    pillLive: true,
+    pillText: "Live Playground · 100% Client-Side Wasm",
     bodyHtml: `
-      <div class="hero-split">
-        <div class="hero-copy">
-          <h1>Live In-Browser<br><span class="accent">PDF Playground.</span></h1>
-          <p class="subtitle">
-            Paste HTML &amp; render real PDFs in <strong>~20 ms</strong> — 100% client-side in Skia Wasm.
-          </p>
-        </div>
-        <div class="panel pg-panel">
-          <div class="pg-bar">
-            <div class="dots">
-              <span class="dot dot-r"></span>
-              <span class="dot dot-y"></span>
-              <span class="dot dot-g"></span>
-            </div>
-            <span class="code-file">HTML → PDF</span>
-            <span class="pg-badge">19.8 ms</span>
-          </div>
-          <div class="pg-split">
-            <div class="pg-editor"><div><span class="tok-kw">&lt;h1&gt;</span>Invoice<span class="tok-kw">&lt;/h1&gt;</span></div><div><span class="tok-kw">&lt;p&gt;</span>Skia Wasm<span class="tok-kw">&lt;/p&gt;</span></div><div><span class="tok-kw">&lt;b&gt;</span><span class="tok-str">$4,200.00</span><span class="tok-kw">&lt;/b&gt;</span></div></div>
-            <div class="pg-preview">
-              <div class="pdf-sheet">
-                <div class="pdf-stripe"></div>
-                <div class="pdf-content">
-                  <div class="pdf-head">
-                    <span class="pdf-title">Invoice</span>
-                    <span class="pdf-tag">PDF</span>
-                  </div>
-                  <div class="pdf-lines">
-                    <div class="pdf-line" style="width: 88%;"></div>
-                    <div class="pdf-line" style="width: 64%;"></div>
-                  </div>
-                  <div class="pdf-total">
-                    <span>TOTAL</span>
-                    <span>$4,200</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div class="pg-arrow">→</div>
-          </div>
-        </div>
+      <div class="hero">
+        <h1>Try <span class="accent">@pdfs/lambda-pdf</span><br>directly in your browser.</h1>
+        <p class="subtitle">
+          Edit HTML &amp; CSS, toggle Puppeteer <span class="inline-code">PDFOptions</span>, and render real vector PDFs
+          in <strong>~15 ms</strong> with zero backend server calls.
+        </p>
       </div>
-
-      <div class="kpi-grid-3">
-        <div class="kpi kpi-highlight">
-          <div class="kpi-num accent">~20 ms</div>
-          <div class="kpi-label">Instant Skia render</div>
-          <div class="kpi-sub">Runs in your browser tab</div>
+      <div class="play-box">
+        <div class="play-code">
+          <div class="play-code-tag">In-browser Skia WebAssembly</div>
+          <pre><span class="kw">const</span> pdf = <span class="kw">await</span> page.pdf({
+  format: <span class="str">"A4"</span>,
+  printBackground: <span class="kw">true</span>,
+  pdfA: <span class="str">"3b"</span>,
+});</pre>
         </div>
-        <div class="kpi kpi-pass">
-          <div class="kpi-num emerald">0 calls</div>
-          <div class="kpi-label">Zero backend server</div>
-          <div class="kpi-sub">100% private client Wasm</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-num white">Real PDF</div>
-          <div class="kpi-label">Download &amp; inspect</div>
-          <div class="kpi-sub">Vectors, fonts &amp; CSS Grid</div>
+        <div class="play-stats">
+          <div class="play-stat">
+            <div class="kpi-val accent">14 ms</div>
+            <div class="kpi-label">warm invoice</div>
+            <div class="kpi-sub">in-browser Wasm</div>
+          </div>
+          <div class="play-stat">
+            <div class="kpi-val">0</div>
+            <div class="kpi-label">server calls</div>
+            <div class="kpi-sub">100% private</div>
+          </div>
+          <div class="play-stat">
+            <div class="kpi-val">6</div>
+            <div class="kpi-label">live presets</div>
+            <div class="kpi-sub">Invoice · RTL · SVG</div>
+          </div>
         </div>
       </div>
     `,
-    footerLeft: "Paste HTML · Edit CSS · Download Real Vector PDFs",
-    footerRight: "luis-silva.me/lambda-pdf/playground",
+    footerLeft:
+      "<strong>Paste HTML · Edit CSS · Download Real PDFs</strong> · Zero Chromium",
+    footerRight: "luis-silva.me/lambda-pdf/playground.html",
   },
 ];
 
 function buildHtml(spec: CardSpec, fontsCss: string): string {
-  const pillClass = spec.pillLive ? "pill pill-live" : "pill";
-  const liveDot = spec.pillLive ? '<span class="live-dot"></span>' : "";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -975,10 +649,10 @@ ${SHARED_CSS}
     <div class="inner">
       <header class="header">
         <div class="brand">
-          <div class="brand-mark">${BRAND_MARK_SVG}</div>
-          <div class="brand-name"><span class="brand-scope">@pdfs/</span><span class="brand-pkg">lambda-pdf</span></div>
+          ${BRAND_MARK_SVG}
+          <div class="brand-name"><span class="brand-scope">@pdfs/</span>lambda-pdf</div>
         </div>
-        <div class="${pillClass}">${liveDot}${spec.pillText}</div>
+        <div class="pill">${spec.pillText}</div>
       </header>
       ${spec.bodyHtml}
       <footer class="footer">
@@ -1050,7 +724,6 @@ async function main(): Promise<void> {
       pairs.push({ raw: rawPng, final: finalPng, filename: spec.filename });
     }
 
-    // High-quality 3x -> 1x Lanczos downsample + subtle crisp unsharp mask + PNG optimization
     const pyScript = `
 import json, sys
 from PIL import Image, ImageFilter
@@ -1063,13 +736,12 @@ for item in pairs:
     if im.size != (tw * ${DPR}, th * ${DPR}):
         raise SystemExit(f"Unexpected raw size for {item['filename']}: {im.size}")
     out = im.resize((tw, th), Image.Resampling.LANCZOS)
-    # Subtle micro-sharpen after 3x supersampling for razor-sharp stems without ringing
-    out = out.filter(ImageFilter.UnsharpMask(radius=0.5, percent=35, threshold=3))
+    out = out.filter(ImageFilter.UnsharpMask(radius=0.5, percent=30, threshold=3))
     out.save(item["final"], format="PNG", optimize=True, compress_level=9)
 `;
     await runCmd("python3", ["-c", pyScript, JSON.stringify(pairs)]);
 
-    console.log("\nGenerated OpenGraph cards:");
+    console.log("\nGenerated paper/white editorial OpenGraph cards:");
     let failed = false;
     for (const p of pairs) {
       const stat = await Deno.stat(p.final);
