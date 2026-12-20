@@ -163,6 +163,29 @@ const AWS_FREE_REQUESTS = 1_000_000;
 const CF_WORKERS_REQ_PER_1M_USD = 0.30;
 const CF_WORKERS_CPU_MS_PER_1M_USD = 0.02;
 const CF_WORKERS_BASE_FEE_USD = 5.0;
+const GCP_REQ_PER_1M_USD = 0.40;
+const GCP_GIB_SEC_USD = 0.0000025;
+const GCP_VCPU_SEC_USD = 0.0000240;
+const GCP_FREE_REQUESTS = 2_000_000;
+const GCP_FREE_GIB_SEC = 360_000;
+const GCP_FREE_VCPU_SEC = 180_000;
+const GCP_TIERS = {
+  128: { gib: 0.125, vcpu: 0.083 },
+  256: { gib: 0.25, vcpu: 0.167 },
+  512: { gib: 0.5, vcpu: 0.333 },
+};
+const AZURE_EXEC_PER_1M_USD = 0.20;
+const AZURE_GB_SEC_USD = 0.000016;
+const AZURE_FREE_EXECUTIONS = 1_000_000;
+const AZURE_FREE_GB_SEC = 400_000;
+const WASM_LITE = {
+  rawMb: 6.46,
+  wasmGzipMiB: 2.424,
+  totalUploadGzipMiB: 2.442,
+  headroomKb: 571,
+  warmP50Ms: 17,
+  workersPaidUsdPer1M: 0.64,
+};
 
 /**
  * Monthly AWS Lambda bill in USD for `volume` invocations.
@@ -229,6 +252,88 @@ function workersPaidCost(w, report, s) {
   };
 }
 
+/**
+ * Monthly Google Cloud Run Functions (2nd gen, us-central1, 100 ms billing rounding) cost in USD.
+ * Permanent monthly Free Tier (optional): 2,000,000 requests + 360,000 GiB-s + 180,000 vCPU-s.
+ */
+function computeGcpMonthlyUsd(p) {
+  const tier = GCP_TIERS[p.memMb] || {
+    gib: p.memMb / 1024,
+    vcpu: Number(((p.memMb / 1024) * 0.667).toFixed(3)),
+  };
+  const r = Math.min(1, Math.max(0, p.coldRatio));
+  const warmBilledSec = Math.ceil(Math.max(1, p.warmMs) / 100) * 0.1;
+  const coldBilledSec = Math.ceil(Math.max(1, p.coldMs) / 100) * 0.1;
+  const blendedSec = (1 - r) * warmBilledSec + r * coldBilledSec;
+  const gibSeconds = tier.gib * blendedSec * p.volume;
+  const vcpuSeconds = tier.vcpu * blendedSec * p.volume;
+  const freeTier = Boolean(p.freeTier);
+  const billableGibSeconds = freeTier ? Math.max(0, gibSeconds - GCP_FREE_GIB_SEC) : gibSeconds;
+  const billableVcpuSeconds = freeTier ? Math.max(0, vcpuSeconds - GCP_FREE_VCPU_SEC) : vcpuSeconds;
+  const billableRequests = freeTier ? Math.max(0, p.volume - GCP_FREE_REQUESTS) : p.volume;
+  const memUsd = billableGibSeconds * GCP_GIB_SEC_USD;
+  const cpuUsd = billableVcpuSeconds * GCP_VCPU_SEC_USD;
+  const requestUsd = (billableRequests / 1_000_000) * GCP_REQ_PER_1M_USD;
+  return {
+    usd: memUsd + cpuUsd + requestUsd,
+    memMb: p.memMb,
+    gib: tier.gib,
+    vcpu: tier.vcpu,
+    r,
+    warmMs: p.warmMs,
+    coldMs: p.coldMs,
+    warmBilledSec,
+    coldBilledSec,
+    blendedSec,
+    gibSeconds,
+    vcpuSeconds,
+    billableGibSeconds,
+    billableVcpuSeconds,
+    billableRequests,
+    freeTier,
+    memUsd,
+    cpuUsd,
+    requestUsd,
+  };
+}
+
+/**
+ * Monthly Azure Functions (Consumption Plan, East US, 100 ms min billing) cost in USD.
+ * Memory is stepped in 128 MB increments (max 1,536 MB).
+ * Permanent monthly Free Tier (optional): 1,000,000 executions + 400,000 GB-seconds.
+ */
+function computeAzureMonthlyUsd(p) {
+  const steppedMb = Math.min(1536, Math.max(128, Math.ceil(p.memMb / 128) * 128));
+  const memGb = steppedMb / 1024;
+  const r = Math.min(1, Math.max(0, p.coldRatio));
+  const warmBilledMs = Math.max(100, Math.ceil(Math.max(1, p.warmMs)));
+  const coldBilledMs = Math.max(100, Math.ceil(Math.max(1, p.coldMs)));
+  const blendedSec = (1 - r) * (warmBilledMs / 1000) + r * (coldBilledMs / 1000);
+  const gbSeconds = memGb * blendedSec * p.volume;
+  const freeTier = Boolean(p.freeTier);
+  const billableGbSeconds = freeTier ? Math.max(0, gbSeconds - AZURE_FREE_GB_SEC) : gbSeconds;
+  const billableExecutions = freeTier ? Math.max(0, p.volume - AZURE_FREE_EXECUTIONS) : p.volume;
+  const computeUsd = billableGbSeconds * AZURE_GB_SEC_USD;
+  const executionUsd = (billableExecutions / 1_000_000) * AZURE_EXEC_PER_1M_USD;
+  return {
+    usd: computeUsd + executionUsd,
+    memMb: steppedMb,
+    memGb,
+    r,
+    warmMs: p.warmMs,
+    coldMs: p.coldMs,
+    warmBilledMs,
+    coldBilledMs,
+    blendedSec,
+    gbSeconds,
+    billableGbSeconds,
+    billableExecutions,
+    freeTier,
+    computeUsd,
+    executionUsd,
+  };
+}
+
 function allWorkloads(report) {
   return [...report.complexityWorkloads];
 }
@@ -279,11 +384,45 @@ function calcScenario(report, s) {
       id: "cloudflare-workers",
       kind: "workers",
       name: "@pdfs/lambda-pdf/workers (CF Workers Paid)",
-      sub: `${fmtNum(cf.cpuMs, 0)} ms CPU${cf.modeled ? " (modeled)" : " (workerd)"}, $0.30/1M req + $0.02/1M CPU-ms${s.workersBaseFee ? " + $5/mo base" : " incremental"}`,
+      sub: `${fmtNum(cf.cpuMs, 0)} ms CPU${cf.modeled ? " (modeled)" : " (workerd)"} · wasm-lite ${WASM_LITE.warmP50Ms} ms (${fmtMoney(WASM_LITE.workersPaidUsdPer1M)}/1M)${s.workersBaseFee ? " + $5/mo base" : ""}`,
       usd: cf.usd,
       detail: cf,
     });
   }
+
+  const gcp = computeGcpMonthlyUsd({
+    volume: s.volume,
+    coldRatio: s.coldRatio,
+    freeTier: Boolean(s.freeTier),
+    memMb: s.memMb,
+    warmMs: w.lambdaPdf.warmP50Ms,
+    coldMs: w.lambdaPdf.coldStartMs,
+  });
+  lines.push({
+    id: "gcp-functions",
+    kind: "cloud",
+    name: "@pdfs/lambda-pdf (GCP Cloud Functions 2nd gen)",
+    sub: `${gcp.memMb} MiB / ${gcp.vcpu} vCPU, 100 ms step${s.freeTier ? (gcp.usd === 0 ? ", Free Tier ($0)" : ", Free Tier applied") : ""}, modeled`,
+    usd: gcp.usd,
+    detail: gcp,
+  });
+
+  const az = computeAzureMonthlyUsd({
+    volume: s.volume,
+    coldRatio: s.coldRatio,
+    freeTier: Boolean(s.freeTier),
+    memMb: s.memMb,
+    warmMs: w.lambdaPdf.warmP50Ms,
+    coldMs: w.lambdaPdf.coldStartMs,
+  });
+  lines.push({
+    id: "azure-functions",
+    kind: "cloud",
+    name: "@pdfs/lambda-pdf (Azure Functions Consumption)",
+    sub: `${az.memMb} MB, 100 ms min step${s.freeTier ? (az.usd === 0 ? ", Free Tier ($0)" : ", Free Tier applied") : ""}, modeled`,
+    usd: az.usd,
+    detail: az,
+  });
 
   const pp = lambdaCost({ ...base, memMb: 1769, arch: "x86_64", warmMs: w.chromium.warmP50Ms, coldMs: w.chromium.coldStartMs }, P);
   lines.push({
@@ -446,10 +585,17 @@ function buildFacts(r) {
     f["cf.workersJsGzipKb"] = cf.workersJsGzipKb;
     f["cf.workersJsRawKb"] = cf.workersJsRawKb;
     f["cf.wasmRawMb"] = cf.wasmRawMb;
+    f["cf.headroomKb"] = Math.round((cf.freePlanCapMiB - cf.totalUploadGzipMiB) * 1024);
     f["cf.coldFirstRenderMs"] = cf.coldFirstRenderMs;
     f["cf.warmP50Ms"] = cf.warmP50Ms;
     f["cf.warmP95Ms"] = cf.warmP95Ms;
     f["cf.workersPaidUsdPer1M"] = cf.workersPaidUsdPer1M;
+    f["cf.lite.rawMb"] = WASM_LITE.rawMb;
+    f["cf.lite.wasmGzipMiB"] = WASM_LITE.wasmGzipMiB;
+    f["cf.lite.totalUploadGzipMiB"] = WASM_LITE.totalUploadGzipMiB;
+    f["cf.lite.headroomKb"] = WASM_LITE.headroomKb;
+    f["cf.lite.warmP50Ms"] = WASM_LITE.warmP50Ms;
+    f["cf.lite.workersPaidUsdPer1M"] = WASM_LITE.workersPaidUsdPer1M;
   }
   return f;
 }
@@ -1415,21 +1561,23 @@ function setupCalculator(root, report) {
       rowsEl.innerHTML = res.lines.map((l) => {
         const isLp = l.kind === "lp";
         const isWorkers = l.kind === "workers";
+        const isCloud = l.kind === "cloud";
+        const isAltServerless = isWorkers || isCloud;
         const deltaYr = (l.usd - lp.usd) * 12;
         let subVal;
         if (isLp) {
           subVal = l.usd === 0 ? "your bill (Free Tier)" : "your Lambda bill";
         } else if (l.usd === 0 && lp.usd === 0) {
-          subVal = `<span class="save-neutral">Free Tier ($0)</span>`;
+          subVal = `<span class="save-neutral">Free Tier (${escHtml(m(0))})</span>`;
         } else if (deltaYr >= 0) {
           const pctSave = l.usd > 0 ? (1 - lp.usd / l.usd) * 100 : 0;
-          subVal = isWorkers
+          subVal = isAltServerless
             ? `<span class="save-neutral">+${escHtml(m(deltaYr))} / yr vs Lambda</span>`
             : `save ${escHtml(m(deltaYr))} / yr (${fmtPct(pctSave)})`;
         } else {
-          subVal = `${escHtml(m(Math.abs(deltaYr)))} / yr cheaper than Lambda`;
+          subVal = `${escHtml(m(Math.abs(deltaYr)))} / yr cheaper than Lambda${l.usd === 0 ? " (Free Tier)" : ""}`;
         }
-        return `<div class="calc-row ${isLp ? "is-lp" : ""} ${isWorkers ? "is-workers" : ""} ${l.kind === "saas" ? "is-saas" : ""}">
+        return `<div class="calc-row ${isLp ? "is-lp" : ""} ${isWorkers ? "is-workers" : ""} ${isCloud ? "is-cloud" : ""} ${l.kind === "saas" ? "is-saas" : ""}">
           <div class="calc-row-name">${escHtml(l.name)}<small>${escHtml(l.sub)}</small></div>
           <div class="calc-row-vals">${escHtml(m(l.usd))} / mo<span class="save">${subVal}</span></div>
           <div class="calc-row-bar" aria-hidden="true"><i style="--w:${pct(l.usd).toFixed(1)}%"></i></div>
@@ -1494,13 +1642,62 @@ function auditText(report, res, s, base, rate, code) {
       `  CPU charge    = ${fmtNum(cfLine.detail.totalCpuMs / 1_000_000, 2)}M × $0.02 = ${usd(cfLine.detail.cpuUsd, 4)}`,
       `  requests      = ${fmtInt(s.volume)} / 1,000,000 × $0.30 = ${usd(cfLine.detail.requestUsd, 4, 2)}`,
       `  base fee      = ${s.workersBaseFee ? "$5.00 (Workers Paid monthly base included)" : "$0.00 (incremental usage only; toggle to include $5/mo base)"}`,
+      `  wasm-lite ref = ${WASM_LITE.totalUploadGzipMiB.toFixed(3)} MiB gzip (${WASM_LITE.headroomKb} KB Free headroom), ${WASM_LITE.warmP50Ms} ms warm p50 = ${usd(WASM_LITE.workersPaidUsdPer1M, 2, 2)} / 1M incremental`,
       `  monthly       = <span class="hl">${usd(cfLine.usd, 4)}</span>${code !== "USD" ? ` × ${rate} = ${escHtml(fmtCurrencyValue(cfLine.usd * rate, code))}` : ""}`,
     ].join("\n")
     : "";
-  const header = `Workload: ${escHtml(w.repo ? w.repo.repoName : `Tier ${w.tier}: ${w.name}`)}\nVolume: ${fmtInt(s.volume)} PDFs / month, cold-start ratio r = ${fmtNum(s.coldRatio * 100, 1)}%, Free Tier: ${s.freeTier ? "ON (1M req + 400k GB-s/mo)" : "OFF"}\nRates: x86_64 ${usd(P.awsX86PerGbSecUsd, 10)} / GB-s, arm64 ${usd(P.awsArm64PerGbSecUsd, 10)} / GB-s, ${usd(P.awsRequestsPer1MUsd, 2, 2)} per 1M requests\n`;
+  const gcpLine = res.lines.find((l) => l.id === "gcp-functions");
+  const gcpBlock = gcpLine
+    ? (() => {
+      const d = gcpLine.detail;
+      const lines = [
+        `<span class="hl">${escHtml(gcpLine.name)}</span>  ${d.memMb} MiB (${d.gib} GiB / ${d.vcpu} vCPU, us-central1, 100 ms step)`,
+        `  billed warm   = ceil(${fmtNum(d.warmMs, 2)} ms / 100) × 0.1 s = ${fmtNum(d.warmBilledSec, 1)} s`,
+        `  billed cold   = ceil(${fmtNum(d.coldMs, 2)} ms / 100) × 0.1 s = ${fmtNum(d.coldBilledSec, 1)} s`,
+        `  blended       = (1 − ${fmtNum(d.r, 3)}) × ${fmtNum(d.warmBilledSec, 1)} s + ${fmtNum(d.r, 3)} × ${fmtNum(d.coldBilledSec, 1)} s = ${fmtNum(d.blendedSec, 4)} s`,
+        `  GiB-seconds   = ${d.gib} GiB × ${fmtNum(d.blendedSec, 4)} s × ${fmtInt(s.volume)} = ${fmtNum(d.gibSeconds, 1)} GiB-s`,
+        `  vCPU-seconds  = ${d.vcpu} vCPU × ${fmtNum(d.blendedSec, 4)} s × ${fmtInt(s.volume)} = ${fmtNum(d.vcpuSeconds, 1)} vCPU-s`,
+      ];
+      if (d.freeTier) {
+        lines.push(`  billable GiB  = max(0, ${fmtNum(d.gibSeconds, 1)} − 360,000) = ${fmtNum(d.billableGibSeconds, 1)} GiB-s`);
+        lines.push(`  billable vCPU = max(0, ${fmtNum(d.vcpuSeconds, 1)} − 180,000) = ${fmtNum(d.billableVcpuSeconds, 1)} vCPU-s`);
+        lines.push(`  billable req  = max(0, ${fmtInt(s.volume)} − 2,000,000) = ${fmtInt(d.billableRequests)}`);
+      }
+      lines.push(
+        `  memory + CPU  = ${fmtNum(d.billableGibSeconds, 1)} × $0.0000025 (${usd(d.memUsd, 4)}) + ${fmtNum(d.billableVcpuSeconds, 1)} × $0.0000240 (${usd(d.cpuUsd, 4)})`,
+        `  requests      = ${fmtInt(d.billableRequests)} / 1,000,000 × $0.40 = ${usd(d.requestUsd, 4, 2)}`,
+        `  monthly       = <span class="hl">${usd(gcpLine.usd, 4)}</span>${code !== "USD" ? ` × ${rate} = ${escHtml(fmtCurrencyValue(gcpLine.usd * rate, code))}` : ""}`,
+      );
+      return lines.join("\n");
+    })()
+    : "";
+  const azLine = res.lines.find((l) => l.id === "azure-functions");
+  const azBlock = azLine
+    ? (() => {
+      const d = azLine.detail;
+      const lines = [
+        `<span class="hl">${escHtml(azLine.name)}</span>  ${d.memMb} MB (${d.memGb} GB, East US, 100 ms min)`,
+        `  billed warm   = max(100, ceil(${fmtNum(d.warmMs, 2)} ms)) = ${d.warmBilledMs} ms`,
+        `  billed cold   = max(100, ceil(${fmtNum(d.coldMs, 2)} ms)) = ${d.coldBilledMs} ms`,
+        `  blended       = (1 − ${fmtNum(d.r, 3)}) × ${fmtNum(d.warmBilledMs / 1000, 3)} s + ${fmtNum(d.r, 3)} × ${fmtNum(d.coldBilledMs / 1000, 3)} s = ${fmtNum(d.blendedSec, 5)} s`,
+        `  GB-seconds    = (${d.memMb} / 1024) × ${fmtNum(d.blendedSec, 5)} s × ${fmtInt(s.volume)} = ${fmtNum(d.gbSeconds, 1)} GB-s`,
+      ];
+      if (d.freeTier) {
+        lines.push(`  billable GB-s = max(0, ${fmtNum(d.gbSeconds, 1)} − 400,000) = ${fmtNum(d.billableGbSeconds, 1)} GB-s`);
+        lines.push(`  billable exec = max(0, ${fmtInt(s.volume)} − 1,000,000) = ${fmtInt(d.billableExecutions)}`);
+      }
+      lines.push(
+        `  compute       = ${fmtNum(d.billableGbSeconds, 1)} GB-s × $0.000016 = ${usd(d.computeUsd, 4)}`,
+        `  executions    = ${fmtInt(d.billableExecutions)} / 1,000,000 × $0.20 = ${usd(d.executionUsd, 4, 2)}`,
+        `  monthly       = <span class="hl">${usd(azLine.usd, 4)}</span>${code !== "USD" ? ` × ${rate} = ${escHtml(fmtCurrencyValue(azLine.usd * rate, code))}` : ""}`,
+      );
+      return lines.join("\n");
+    })()
+    : "";
+  const header = `Workload: ${escHtml(w.repo ? w.repo.repoName : `Tier ${w.tier}: ${w.name}`)}\nVolume: ${fmtInt(s.volume)} PDFs / month, cold-start ratio r = ${fmtNum(s.coldRatio * 100, 1)}%, Cloud Free Tier: ${s.freeTier ? "ON (AWS 1M/400k GB-s · GCP 2M/360k GiB-s/180k vCPU-s · Azure 1M/400k GB-s)" : "OFF"}\nAWS rates: x86_64 ${usd(P.awsX86PerGbSecUsd, 10)} / GB-s, arm64 ${usd(P.awsArm64PerGbSecUsd, 10)} / GB-s, ${usd(P.awsRequestsPer1MUsd, 2, 2)} per 1M req\n`;
   const saas = res.lines.filter((l) => l.kind === "saas").map((l) => `  ${escHtml(l.name.padEnd(12))} = ${fmtInt(s.volume)} / 1,000,000 × ${usd(findCompetitor(report, l.id).usdPer1MPdfs, 2, 2)} = ${usd(l.usd, 2, 2)}`).join("\n");
-  const pwNote = `Playwright per-workload timings = Puppeteer timings × ${fmtNum(res.pwWarmRatio, 3)} (warm) and × ${fmtNum(res.pwColdRatio, 3)} (cold), the measured Playwright/Puppeteer p50 ratios.`;
-  return `${header}\n${block(res.lines[0])}\n\n${cfBlock ? `${cfBlock}\n\n` : ""}${block(base)}\n\nManaged SaaS (published per-PDF price):\n${saas}\n\n${pwNote}`;
+  const pwNote = `Playwright per-workload timings = Puppeteer timings × ${fmtNum(res.pwWarmRatio, 3)} (warm) and × ${fmtNum(res.pwColdRatio, 3)} (cold). GCP Cloud Run Functions & Azure Functions costs are modeled from measured Node.js/Deno latencies using official us-central1 / East US list rates.`;
+  return `${header}\n${block(res.lines[0])}\n\n${cfBlock ? `${cfBlock}\n\n` : ""}${gcpBlock ? `${gcpBlock}\n\n` : ""}${azBlock ? `${azBlock}\n\n` : ""}${block(base)}\n\nManaged SaaS (published per-PDF price):\n${saas}\n\n${pwNote}`;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1920,5 +2117,5 @@ if (typeof document !== "undefined") {
   else init();
 } else if (typeof globalThis !== "undefined") {
   // Exposed for the offline verification script (node), never used in the browser.
-  globalThis.__lambdaPdfSite = { lambdaCost, workersPaidCost, calcScenario, buildFacts, fmtCurrencyValue, fmtX, fmtPct, coldPhases, state };
+  globalThis.__lambdaPdfSite = { lambdaCost, workersPaidCost, computeGcpMonthlyUsd, computeAzureMonthlyUsd, calcScenario, buildFacts, fmtCurrencyValue, fmtX, fmtPct, coldPhases, state, WASM_LITE };
 }

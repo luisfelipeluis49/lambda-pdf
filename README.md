@@ -4,10 +4,10 @@ Lightweight, Puppeteer-compatible HTML/CSS-to-PDF engine powered by **Rust + Goo
 
 > **Live Benchmarks, Cost Calculator (USD/EUR/BRL) & Docs:** [`https://luis-silva.me/lambda-pdf/`](https://luis-silva.me/lambda-pdf/) · **JSR Package:** [`@pdfs/lambda-pdf`](https://jsr.io/@pdfs/lambda-pdf)
 
-- **~3.89 MB single-file ESM** for AWS Lambda / Deno / Node / Bun, PLUS a dedicated **`@pdfs/lambda-pdf/workers`** entrypoint (**2.91 MiB total gzipped** full, or **2.51 MiB** with `wasm-lite` = **502 KB headroom** under Cloudflare Workers' 3 MiB Free Plan cap with zero `nodejs_compat` required!)
-- **Zero system font dependencies** — embeds Brotli-compressed Open Sans (Regular/Bold/Italic/BoldItalic), Liberation Serif (Regular), and Liberation Mono (Regular), plus custom `@font-face` (**WOFF2, WOFF1, TTF, OTF**, remote URLs & inline `data:` URIs) and `page.addFont()` support
-- **Drop-in Puppeteer PDF API** — exports `launch()`, `Browser`, `Page`, `pdf()`, `createPDFStream()`, all 18 Puppeteer `PDFOptions` properties plus optional `metadata` (`author`, `subject`, `keywords`, `creator`, `pdfa`) and `registerNativeRenderer()` hook
-- **Real Skia PDF vector output** — selectable/subsetted text with **pure-Rust HarfBuzz shaping & UAX #9 BiDi RTL** (Arabic, Hebrew, Devanagari/Indic, Thai, combining marks, kerning, ligatures), **native vector `<svg>` & `data:image/svg+xml`**, **WebP/PNG/JPEG/GIF images**, Flexbox & CSS Grid (`taffy`), `::before`/`::after`, table `rowspan` + repeating `<thead>` (`Picture` Form XObject reuse), `position: fixed` per-page repetition, `break-after: avoid`, `linear-gradient()` & `radial-gradient()`, `background-size`/`position`/`repeat`, headers/footers (`.pageNumber`, `.totalPages`, `.title`, `.date`, `.url`), clickable links, Tagged PDF (`tagged`), and PDF outlines (`outline`)
+- **~3.72 MB single-file ESM** for AWS Lambda / Deno / Node / Bun (runs on **128 MB AWS Lambda** at `~95 MB` PSS!), PLUS a dedicated **`@pdfs/lambda-pdf/workers`** entrypoint (**2.79 MiB total gzipped** full, or **2.44 MiB** with `wasm-lite` = **571 KB headroom** under Cloudflare Workers' 3 MiB Free Plan cap with zero `nodejs_compat` required!)
+- **Zero system font dependencies** — embeds HarfBuzz-subsetted Brotli-11 Open Sans (Regular/Bold/Italic/BoldItalic), Liberation Serif (Regular), and Liberation Mono (Regular), plus custom `@font-face` (**WOFF2, WOFF1, TTF, OTF**, Google Fonts `unicode-range` subset filtering, **variable fonts `fvar`/`wght`**, multi-font fallback itemization) and `page.addFont()` support
+- **Drop-in Puppeteer PDF API** — exports `launch()`, `Browser`, `Page`, `pdf()`, `createPDFStream()`, all 18 Puppeteer `PDFOptions` properties, `setExtraHTTPHeaders()`, `setCookie()`, `setUserAgent()`, `setJavaScriptEnabled()`, plus enterprise extensions: **`metadata` (`pdfa: "2b" | "3b"`, `pdfua: true`)**, **`attachments`** (ZUGFeRD / Factur-X XML), **`encryption`** (ISO 32000-2 AES-256 R=6), **`sign`** (PAdES `/ByteRange` hook), **`imageQuality` / `maxImageDpi`**, **`security`** (SSRF/IMDS protection), **`onWarning`**, and `registerNativeRenderer()`
+- **Real Skia PDF vector output** — searchable/subsetted text (`alloc_run_text_pos` ToUnicode) with **pure-Rust HarfBuzz shaping & UAX #9 BiDi RTL** (Arabic, Hebrew, Devanagari/Indic, Thai, CJK kinsoku line breaking, `tabular-nums`, combining marks, kerning, ligatures), **Tailwind CSS v3/v4** (`\`-escaped selectors, `@layer`, `@property`, nesting, `oklch()`/`color-mix()`, `:is()`/`:where()`/`:has()`, `calc()` with `%`, logical properties), **native vector `<svg>`** (`<use>`/`<clipPath>`/`<marker>`/`<style>`/`<image>`), **WebP/PNG/JPEG/GIF**, Flexbox & CSS Grid (`taffy`), `::before`/`::after`, table `rowspan` + `<colgroup>` + `border-collapse` + repeating `<thead>`/`<tfoot>`, form controls (`<input>`/`<select>`/`<progress>`/`<details>`), `position: fixed`, CSS `@page` margin boxes (`@top-left`..`@bottom-right`, `counter(page)`), true `/Subtype /Form` XObject deduplication, Tagged PDF/UA-1, and nested `H1`–`H6` outlines
 
 ## Installation
 
@@ -96,7 +96,7 @@ await browser.close();
 
 ### 3. Cloudflare Workers (`@pdfs/lambda-pdf/workers`)
 
-Cloudflare Workers disallows dynamic `WebAssembly.compile(bytes)` at runtime. Use the lightweight `@pdfs/lambda-pdf/workers` entrypoint (only **11.4 KB gzipped JS** + **2.90 MiB gzipped `.wasm`** = **2.91 MiB total**, or **2.51 MiB total** with the `wasm-lite` variant from `deno task build:npm`, fitting the **3 MiB Free Plan** cap with **zero `nodejs_compat` flag required**):
+Cloudflare Workers disallows dynamic `WebAssembly.compile(bytes)` at runtime. Use the lightweight `@pdfs/lambda-pdf/workers` entrypoint (only **18.5 KB gzipped JS** + **2.77 MiB gzipped `.wasm`** = **2.79 MiB total** — `20 ms` warm p50, or **2.44 MiB total** / `17 ms` warm p50 with `wasm-lite` from `deno task build:npm`, leaving **571 KB headroom** under the **3 MiB Free Plan** cap with **zero `nodejs_compat` flag required**):
 
 ```ts
 import wasm from "../node_modules/@pdfs/lambda-pdf/_wasm/lambda_pdf_wasm.wasm";
@@ -118,29 +118,53 @@ export default {
 };
 ```
 
-> **Tip:** `wrangler` automatically bundles `.wasm` imports as `CompiledWasm` (`WebAssembly.Module`). For maximum Free Plan headroom (**2.51 MiB** total = **502 KB** left for your Worker code), build the companion npm package (`deno task build:npm`) and import `@pdfs/lambda-pdf/wasm-lite` (Open Sans Regular/Bold embedded; add custom WOFF2/TTF fonts on demand).
+> **Tip:** `wrangler` automatically bundles `.wasm` imports as `CompiledWasm` (`WebAssembly.Module`). For maximum Free Plan headroom (**2.44 MiB** total = **571 KB** left for your Worker code, `17 ms` warm p50), build the companion npm package (`deno task build:npm`) and import `@pdfs/lambda-pdf/wasm-lite` (Open Sans Regular/Bold embedded; add custom WOFF2/TTF fonts on demand).
 
-### 4. Extended PDF Metadata, PDF/A & Optional Native Bridge
+### 4. Enterprise Compliance (PDF/A-3b ZUGFeRD/Factur-X, PDF/UA-1, AES-256, PAdES) & Native Bridge
 
 ```ts
 import { pdf, registerNativeRenderer } from "@pdfs/lambda-pdf";
 
-// Embed PDF Info metadata & enable PDF/A-2b XMP output:
-const archivePdf = await pdf(html, {
+// Single-call PDF/A-3b + Factur-X / ZUGFeRD XML e-invoice + PDF/UA-1 accessibility:
+const einvoicePdf = await pdf(html, {
   format: "A4",
   printBackground: true,
+  imageQuality: 85,
+  maxImageDpi: 150,
   metadata: {
-    title: "Q4 Financial Statement",
-    author: "Acme Corp",
-    subject: "Quarterly Report",
-    keywords: "finance, invoice, pdfa",
+    title: "Invoice #1042",
+    author: "Acme GmbH",
+    subject: "EN 16931 E-Invoice",
+    keywords: "invoice, factur-x, zugferd, pdfa",
     creator: "Acme Billing Engine",
-    pdfa: true,
+    pdfa: "3b",
+    pdfua: true,
   },
+  attachments: [
+    {
+      name: "factur-x.xml",
+      data: xmlString,
+      mimeType: "text/xml",
+      relationship: "Alternative",
+      description: "Factur-X / ZUGFeRD EN 16931 XML",
+    },
+  ],
+  onWarning: (w) => console.warn(`[${w.code}] ${w.message}`),
+});
+
+// Or AES-256 R=6 encrypted PDF (mutually exclusive with pdfa) + PAdES external signing:
+const confidentialPdf = await pdf(html, {
+  format: "A4",
+  encryption: {
+    userPassword: "open-secret",
+    ownerPassword: "admin-secret",
+    permissions: { printing: "highResolution", copying: false },
+  },
+  // sign: async (digestSha256) => await kmsSignCms(digestSha256),
 });
 
 // Optional: plug in a native cdylib build from `native/` on dedicated Node/Deno servers
-// (automatically falls back to Wasm if unavailable or reset with `null`):
+// (see native/index.mjs — automatically falls back to Wasm if unavailable):
 registerNativeRenderer(null);
 ```
 
@@ -169,23 +193,31 @@ Copy or link [`skills/migrate-puppeteer-to-lambda-pdf/SKILL.md`](./skills/migrat
 | `headerTemplate` / `footerTemplate` | Chromium defaults | HTML/CSS templates injecting `.date`, `.title`, `.url`, `.pageNumber`, `.totalPages` |
 | `path` | `undefined` | Writes output PDF directly to disk (Deno, Node.js, Bun) |
 | `tagged` | `true` | Emits PDF accessibility structure tree (`SkPDF::StructureElementNode`) |
-| `outline` | `false` | Generates PDF bookmarks/outline from document headings (`<h1>`–`<h6>`) |
+| `outline` | `false` | Generates nested PDF bookmarks/outline from document headings (`<h1>`–`<h6>`) with real heading text |
 | `timeout` | `30_000` | Timeout in ms (`0` disables timeout; configurable via `page.setDefaultTimeout`) |
-| `waitForFonts` | `true` | Awaits external `@font-face` fetches (WOFF2, WOFF1, TTF, OTF, inline `data:` URIs) before rendering |
-| `metadata` *(extension)* | `undefined` | Optional `{ title, author, subject, keywords, creator, pdfa }` PDF Info & PDF/A-2b metadata |
+| `waitForFonts` | `true` | Awaits external `@font-face` fetches (WOFF2, WOFF1, TTF, OTF, `unicode-range` subset filtered) before rendering |
+| `metadata` *(extension)* | `undefined` | Optional `{ title, author, subject, keywords, creator, pdfa?: boolean \| "2b" \| "3b", pdfua?: boolean }` |
+| `attachments` *(extension)* | `undefined` | Embedded `/EmbeddedFiles` & `/AF` attachments (e.g. ZUGFeRD / Factur-X `factur-x.xml`) |
+| `encryption` *(extension)* | `undefined` | ISO 32000-2 AES-256 R=6 `{ userPassword, ownerPassword, permissions }` (mutually exclusive with `pdfa`) |
+| `sign` *(extension)* | `undefined` | External PAdES `/ByteRange` signing hook `(digestSha256: Uint8Array) => Promise<Uint8Array>` |
+| `imageQuality` / `maxImageDpi` *(extension)* | `undefined` | JPEG re-encoding quality (`1..=101`) and print DPI downsampling for oversized photos |
+| `security` *(extension)* | Secure defaults | `AssetSecurityOptions`: blocks SSRF/IMDS/private IPs, jails `file://`, caps redirects/bytes/concurrency |
+| `onWarning` *(extension)* | `undefined` | Structured `RenderWarning` callback for blocked/failed remote assets or unsupported JS notices |
 
 ### Supported `Page`, `Browser` & Engine APIs
 
-- `launch(options?)`, `Browser`: `newPage()`, `pages()`, `close()`, `connected`, `[Symbol.asyncDispose]()`
-- `Page`: `setContent()`, `goto()` (`about:blank`, `data:`, `file://`, `http(s)://`), `addStyleTag()`, `addFont()` (TTF/OTF/WOFF2/WOFF1), `emulateMediaType()`, `emulateMediaFeatures()`, `setViewport()`, `viewport()`, `setDefaultTimeout()`, `getDefaultTimeout()`, `pdf()`, `createPDFStream()`, `content()`, `title()`, `url()`, `close()`, `isClosed()`, `[Symbol.asyncDispose]()`
+- `launch(options?)`, `Browser`: `newPage()`, `pages()`, `close()`, `connected`, `isConnected()`, `[Symbol.asyncDispose]()`
+- `Page`: `setContent()`, `goto()` (`about:blank`, `data:`, `file://`, `http(s)://`, `referer`, `referrerPolicy`), `addStyleTag()`, `addFont()` (TTF/OTF/WOFF2/WOFF1, weight ranges & `unicodeRanges`), `setExtraHTTPHeaders()`, `setUserAgent()`, `setCookie()`, `setJavaScriptEnabled()`, `setDefaultNavigationTimeout()`, `emulateMediaType()`, `emulateMediaFeatures()`, `setViewport()`, `viewport()`, `setDefaultTimeout()`, `getDefaultTimeout()`, `pdf()`, `createPDFStream()`, `content()`, `title()`, `url()`, `close()`, `isClosed()`, `[Symbol.asyncDispose]()`
 - Workers (`@pdfs/lambda-pdf/workers`): `init(wasmModule)`, `pdf()`, `createPDFStream()`, `launch()` — zero inline base64 Wasm, zero `nodejs_compat`
-- Optional Native Hook (`@pdfs/lambda-pdf`): `registerNativeRenderer()`, `hasNativeRenderer()` + standalone [`native/`](./native/README.md) Rust cdylib crate
+- Optional Native Hook (`@pdfs/lambda-pdf`): `registerNativeRenderer()`, `hasNativeRenderer()` + standalone [`native/`](./native/README.md) Rust cdylib crate & [`native/index.mjs`](./native/index.mjs) loader
 
 ### HTML, CSS, Vector & Typography Coverage
 
-- **Layout & Pagination:** Flexbox & CSS Grid (`taffy`), HTML tables with `colspan` + `rowspan` + repeating `<thead>` (Skia `Picture` Form XObject reuse), `::before`/`::after` (`content` strings & `attr()`), `position: fixed` per-page repetition, `break-before`/`break-after: avoid`/`break-inside: avoid`, `@page` rules, `@media print` vs `screen`
-- **Graphics & Media:** Native vector inline `<svg>` & `data:image/svg+xml` (paths, elliptical arcs, shapes, `<text>`, transforms, gradients), **WebP**, PNG, JPEG, GIF images, `linear-gradient()` & `radial-gradient()`, `background-size`/`background-position`/`background-repeat`, `box-shadow`, `border-radius`, `transform`
-- **Typography & Global Scripts:** Pure-Rust HarfBuzz (`rustybuzz`) + UAX #9 BiDi (`unicode-bidi`) for Arabic, Hebrew, Devanagari/Indic, Thai, combining marks, kerning & ligatures (`direction`, `unicode-bidi`, HTML `dir`, `<bdo>`/`<bdi>`), while keeping plain ASCII LTR on a zero-overhead `[f32; 95]` fast path; native WOFF2/WOFF1/TTF/OTF `@font-face` support
+- **Tailwind CSS v3/v4 & Modern CSS:** CSS backslash identifier unescaping (`.w-1\/2`, `.print\:hidden`, `.w-\[200px\]`), `@layer` (Cascade L5), `@property`, native CSS nesting, `oklch()`/`oklab()`/`hwb()`/`color-mix()`, `:is()`/`:where()`/`:not()`/`:has()`, `@media (width >= ...)`, `calc()` with `%`, `min()`/`max()`/`clamp()`, logical properties (`margin-inline`, `padding-block`, etc.), `%` on `border-radius`/`translate`/`padding`, `<html>` `rem` scaling
+- **Layout, Tables, Forms & Print Pagination:** Flexbox & CSS Grid (`taffy`, `grid-column: 1/-1`, `auto-fit`/`auto-fill`, `aspect-ratio`), HTML tables with `colspan` + `rowspan` + `border-collapse` + `<colgroup>`/`<caption>` + repeating `<thead>`/`<tfoot>`, true `/Subtype /Form` XObject reuse, `::before`/`::after`, `position: fixed`, `break-before`/`break-after: avoid`, `orphans`/`widows`, `@page :first`/`:left`/`:right` + `@page` margin boxes (`@top-left`..`@bottom-right`, `counter(page)`/`counter(pages)`), form controls (`<input>`, `<select>`, `<textarea>`, `<button>`, `<progress>`, `<meter>`, `<details>`, `[hidden]`), `text-overflow: ellipsis`, `box-shadow: inset`, 180+ HTML5 entities
+- **Graphics & Media:** Native vector inline `<svg>` & `data:image/svg+xml` (`<defs>`/`<use>`/`<symbol>`, `<clipPath>`, `<marker>`, embedded `<style>`, `<image>`, paths/arcs, gradients, HarfBuzz/BiDi `<text>`), **WebP** (with EXIF auto-orientation), PNG, JPEG, GIF, `<picture>`/`srcset`, `imageQuality` & `maxImageDpi` downsampling, `linear-gradient()` & `radial-gradient()`
+- **Typography & Global Scripts:** Pure-Rust HarfBuzz (`rustybuzz`) + UAX #9 BiDi (`unicode-bidi`) for Arabic, Hebrew, Devanagari/Indic, Thai, CJK kinsoku line breaking (`word-break`, `overflow-wrap`, `&shy;`), `tabular-nums`/`font-feature-settings`, variable fonts (`fvar`/`wght`), multi-font fallback itemization, Google Fonts `unicode-range` subset filtering, and searchable `alloc_run_text_pos` PDF text — while keeping plain ASCII LTR on a zero-overhead `[f32; 95]` fast path
+- **Security Built-In:** SSRF/IMDS/private-IP blocking, manual redirect validation, streaming asset byte/count/concurrency caps, `file://` directory jail, WOFF2/WebP/CSS-Grid decompression & OOM bomb guards, and safe PDF `/URI` scheme filtering
 
 ### Scope & Limitations
 

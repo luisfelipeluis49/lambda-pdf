@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Documentation — @pdfs/lambda-pdf API, AWS Lambda, Cloudflare Workers &amp; PDFOptions Reference</title>
-  <meta name="description" content="Complete developer documentation for @pdfs/lambda-pdf v0.8.1: 128 MB AWS Lambda (94.6 MB PSS), Cloudflare Workers (full &amp; 2.51 MiB wasm-lite), Deno, Node.js 18+ and Bun, Puppeteer compatibility, all 18 PDFOptions + PDF/A-2b metadata, WOFF2, WebP, vector SVG, HarfBuzz RTL, CSS print layout and optional native renderer.">
+  <title>Documentation — @pdfs/lambda-pdf API, AWS Lambda, GCP, Azure &amp; Cloudflare Workers Guide</title>
+  <meta name="description" content="Complete developer documentation for @pdfs/lambda-pdf v0.8.7: 128 MB AWS Lambda (92.1 MB PSS), Google Cloud Run Functions (2nd gen), Azure Functions (Consumption &amp; Flex), Cloudflare Workers (2.788 MiB full &amp; 2.442 MiB wasm-lite), Deno, Node.js 18+ and Bun, Puppeteer compatibility, all 18 PDFOptions, Tailwind CSS v3/v4, PDF/A-3b ZUGFeRD/Factur-X, PDF/UA-1, AES-256 R=6 encryption, PAdES signing, variable fonts, CJK kinsoku, SVG, form controls and AssetSecurityOptions.">
   <link rel="canonical" href="https://luisfelipeluis49.github.io/lambda-pdf/docs.html">
   <meta name="robots" content="index, follow">
   <meta name="theme-color" content="#faf9f5">
 
-  <meta property="og:title" content="@pdfs/lambda-pdf v0.8.1 Documentation — API, Lambda &amp; Workers Guide">
-  <meta property="og:description" content="Full reference for 128 MB AWS Lambda, all 18 PDFOptions + PDF/A-2b metadata, Cloudflare Workers full &amp; wasm-lite (2.51 MiB), WOFF2, WebP, vector SVG, HarfBuzz RTL, optional native renderer and cloud benchmark harnesses.">
+  <meta property="og:title" content="@pdfs/lambda-pdf v0.8.7 Documentation — API, Lambda, GCP, Azure &amp; Workers Guide">
+  <meta property="og:description" content="Full reference for 128 MB AWS Lambda, Google Cloud Run Functions (2nd gen), Azure Functions (Consumption), Cloudflare Workers full (2.788 MiB) &amp; wasm-lite (2.442 MiB), all 18 PDFOptions, Tailwind v3/v4, PDF/A-3b ZUGFeRD/Factur-X, PDF/UA-1, AES-256, PAdES, variable fonts, HarfBuzz RTL/CJK, vector SVG and AssetSecurityOptions.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://luisfelipeluis49.github.io/lambda-pdf/docs.html">
   <meta property="og:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
@@ -19,8 +19,8 @@
   <meta property="og:site_name" content="@pdfs/lambda-pdf">
 
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="@pdfs/lambda-pdf v0.8.1 Documentation">
-  <meta name="twitter:description" content="Install, deploy on 128 MB AWS Lambda &amp; Cloudflare Workers (2.51 MiB wasm-lite), and migrate from Puppeteer with full PDFOptions + PDF/A-2b parity.">
+  <meta name="twitter:title" content="@pdfs/lambda-pdf v0.8.7 Documentation">
+  <meta name="twitter:description" content="Install, deploy on 128 MB AWS Lambda, GCP Cloud Functions, Azure Functions &amp; Cloudflare Workers (2.442 MiB wasm-lite), and migrate from Puppeteer with Tailwind v3/v4, PDF/A-3b, PDF/UA-1, AES-256 &amp; PAdES.">
   <meta name="twitter:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
 
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%23c2461f%27/%3E%3Ctext%20x=%2716%27%20y=%2723%27%20font-family=%27Georgia%2Cserif%27%20font-size=%2720%27%20text-anchor=%27middle%27%20fill=%27white%27%3E%CE%BB%3C/text%3E%3C/svg%3E">
@@ -49,7 +49,7 @@
             "name": "Does @pdfs/lambda-pdf require headless Chromium or system fonts on AWS Lambda or Cloudflare Workers?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. @pdfs/lambda-pdf compiles Rust and Google Skia into a single 3.89 MB WebAssembly ESM bundle (or 2.91 MiB full / 2.51 MiB wasm-lite gzipped for Cloudflare Workers) with Brotli-compressed embedded Open Sans, Liberation Serif, and Liberation Mono fonts plus WOFF2/WOFF1/TTF/OTF @font-face support."
+              "text": "No. @pdfs/lambda-pdf compiles Rust and Google Skia into a single 3.72 MB WebAssembly ESM bundle (or 2.788 MiB full / 2.442 MiB wasm-lite gzipped for Cloudflare Workers) with HarfBuzz-subsetted Brotli-11 embedded Open Sans, Liberation Serif, and Liberation Mono fonts plus WOFF2/WOFF1/TTF/OTF, variable fonts, and Google Fonts unicode-range @font-face support."
             }
           },
           {
@@ -73,7 +73,7 @@
             "name": "How much AWS Lambda memory does @pdfs/lambda-pdf need?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "@pdfs/lambda-pdf v0.8.1 passes a 128 MB AWS Lambda tier at 94.6 MB peak PSS (33.4 MB headroom) with zero Chromium layers or container images; 256 MB is recommended for generous burst headroom."
+              "text": "@pdfs/lambda-pdf v0.8.7 passes a 128 MB AWS Lambda tier at 92.1 MB peak PSS (35.9 MB headroom) with zero Chromium layers or container images; 256 MB is recommended for generous burst headroom."
             }
           },
           {
@@ -81,7 +81,7 @@
             "name": "Is @pdfs/lambda-pdf a drop-in replacement for Puppeteer?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "For PDF generation, yes: launch(), newPage(), setContent(), goto(), addStyleTag(), emulateMediaType(), pdf() and createPDFStream() keep Puppeteer's signatures and defaults. Browser automation features such as page.evaluate(), page.screenshot() and click/type interactions are not supported."
+              "text": "For PDF generation, yes: launch(), newPage(), setContent(), goto(), addStyleTag(), setExtraHTTPHeaders(), setCookie(), setUserAgent(), setJavaScriptEnabled(), emulateMediaType(), pdf() and createPDFStream() keep Puppeteer's signatures and defaults. Browser automation features such as page.evaluate(), page.screenshot() and click/type interactions are not supported."
             }
           }
         ]
@@ -119,9 +119,9 @@
 
   <header class="report-hero">
     <div class="container">
-      <div class="hero-kicker"><span class="tag">Documentation</span><span>@pdfs/lambda-pdf v0.8.1 on JSR</span></div>
-      <h1>API reference, AWS Lambda &amp; Cloudflare Workers guide</h1>
-      <p class="hero-lede">Install, render your first PDF, deploy to a 128–256 MB AWS Lambda function or a Cloudflare Worker (even on the Free plan), and move an existing Puppeteer codebase across.</p>
+      <div class="hero-kicker"><span class="tag">Documentation</span><span>@pdfs/lambda-pdf v0.8.7 on JSR</span></div>
+      <h1>API reference, Lambda, Cloud Functions &amp; Workers guide</h1>
+      <p class="hero-lede">Install, render your first PDF, deploy to 128–256 MB AWS Lambda, Google Cloud Run Functions (2nd gen), Azure Functions (Consumption), or Cloudflare Workers Free Plan, configure Tailwind CSS v3/v4, PDF/A-3b ZUGFeRD/Factur-X, PDF/UA-1, AES-256 encryption, PAdES signing, and migrate from Puppeteer.</p>
       <div class="data-error" data-error-slot role="alert" hidden></div>
     </div>
   </header>
@@ -134,17 +134,18 @@
         <li><a href="#quick-start">Quick start</a></li>
         <li><a href="#aws-lambda">AWS Lambda deployment</a></li>
         <li><a href="#cloudflare-workers">Cloudflare Workers</a></li>
+        <li><a href="#cloud-functions">GCP &amp; Azure Functions</a></li>
         <li><a href="#puppeteer-compat">Puppeteer compatibility</a></li>
-        <li><a href="#pdf-options">PDFOptions &amp; PDF/A</a></li>
+        <li><a href="#pdf-options">PDFOptions &amp; enterprise PDF</a></li>
         <li><a href="#api-reference">Browser and Page API</a></li>
-        <li><a href="#fonts">Web fonts, HarfBuzz &amp; RTL</a></li>
-        <li><a href="#graphics-css">SVG, WebP &amp; CSS print</a></li>
+        <li><a href="#fonts">Fonts, variable axes &amp; RTL/CJK</a></li>
+        <li><a href="#graphics-css">Tailwind v3/v4, SVG &amp; @page</a></li>
         <li><a href="#architecture">Architecture &amp; Form XObjects</a></li>
         <li><a href="#native-renderer">Optional native renderer</a></li>
         <li><a href="#cloud-benchmarks">Cloud benchmark harnesses</a></li>
         <li><a href="#migration-skill">One-prompt migration skill</a></li>
         <li><a href="#tradeoffs">Tradeoffs and limitations</a></li>
-        <li><a href="#security-scope">Security and scope</a></li>
+        <li><a href="#security-scope">Security (SSRF) &amp; scope</a></li>
       </ul>
     </aside>
 
@@ -276,7 +277,7 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
         <p>PDF generation becomes a standard ZIP-deployed Node.js 20/22 ESM function:</p>
         <ol>
           <li><strong>Remove Chromium layers and dependencies.</strong> Uninstall <code>puppeteer</code>, <code>puppeteer-core</code>, <code>@sparticuz/chromium</code> and <code>chrome-aws-lambda</code>. Delete Chromium Lambda layers and <code>--no-sandbox</code> launch arguments.</li>
-          <li><strong>Downsize memory.</strong> Runs on <strong>128 MB</strong> (<span data-bind="tier128.lp.pss" data-fmt="num1">94.6</span> MB peak PSS; set <code>NODE_OPTIONS=--liftoff-only</code> on Node.js or use <strong>256 MB</strong> for generous burst headroom) instead of 1769–2048 MB. See the <a href="./benchmarks.html#lambda-tiers">Lambda memory tier matrix</a>.</li>
+          <li><strong>Downsize memory.</strong> Runs on <strong>128 MB</strong> (<span data-bind="tier128.lp.pss" data-fmt="num1">92.1</span> MB peak PSS, <span data-bind="tier128.lp.headroomMb" data-fmt="num1">35.9</span> MB headroom; set <code>NODE_OPTIONS=--liftoff-only</code> on Node.js or use <strong>256 MB</strong> for generous burst headroom) instead of 1769–2048 MB. See the <a href="./benchmarks.html#lambda-tiers">Lambda memory tier matrix</a>.</li>
           <li><strong>Use ESM and return binary as base64.</strong> Add <code>application/pdf</code> to API Gateway binary media types and return <code>isBase64Encoded: true</code>, or upload the <code>Uint8Array</code> directly with S3 <code>PutObjectCommand</code>.</li>
           <li><strong>Let warm containers do the work.</strong> The compiled Wasm module stays initialized across warm invocations, with flat memory behavior (see the RSS slope in <a href="./benchmarks.html#warm-steady-state">Benchmarks</a>).</li>
         </ol>
@@ -311,9 +312,9 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
 };</code></pre>
         </div>
         <div class="callout callout-accent">
-          <strong>Cost.<button type="button" class="tip-btn" data-tip-help="AWS Lambda bills memory (GB) × duration (seconds, rounded up to 1 ms) plus $0.20 per million requests. Graviton arm64 is 20% cheaper per GB-second than x86_64." aria-label="Explain AWS Lambda GB-second billing">?</button></strong> On the canonical invoice, a million PDFs cost <span data-bind="c.lambda-pdf.usdPer1MPdfs" data-fmt="money" data-usd="0.3">$0.30</span> on 256 MB arm64 (or <strong>$0.00/mo</strong> inside the AWS Lambda Free Tier),
-          against <span data-bind="c.puppeteer.usdPer1MPdfs" data-fmt="money" data-usd="3.16">$3.16</span> for Puppeteer on 1769 MB x86_64 and
-          <span data-bind="c.puppeteer-sparticuz.usdPer1MPdfs" data-fmt="money" data-usd="4.56">$4.56</span> with <code>@sparticuz/chromium</code>. Graviton (<code>arm64</code>) is 20% cheaper per GB-second than <code>x86_64</code>.
+          <strong>Cost.<button type="button" class="tip-btn" data-tip-help="AWS Lambda bills memory (GB) × duration (seconds, rounded up to 1 ms) plus $0.20 per million requests. Graviton arm64 is 20% cheaper per GB-second than x86_64." aria-label="Explain AWS Lambda GB-second billing">?</button></strong> On the canonical invoice, a million PDFs cost <span data-bind="c.lambda-pdf.usdPer1MPdfs" data-fmt="money" data-usd="0.28">$0.28</span> on 256 MB arm64 (or <strong>$0.00/mo</strong> inside the AWS Lambda Free Tier),
+          against <span data-bind="c.puppeteer.usdPer1MPdfs" data-fmt="money" data-usd="3.1">$3.10</span> for Puppeteer on 1769 MB x86_64 and
+          <span data-bind="c.puppeteer-sparticuz.usdPer1MPdfs" data-fmt="money" data-usd="4.49">$4.49</span> with <code>@sparticuz/chromium</code>. Graviton (<code>arm64</code>) is 20% cheaper per GB-second than <code>x86_64</code>.
           Try your own volume in the <a href="./benchmarks.html#economics">cost calculator</a>. <span data-fx-note>Shown in US dollars.</span>
         </div>
       </section>
@@ -337,14 +338,14 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
               <tr class="row-lp">
                 <td class="cell-name"><strong>Full</strong> (JSR &amp; npm)<span class="cell-sub"><code>@pdfs/lambda-pdf/wasm</code></span></td>
                 <td>Open Sans (4), Liberation Serif &amp; Mono</td>
-                <td class="num"><span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.915 MiB</span><span class="cell-sub">87 KB free</span></td>
-                <td class="num"><span data-bind="cf.warmP50Ms" data-fmt="ms">26.0 ms</span><span class="cell-sub">workerd</span></td>
+                <td class="num"><span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.788 MiB</span><span class="cell-sub"><span data-bind="cf.headroomKb" data-fmt="int">217</span> KB free</span></td>
+                <td class="num"><span data-bind="cf.warmP50Ms" data-fmt="ms">21.5 ms</span><span class="cell-sub"><span data-bind="cf.workersPaidUsdPer1M" data-fmt="money" data-usd="0.73">$0.73</span> / 1M</span></td>
               </tr>
               <tr>
                 <td class="cell-name"><strong>Lite</strong> (npm)<span class="cell-sub"><code>@pdfs/lambda-pdf/wasm-lite</code></span></td>
                 <td>Open Sans Regular &amp; Bold (+ WOFF2 on demand)</td>
-                <td class="num"><strong>2.510 MiB</strong><span class="cell-sub cell-win">502 KB free</span></td>
-                <td class="num cell-win"><strong>21.0 ms</strong><span class="cell-sub">workerd</span></td>
+                <td class="num"><strong data-bind="cf.lite.totalUploadGzipMiB" data-fmt="mib">2.442 MiB</strong><span class="cell-sub cell-win"><span data-bind="cf.lite.headroomKb" data-fmt="int">571</span> KB free</span></td>
+                <td class="num cell-win"><strong data-bind="cf.lite.warmP50Ms" data-fmt="ms0">17 ms</strong><span class="cell-sub"><span data-bind="cf.lite.workersPaidUsdPer1M" data-fmt="money" data-usd="0.64">$0.64</span> / 1M</span></td>
               </tr>
             </tbody>
           </table>
@@ -355,8 +356,8 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
           <li><strong>Companion npm package (<code>deno task build:npm</code>):</strong> emits zero-dependency ESM with native <code>./workers</code>, <code>./wasm</code>, and <code>./wasm-lite</code> exports plus ambient <code>WebAssembly.Module</code> TypeScript declarations.</li>
         </ul>
         <div class="tabs" role="tablist" aria-label="Cloudflare Workers bundle variant" data-tabs>
-          <button class="tab" type="button" role="tab" aria-selected="true" aria-controls="cf-panel-full" id="cf-tab-full" tabindex="0">Full bundle (2.91 MiB)</button>
-          <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="cf-panel-lite" id="cf-tab-lite" tabindex="-1">wasm-lite (2.51 MiB, 502 KB headroom)</button>
+          <button class="tab" type="button" role="tab" aria-selected="true" aria-controls="cf-panel-full" id="cf-tab-full" tabindex="0">Full bundle (2.79 MiB)</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="cf-panel-lite" id="cf-tab-lite" tabindex="-1">wasm-lite (2.44 MiB, 571 KB headroom)</button>
         </div>
         <div id="cf-panel-full" role="tabpanel" aria-labelledby="cf-tab-full">
           <div class="code-card" style="margin-top:0">
@@ -394,12 +395,12 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
             <pre><code id="doc-cf-worker-lite"><span class="tok-kw">import</span> wasmLite <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf/wasm-lite"</span>;
 <span class="tok-kw">import</span> { init, pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf/workers"</span>;
 
-<span class="tok-cm">// 2.510 MiB total gzipped upload = 502 KB headroom under Cloudflare's 3 MiB Free cap.</span>
+<span class="tok-cm">// 2.442 MiB total gzipped upload = 571 KB headroom under Cloudflare's 3 MiB Free cap.</span>
 <span class="tok-fn">init</span>(wasmLite);
 
 <span class="tok-kw">export default</span> {
   <span class="tok-kw">async</span> <span class="tok-fn">fetch</span>(): <span class="tok-type">Promise</span>&lt;<span class="tok-type">Response</span>&gt; {
-    <span class="tok-kw">const</span> bytes = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(<span class="tok-str">"&lt;h1&gt;Edge Label&lt;/h1&gt;&lt;p&gt;21 ms warm p50 in workerd.&lt;/p&gt;"</span>, {
+    <span class="tok-kw">const</span> bytes = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(<span class="tok-str">"&lt;h1&gt;Edge Label&lt;/h1&gt;&lt;p&gt;17 ms warm p50 in workerd.&lt;/p&gt;"</span>, {
       format: <span class="tok-str">"A4"</span>,
       printBackground: <span class="tok-kw">true</span>,
     });
@@ -411,7 +412,130 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
           </div>
         </div>
         <div class="callout">
-          <strong>CPU time budget:</strong> Both bundles fit under the 3 MiB Free Plan upload limit, and simple labels render within the 10 ms Free CPU cap (<code>10 ms</code> full / <code>4–7 ms</code> <code>wasm-lite</code>). For invoices (<code>21–26 ms</code>) or multi-page reports (up to <code>132 ms</code> for 52 pages in local <code>workerd</code>), the Workers Paid plan provides a 30 s default CPU limit (up to 5 min) at <span data-bind="cf.workersPaidUsdPer1M" data-fmt="money" data-usd="0.82">$0.82</span> incremental compute per 1M PDFs. Calling <code>pdf(..., { path })</code> inside Workers throws a clear runtime error because no local filesystem exists.
+          <strong>CPU time budget:</strong> Both bundles fit under the 3 MiB Free Plan upload limit (<code>217 KB</code> headroom full / <code>571 KB</code> <code>wasm-lite</code>), and simple labels render within the 10 ms Free CPU cap (<code>9.0 ms</code> full). For invoices (<code>17 ms</code> lite / <code>21.5 ms</code> full) or multi-page reports (<code>105 ms</code> for 52 pages in local <code>workerd</code>), the Workers Paid plan provides a 30 s default CPU limit (up to 5 min) at <span data-bind="cf.workersPaidUsdPer1M" data-fmt="money" data-usd="0.73">$0.73</span> full / <span data-bind="cf.lite.workersPaidUsdPer1M" data-fmt="money" data-usd="0.64">$0.64</span> lite incremental compute per 1M PDFs. Calling <code>pdf(..., { path })</code> inside Workers throws a clear runtime error because no local filesystem exists.
+        </div>
+      </section>
+
+      <section id="cloud-functions">
+        <h2>Google Cloud Run Functions &amp; Azure Functions</h2>
+        <p>Because <code>@pdfs/lambda-pdf</code> ships as a self-contained ESM + WebAssembly module with zero Chromium binary or OS font dependencies, the exact same <code>pdf()</code> and <code>puppeteer.launch()</code> API runs cleanly on <strong>Google Cloud Run Functions (2nd gen)</strong> and <strong>Azure Functions (Consumption &amp; Flex)</strong> without custom Docker images or system packages.</p>
+
+        <div class="table-wrap">
+          <table class="tbl-4">
+            <caption class="sr-only">Multi-cloud serverless summary for AWS Lambda, GCP Cloud Run Functions, Azure Functions and Cloudflare Workers</caption>
+            <colgroup><col class="c1"><col class="c2"><col class="c3"><col class="c4"></colgroup>
+            <thead>
+              <tr>
+                <th scope="col">Platform</th>
+                <th scope="col">Runtime &amp; RAM</th>
+                <th scope="col">Free Tier / mo</th>
+                <th scope="col">Why <code>@pdfs/lambda-pdf</code> Fits</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="row-lp">
+                <td class="cell-name">AWS Lambda<span class="cell-sub">arm64 Graviton</span></td>
+                <td>Node.js 20/22<span class="cell-sub">128–256 MB</span></td>
+                <td>1M req + 400k GB-s</td>
+                <td>Passes 128 MB (<span data-bind="tier128.lp.pss" data-fmt="num1">92.1</span> MB PSS), plain ZIP, <span data-usd="0.28">$0.28</span>/1M at 256 MB</td>
+              </tr>
+              <tr>
+                <td class="cell-name">GCP Cloud Run Functions<span class="cell-sub">2nd gen · us-central1</span></td>
+                <td>Node.js 20/22<span class="cell-sub">128–256 MiB</span></td>
+                <td>2M req + 360k GiB-s + 180k vCPU-s</td>
+                <td>Zero Chromium Docker layers; <span data-usd="0">$0.00</span> up to 2M PDFs/mo (<span data-usd="0.87">$0.87</span>/1M pay-as-you-go)</td>
+              </tr>
+              <tr>
+                <td class="cell-name">Azure Functions<span class="cell-sub">Consumption · East US</span></td>
+                <td>Node.js 20<span class="cell-sub">128–256 MB (1.5 GB cap)</span></td>
+                <td>1M exec + 400k GB-s</td>
+                <td>Fits 1.5 GB cap where headless Chromium OOMs (<span data-usd="0.61">$0.61</span>/1M pay-as-you-go)</td>
+              </tr>
+              <tr>
+                <td class="cell-name">Cloudflare Workers<span class="cell-sub"><code>@pdfs/lambda-pdf/workers</code></span></td>
+                <td><code>workerd</code><span class="cell-sub">128 MB isolate</span></td>
+                <td>3 MiB upload / 10 ms CPU</td>
+                <td><code>2.442 MiB</code> <code>wasm-lite</code> (571 KB headroom), zero <code>nodejs_compat</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Google Cloud Run Functions (2nd gen)</h3>
+        <p>Install <code>@pdfs/lambda-pdf</code> and <code>@google-cloud/functions-framework</code> in a standard Node.js 20 ESM project (<code>"type": "module"</code> in <code>package.json</code>), then deploy directly with <code>gcloud</code> at <code>256MiB</code> (0.167 vCPU) — no custom <code>Dockerfile</code>, Puppeteer cache, or <code>libnss3</code> packages required.</p>
+        <div class="code-card">
+          <div class="code-card-header"><span>index.mjs (Google Cloud Run Functions 2nd gen)</span><button class="copy-btn" type="button" data-copy-target="doc-gcp-handler">Copy</button></div>
+          <pre><code id="doc-gcp-handler"><span class="tok-kw">import</span> functions <span class="tok-kw">from</span> <span class="tok-str">"@google-cloud/functions-framework"</span>;
+<span class="tok-kw">import</span> { pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
+
+functions.<span class="tok-fn">http</span>(<span class="tok-str">"renderPdf"</span>, <span class="tok-kw">async</span> (req, res) =&gt; {
+  <span class="tok-kw">const</span> html = req.body?.html ?? <span class="tok-str">"&lt;h1&gt;Hello Cloud Run Functions&lt;/h1&gt;"</span>;
+  <span class="tok-kw">const</span> bytes = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(html, {
+    format: <span class="tok-str">"A4"</span>,
+    printBackground: <span class="tok-kw">true</span>,
+    margin: { top: <span class="tok-str">"18mm"</span>, right: <span class="tok-str">"14mm"</span>, bottom: <span class="tok-str">"18mm"</span>, left: <span class="tok-str">"14mm"</span> },
+  });
+
+  res.<span class="tok-fn">set</span>(<span class="tok-str">"content-type"</span>, <span class="tok-str">"application/pdf"</span>);
+  res.<span class="tok-fn">set</span>(<span class="tok-str">"content-disposition"</span>, <span class="tok-str">'inline; filename="document.pdf"'</span>);
+  res.<span class="tok-fn">status</span>(<span class="tok-num">200</span>).<span class="tok-fn">send</span>(Buffer.<span class="tok-fn">from</span>(bytes));
+});</code></pre>
+        </div>
+        <div class="code-card">
+          <div class="code-card-header"><span>Deploy to GCP Cloud Run Functions (2nd gen)</span><button class="copy-btn" type="button" data-copy-target="doc-gcp-deploy">Copy</button></div>
+          <pre><code id="doc-gcp-deploy">npx jsr add @pdfs/lambda-pdf
+npm install @google-cloud/functions-framework
+
+gcloud functions deploy renderPdf \
+  --gen2 \
+  --region=us-central1 \
+  --runtime=nodejs20 \
+  --source=. \
+  --entry-point=renderPdf \
+  --memory=256MiB \
+  --trigger-http \
+  --allow-unauthenticated</code></pre>
+        </div>
+
+        <h3>Azure Functions (v4 Consumption Plan)</h3>
+        <p>Azure Functions Consumption Plan enforces a strict <strong>1.5 GB RAM</strong> limit per instance. Headless Chromium routinely exceeds that ceiling under concurrent renders and forces teams onto Flex Consumption 2 GB (<code>$0.000026/GB-s + $0.40/1M</code>, 100k GB-s free) or a dedicated Premium Plan (~$150+/mo). Because <code>@pdfs/lambda-pdf</code> uses ~92–130 MB PSS with zero Chromium processes, it runs cleanly on standard <strong>Consumption Plan</strong> (1M free executions + 400k free GB-s/mo).</p>
+        <div class="code-card">
+          <div class="code-card-header"><span>src/functions/renderPdf.mjs (Azure Functions v4 programming model)</span><button class="copy-btn" type="button" data-copy-target="doc-azure-handler">Copy</button></div>
+          <pre><code id="doc-azure-handler"><span class="tok-kw">import</span> { app } <span class="tok-kw">from</span> <span class="tok-str">"@azure/functions"</span>;
+<span class="tok-kw">import</span> { pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
+
+app.<span class="tok-fn">http</span>(<span class="tok-str">"renderPdf"</span>, {
+  methods: [<span class="tok-str">"GET"</span>, <span class="tok-str">"POST"</span>],
+  authLevel: <span class="tok-str">"anonymous"</span>,
+  <span class="tok-fn">handler</span>: <span class="tok-kw">async</span> (request) =&gt; {
+    <span class="tok-kw">const</span> body = request.method === <span class="tok-str">"POST"</span> ? <span class="tok-kw">await</span> request.<span class="tok-fn">json</span>() : {};
+    <span class="tok-kw">const</span> html = body.html ?? <span class="tok-str">"&lt;h1&gt;Hello Azure Functions&lt;/h1&gt;"</span>;
+    <span class="tok-kw">const</span> bytes = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(html, {
+      format: <span class="tok-str">"A4"</span>,
+      printBackground: <span class="tok-kw">true</span>,
+      margin: { top: <span class="tok-str">"18mm"</span>, right: <span class="tok-str">"14mm"</span>, bottom: <span class="tok-str">"18mm"</span>, left: <span class="tok-str">"14mm"</span> },
+    });
+
+    <span class="tok-kw">return</span> {
+      status: <span class="tok-num">200</span>,
+      headers: {
+        <span class="tok-str">"content-type"</span>: <span class="tok-str">"application/pdf"</span>,
+        <span class="tok-str">"content-disposition"</span>: <span class="tok-str">'inline; filename="document.pdf"'</span>,
+      },
+      body: bytes,
+    };
+  },
+});</code></pre>
+        </div>
+        <div class="code-card">
+          <div class="code-card-header"><span>Publish to Azure Functions (Consumption Plan)</span><button class="copy-btn" type="button" data-copy-target="doc-azure-deploy">Copy</button></div>
+          <pre><code id="doc-azure-deploy">npx jsr add @pdfs/lambda-pdf
+npm install @azure/functions
+
+func azure functionapp publish my-pdf-function-app</code></pre>
+        </div>
+        <div class="callout callout-accent">
+          <strong>Modeled multi-cloud pricing:</strong> Compare AWS Lambda, GCP Cloud Run Functions (2nd gen, <code>us-central1</code>, 100 ms step), Azure Functions (Consumption, East US, 100 ms min), and Cloudflare Workers Paid side-by-side in the <a href="./benchmarks.html#economics">interactive cost calculator</a> and <a href="./benchmarks.html#multicloud-comparison">Table 2b</a>. <span data-fx-note>Shown in US dollars.</span>
         </div>
       </section>
 
@@ -429,10 +553,13 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
               <tr><td><code>page.pdf()</code>, <code>page.createPDFStream()</code></td><td class="compat-yes">✓ Supported</td><td>All 18 <code>PDFOptions</code> with Puppeteer's defaults.</td></tr>
               <tr><td><code>page.addStyleTag()</code></td><td class="compat-yes">✓ Supported</td><td><code>content</code>, <code>path</code> and <code>url</code>.</td></tr>
               <tr><td><code>page.emulateMediaType()</code>, <code>emulateMediaFeatures()</code></td><td class="compat-yes">✓ Supported</td><td><code>print</code> is the default for PDF output, as in Chromium.</td></tr>
-              <tr><td><code>page.setViewport()</code>, <code>viewport()</code>, <code>setDefaultTimeout()</code></td><td class="compat-yes">✓ Supported</td><td>Default viewport <code>800×600</code>, default timeout <code>30_000</code> ms.</td></tr>
+              <tr><td><code>page.setViewport()</code>, <code>viewport()</code>, <code>setDefaultTimeout()</code></td><td class="compat-yes">✓ Supported</td><td>Default viewport <code>800×600</code>, default timeout <code>30_000</code> ms, plus <code>setDefaultNavigationTimeout()</code>.</td></tr>
+              <tr><td><code>page.setExtraHTTPHeaders()</code>, <code>setCookie()</code>, <code>setUserAgent()</code></td><td class="compat-yes">✓ Supported</td><td>Forwarded to <code>goto()</code> and same-origin/scoped remote stylesheet, font, and image fetches.</td></tr>
+              <tr><td><code>page.setJavaScriptEnabled()</code></td><td class="compat-yes">✓ Supported</td><td>Accepts Puppeteer calls cleanly; passing <code>true</code> emits a structured <code>javascript_unsupported</code> warning via <code>onWarning</code>.</td></tr>
               <tr><td><code>page.content()</code>, <code>title()</code>, <code>url()</code></td><td class="compat-yes">✓ Supported</td><td>Inspect the current document.</td></tr>
-              <tr><td><code>page.addFont()</code></td><td class="compat-part">+ Extension</td><td>Not in Puppeteer; registers TTF, OTF, WOFF2 or WOFF1 bytes without a font server.</td></tr>
-              <tr><td><code>PDFOptions.metadata</code></td><td class="compat-part">+ Extension</td><td>Sets PDF Info fields (<code>title</code>, <code>author</code>, <code>subject</code>, <code>keywords</code>, <code>creator</code>) and <code>pdfa: true</code> for PDF/A-2b.</td></tr>
+              <tr><td><code>page.addFont()</code></td><td class="compat-part">+ Extension</td><td>Registers TTF, OTF, WOFF2 or WOFF1 bytes (including variable fonts &amp; <code>unicodeRanges</code>) without a font server.</td></tr>
+              <tr><td><code>metadata</code>, <code>attachments</code>, <code>encryption</code>, <code>sign</code></td><td class="compat-part">+ Extension</td><td>PDF/A-2b &amp; PDF/A-3b (ZUGFeRD / Factur-X XML <code>/EmbeddedFiles</code>+<code>/AF</code>), PDF/UA-1 (<code>pdfua: true</code>), ISO 32000-2 AES-256 R=6 encryption, and external PAdES <code>/ByteRange</code> signing hook.</td></tr>
+              <tr><td><code>imageQuality</code>, <code>maxImageDpi</code>, <code>security</code>, <code>onWarning</code></td><td class="compat-part">+ Extension</td><td>Photo JPEG compression &amp; print DPI downsampling, SSRF/IMDS/<code>file://</code> jail policy, and structured non-fatal diagnostics.</td></tr>
               <tr><td><code>registerNativeRenderer()</code></td><td class="compat-part">+ Extension</td><td>Plugs in an optional native Rust <code>cdylib</code> addon from <code>native/</code> with automatic Wasm fallback.</td></tr>
               <tr><td><code>page.evaluate()</code>, <code>$eval</code>, <code>waitForFunction()</code></td><td class="compat-no">✕ Not available</td><td>No JavaScript runs. Pre-render on the server (for example <code>renderToStaticMarkup</code>).</td></tr>
               <tr><td><code>page.screenshot()</code></td><td class="compat-no">✕ Not available</td><td>PDF output only.</td></tr>
@@ -443,11 +570,11 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
       </section>
 
       <section id="pdf-options">
-        <h2>The 18 <code>PDFOptions</code> + <code>metadata</code> (PDF/A-2b)</h2>
-        <p>Every property of Puppeteer's <code>PDFOptions</code> interface is supported with matching types and defaults, plus an optional <code>metadata</code> extension for PDF document properties and PDF/A-2b archival output. A deprecated compatibility alias <code>PdfOptions</code> is also exported.</p>
+        <h2>The 18 <code>PDFOptions</code> &amp; Enterprise PDF Extensions</h2>
+        <p>Every property of Puppeteer's <code>PDFOptions</code> interface is supported with matching types and defaults, plus enterprise compliance, security, and media extensions: <code>metadata</code> (PDF/A-2b, PDF/A-3b, PDF/UA-1), <code>attachments</code> (ZUGFeRD / Factur-X), <code>encryption</code> (AES-256 R=6), <code>sign</code> (PAdES <code>/ByteRange</code>), <code>imageQuality</code> / <code>maxImageDpi</code>, <code>security</code>, and <code>onWarning</code>. A deprecated compatibility alias <code>PdfOptions</code> is also exported.</p>
         <div class="table-wrap">
           <table class="tbl-3">
-            <caption class="sr-only">All 18 Puppeteer PDFOptions plus metadata extension</caption>
+            <caption class="sr-only">All 18 Puppeteer PDFOptions plus enterprise extensions</caption>
             <colgroup><col class="c1"><col class="c2"><col class="c3"></colgroup>
             <thead><tr><th scope="col">Property</th><th scope="col">Type &amp; Default</th><th scope="col">Behavior</th></tr></thead>
             <tbody>
@@ -466,30 +593,66 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
               <tr><td><code>path</code></td><td><code>string</code><span class="cell-sub">default: <code>undefined</code></span></td><td>Writes the PDF to disk (relative to CWD) on Deno, Node.js and Bun.</td></tr>
               <tr><td><code>omitBackground</code></td><td><code>boolean</code><span class="cell-sub">default: <code>false</code></span></td><td>Hides the default white page canvas to allow transparent PDFs.</td></tr>
               <tr><td><code>tagged</code></td><td><code>boolean</code><span class="cell-sub">default: <code>true</code></span></td><td>Emits the PDF accessibility structure tree (<code>SkPDF::StructureElementNode</code>).</td></tr>
-              <tr><td><code>outline</code></td><td><code>boolean</code><span class="cell-sub">default: <code>false</code></span></td><td>Generates PDF bookmarks from document headings (<code>&lt;h1&gt;</code>–<code>&lt;h6&gt;</code>).</td></tr>
+              <tr><td><code>outline</code></td><td><code>boolean</code><span class="cell-sub">default: <code>false</code></span></td><td>Generates nested PDF bookmarks from document headings (<code>&lt;h1&gt;</code>–<code>&lt;h6&gt;</code>).</td></tr>
               <tr><td><code>timeout</code></td><td><code>number</code><span class="cell-sub">default: <code>30_000</code></span></td><td>Timeout in milliseconds (<code>0</code> disables it; respects <code>page.setDefaultTimeout</code>).</td></tr>
-              <tr><td><code>waitForFonts</code></td><td><code>boolean</code><span class="cell-sub">default: <code>true</code></span></td><td>Awaits external <code>@font-face</code> fetches (WOFF2, WOFF1, TTF, OTF) before rendering.</td></tr>
-              <tr><td><code>metadata</code> <em>(ext.)</em></td><td><code>PDFMetadata</code><span class="cell-sub">default: <code>undefined</code></span></td><td><code>{ title?, author?, subject?, keywords?, creator?, pdfa? }</code>; sets PDF Info fields and enables Skia PDF/A-2b XMP packet, document UUID and sRGB output intent when <code>pdfa: true</code>.</td></tr>
+              <tr><td><code>waitForFonts</code></td><td><code>boolean</code><span class="cell-sub">default: <code>true</code></span></td><td>Awaits external <code>@font-face</code> fetches (WOFF2, WOFF1, TTF, OTF, <code>unicode-range</code> filtered) before rendering.</td></tr>
+              <tr><td><code>metadata</code> <em>(ext.)</em></td><td><code>PDFMetadata</code><span class="cell-sub">default: <code>undefined</code></span></td><td><code>{ title?, author?, subject?, keywords?, creator?, pdfa?: boolean | "2b" | "3b", pdfua?: boolean }</code>; emits PDF/A-2b or PDF/A-3b XMP + sRGB OutputIntent and PDF/UA-1 (<code>pdfuaid:part=1</code>, <code>/DisplayDocTitle</code>, <code>/Tabs /S</code>).</td></tr>
+              <tr><td><code>attachments</code> <em>(ext.)</em></td><td><code>PDFAttachment[]</code><span class="cell-sub">default: <code>undefined</code></span></td><td>Embeds <code>/EmbeddedFiles</code> + <code>/AF</code> associated files (<code>name</code>, <code>data</code>, <code>mimeType</code>, <code>relationship</code>, <code>description</code>) for ZUGFeRD / Factur-X hybrid XML invoices.</td></tr>
+              <tr><td><code>encryption</code> <em>(ext.)</em></td><td><code>PDFEncryptionOptions</code><span class="cell-sub">default: <code>undefined</code></span></td><td>ISO 32000-2 AES-256 R=6 (<code>userPassword</code>, <code>ownerPassword</code>, <code>permissions</code>); mutually exclusive with <code>metadata.pdfa</code>.</td></tr>
+              <tr><td><code>sign</code> <em>(ext.)</em></td><td><code>PDFSignCallback</code><span class="cell-sub">default: <code>undefined</code></span></td><td>External PAdES <code>/ByteRange</code> hook <code>(digestSha256: Uint8Array) =&gt; Promise&lt;Uint8Array&gt;</code> embedding CMS/PKCS#7 bytes into <code>/Contents</code> without shifting offsets.</td></tr>
+              <tr><td><code>imageQuality</code> / <code>maxImageDpi</code> <em>(ext.)</em></td><td><code>number</code><span class="cell-sub">default: lossless</span></td><td>Re-encodes decoded photos as compact JPEG (<code>1</code>–<code>101</code>) and downsamples oversized photos to target print DPI (e.g. <code>150</code>).</td></tr>
+              <tr><td><code>security</code> <em>(ext.)</em></td><td><code>AssetSecurityOptions</code><span class="cell-sub">secure defaults</span></td><td>Controls SSRF/IMDS private-IP blocking, <code>allowedHosts</code>, <code>allowFileAccess</code>, and redirect/byte/asset/concurrency limits.</td></tr>
+              <tr><td><code>onWarning</code> <em>(ext.)</em></td><td><code>RenderWarningCallback</code><span class="cell-sub">default: <code>undefined</code></span></td><td>Receives structured <code>RenderWarning</code> events (<code>asset_blocked</code>, <code>asset_fetch_failed</code>, <code>asset_budget_exceeded</code>, <code>javascript_unsupported</code>).</td></tr>
             </tbody>
           </table>
         </div>
-        <h3>PDF metadata &amp; PDF/A-2b archival output</h3>
+        <h3>PDF/A-3b ZUGFeRD / Factur-X, PDF/UA-1 &amp; Photo Compression</h3>
         <div class="code-card">
-          <div class="code-card-header"><span>pdfa-invoice.ts</span><button class="copy-btn" type="button" data-copy-target="doc-pdfa">Copy</button></div>
+          <div class="code-card-header"><span>pdfa3-zugferd-pdfua.ts</span><button class="copy-btn" type="button" data-copy-target="doc-pdfa">Copy</button></div>
           <pre><code id="doc-pdfa"><span class="tok-kw">import</span> { pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
 
-<span class="tok-kw">const</span> archiveBytes = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(invoiceHtml, {
+<span class="tok-kw">const</span> einvoicePdf = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(invoiceHtml, {
   format: <span class="tok-str">"A4"</span>,
   printBackground: <span class="tok-kw">true</span>,
-  tagged: <span class="tok-kw">true</span>,
+  imageQuality: <span class="tok-num">85</span>,
+  maxImageDpi: <span class="tok-num">150</span>,
   metadata: {
-    title: <span class="tok-str">"Q4 Financial Statement"</span>,
-    author: <span class="tok-str">"Acme Corp"</span>,
-    subject: <span class="tok-str">"Quarterly Report"</span>,
-    keywords: <span class="tok-str">"finance, invoice, pdfa"</span>,
+    title: <span class="tok-str">"Invoice #1042"</span>,
+    author: <span class="tok-str">"Acme GmbH"</span>,
+    subject: <span class="tok-str">"EN 16931 E-Invoice"</span>,
+    keywords: <span class="tok-str">"invoice, factur-x, zugferd, pdfa"</span>,
     creator: <span class="tok-str">"Acme Billing Engine"</span>,
-    pdfa: <span class="tok-kw">true</span>,
+    pdfa: <span class="tok-str">"3b"</span>,
+    pdfua: <span class="tok-kw">true</span>,
   },
+  attachments: [
+    {
+      name: <span class="tok-str">"factur-x.xml"</span>,
+      data: xmlString,
+      mimeType: <span class="tok-str">"text/xml"</span>,
+      relationship: <span class="tok-str">"Alternative"</span>,
+      description: <span class="tok-str">"Factur-X / ZUGFeRD EN 16931 XML"</span>,
+    },
+  ],
+  onWarning: (w) =&gt; console.<span class="tok-fn">warn</span>(<span class="tok-str">`[${w.code}] ${w.message}`</span>),
+});</code></pre>
+        </div>
+
+        <h3>AES-256 R=6 Encryption &amp; External PAdES Signing Hook</h3>
+        <div class="code-card">
+          <div class="code-card-header"><span>encrypt-and-sign.ts</span><button class="copy-btn" type="button" data-copy-target="doc-encrypt-sign">Copy</button></div>
+          <pre><code id="doc-encrypt-sign"><span class="tok-kw">import</span> { pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
+
+<span class="tok-cm">// ISO 32000-2 AES-256 R=6 encryption (mutually exclusive with metadata.pdfa)</span>
+<span class="tok-cm">// + PAdES /ByteRange external signing via KMS/HSM:</span>
+<span class="tok-kw">const</span> securedPdf = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(contractHtml, {
+  format: <span class="tok-str">"A4"</span>,
+  encryption: {
+    userPassword: <span class="tok-str">"open-secret"</span>,
+    ownerPassword: <span class="tok-str">"admin-secret"</span>,
+    permissions: { printing: <span class="tok-str">"highResolution"</span>, copying: <span class="tok-kw">false</span> },
+  },
+  sign: <span class="tok-kw">async</span> (digestSha256: <span class="tok-type">Uint8Array</span>) =&gt; <span class="tok-kw">await</span> <span class="tok-fn">kmsSignCmsDetached</span>(digestSha256),
 });</code></pre>
         </div>
       </section>
@@ -506,7 +669,7 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
           <li><code>default</code> (Puppeteer namespace: <code>{ launch, pdf, createPDFStream }</code>)</li>
           <li><code>Browser</code>, <code>Page</code> classes</li>
           <li>Constants: <code>PAPER_FORMATS_INCHES</code>, <code>PAPER_FORMATS_PT</code>, <code>PAPER_FORMATS_PX</code></li>
-          <li>Types: <code>PDFOptions</code>, <code>PdfOptions</code>, <code>PDFMetadata</code>, <code>PDFMargin</code>, <code>PaperFormat</code>, <code>LowerCasePaperFormat</code>, <code>LaunchOptions</code>, <code>Viewport</code>, <code>MediaFeature</code>, <code>CustomFontInput</code>, <code>NativePdfRenderer</code>, <code>FrameAddStyleTagOptions</code>, <code>GoToOptions</code>, <code>WaitForOptions</code>, <code>PuppeteerLifeCycleEvent</code></li>
+          <li>Types: <code>PDFOptions</code>, <code>PdfOptions</code>, <code>PDFMetadata</code>, <code>PDFAttachment</code>, <code>PDFAttachmentRelationship</code>, <code>PDFEncryptionOptions</code>, <code>PDFEncryptionPermissions</code>, <code>PDFSignCallback</code>, <code>AssetSecurityOptions</code>, <code>NetworkPolicy</code>, <code>CookieParam</code>, <code>RenderWarning</code>, <code>RenderWarningCallback</code>, <code>RenderWarningCode</code>, <code>PDFMargin</code>, <code>PaperFormat</code>, <code>LowerCasePaperFormat</code>, <code>LaunchOptions</code>, <code>Viewport</code>, <code>MediaFeature</code>, <code>CustomFontInput</code>, <code>NativePdfRenderer</code>, <code>FrameAddStyleTagOptions</code>, <code>GoToOptions</code>, <code>WaitForOptions</code>, <code>PuppeteerLifeCycleEvent</code></li>
           <li>Subpath exports: <code>@pdfs/lambda-pdf/workers</code> (adds <code>init(wasmModule)</code>), plus <code>@pdfs/lambda-pdf/wasm</code> and <code>@pdfs/lambda-pdf/wasm-lite</code> in the companion npm package (<code>deno task build:npm</code>)</li>
         </ul>
 
@@ -534,11 +697,14 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
               <tr><td><code>setContent(html, options?)</code></td><td>Sets raw HTML and extracts <code>&lt;title&gt;</code>; accepts <code>WaitForOptions</code> (<code>timeout</code>, <code>waitUntil</code>, <code>signal</code>).</td></tr>
               <tr><td><code>goto(url, options?)</code></td><td>Supports <code>about:blank</code>, <code>data:</code>, <code>file://</code> and <code>http(s)://</code> URLs with timeout and abort handling.</td></tr>
               <tr><td><code>addStyleTag({ url?, path?, content? })</code></td><td>Injects raw CSS, a local stylesheet file or a remote stylesheet URL.</td></tr>
-              <tr><td><code>addFont({ family, data, weight?, italic? })</code></td><td>Registers raw TTF, OTF, WOFF2 or WOFF1 bytes for brand or non-Latin typography.</td></tr>
+              <tr><td><code>addFont({ family, data, weight?, italic?, unicodeRanges? })</code></td><td>Registers raw TTF, OTF, WOFF2 or WOFF1 bytes (including variable fonts) for brand or non-Latin typography.</td></tr>
+              <tr><td><code>setExtraHTTPHeaders(headers)</code> / <code>setUserAgent(ua)</code></td><td>Sets custom HTTP headers and <code>User-Agent</code> sent on <code>goto()</code> and remote asset fetches.</td></tr>
+              <tr><td><code>setCookie(...cookies)</code></td><td>Stores domain/path/secure-scoped cookies (<code>CookieParam</code>) sent on matching remote requests.</td></tr>
+              <tr><td><code>setJavaScriptEnabled(enabled)</code></td><td>Puppeteer compatibility hook; emits a <code>javascript_unsupported</code> diagnostic via <code>onWarning</code> if set to <code>true</code>.</td></tr>
               <tr><td><code>emulateMediaType(type)</code></td><td>Switches between <code>"print"</code> (default for <code>pdf()</code>) and <code>"screen"</code>.</td></tr>
               <tr><td><code>emulateMediaFeatures(features)</code></td><td>Sets CSS media feature overrides (<code>MediaFeature[]</code>).</td></tr>
               <tr><td><code>setViewport(viewport)</code> / <code>viewport()</code></td><td>Gets or sets the emulated viewport (default <code>800×600</code>).</td></tr>
-              <tr><td><code>setDefaultTimeout(ms)</code> / <code>getDefaultTimeout()</code></td><td>Configures the default page timeout (<code>0</code> disables it).</td></tr>
+              <tr><td><code>setDefaultTimeout(ms)</code> / <code>setDefaultNavigationTimeout(ms)</code></td><td>Configures default page and navigation timeouts (<code>0</code> disables them).</td></tr>
               <tr><td><code>pdf(options?)</code></td><td>Renders and returns <code>Promise&lt;Uint8Array&gt;</code> (and writes to <code>options.path</code> when set).</td></tr>
               <tr><td><code>createPDFStream(options?)</code></td><td>Renders and returns <code>Promise&lt;ReadableStream&lt;Uint8Array&gt;&gt;</code>.</td></tr>
               <tr><td><code>content()</code> / <code>title()</code> / <code>url()</code></td><td>Current document markup, extracted title and location URL.</td></tr>
@@ -549,8 +715,8 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
       </section>
 
       <section id="fonts">
-        <h2>Web fonts, HarfBuzz shaping &amp; BiDi RTL</h2>
-        <p>Six Brotli-11 compressed font faces are compiled into the full WebAssembly binary via <code>include_bytes!</code> in <code>rs_lib/src/fonts.rs</code> and lazily decompressed on first use via <code>brotli-decompressor</code>. No <code>/usr/share/fonts</code>, fontconfig or Lambda font layer is needed:</p>
+        <h2>Global typography, variable fonts &amp; HarfBuzz RTL/CJK</h2>
+        <p>Six HarfBuzz-subsetted Brotli-11 compressed font faces are compiled into the full WebAssembly binary via <code>include_bytes!</code> in <code>rs_lib/src/fonts.rs</code> and lazily decompressed on first use via <code>brotli-decompressor</code>. No <code>/usr/share/fonts</code>, fontconfig or Lambda font layer is needed:</p>
         <div class="table-wrap">
           <table class="tbl-3">
             <colgroup><col class="c1"><col class="c2"><col class="c3"></colgroup>
@@ -562,10 +728,10 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
             </tbody>
           </table>
         </div>
-        <h3>WOFF2 (Google Fonts), WOFF1, TTF &amp; OTF</h3>
-        <p>Load brand or multilingual fonts via standard CSS <code>@font-face</code> rules (remote URLs fetched automatically in TypeScript when <code>waitForFonts: true</code>, or inline <code>data:</code> URIs) or programmatically via <code>page.addFont()</code>. Native <strong>WOFF2</strong> and <strong>WOFF1</strong> decompression runs inside Rust with zero external binaries.</p>
-        <h3>Pure-Rust HarfBuzz shaping &amp; UAX #9 BiDi RTL</h3>
-        <p>Plain ASCII LTR runs stay on a zero-overhead <code>[f32; 95]</code> advance table fast path. Runs containing RTL scripts, complex shaping, or combining marks automatically route through pure-Rust HarfBuzz (<code>rustybuzz</code>) + UAX #9 BiDi (<code>unicode-bidi</code>) — supporting Arabic, Hebrew, Devanagari/Indic, Thai, kerning, ligatures, CSS <code>direction</code>, <code>unicode-bidi</code>, HTML <code>dir="rtl"</code>, <code>&lt;bdo&gt;</code> and <code>&lt;bdi&gt;</code>.</p>
+        <h3>WOFF2, Google Fonts <code>unicode-range</code>, variable fonts &amp; fallback</h3>
+        <p>Load brand or multilingual fonts via standard CSS <code>@font-face</code> rules (remote URLs fetched automatically in TypeScript when <code>waitForFonts: true</code>, or inline <code>data:</code> URIs) or programmatically via <code>page.addFont()</code>. Native <strong>WOFF2</strong> and <strong>WOFF1</strong> decompression runs inside Rust with <strong>Google Fonts <code>unicode-range</code> subset filtering</strong> (only downloading subsets used on the page), <strong>variable fonts (<code>fvar</code>/<code>wght</code> axes)</strong>, and <strong>multi-font fallback itemization</strong> for mixed-script lines.</p>
+        <h3>HarfBuzz shaping, UAX #9 BiDi RTL, CJK kinsoku &amp; searchable PDF text</h3>
+        <p>Plain ASCII LTR runs stay on a zero-overhead <code>[f32; 95]</code> advance table fast path. Complex scripts, OpenType features (<code>tabular-nums</code>, <code>font-feature-settings</code>), ligatures, kerning, and combining marks route through pure-Rust HarfBuzz (<code>rustybuzz</code>) + UAX #9 BiDi (<code>unicode-bidi</code>) — supporting Arabic, Hebrew, Devanagari/Indic, Thai, and <strong>CJK kinsoku line breaking</strong> (<code>word-break</code>, <code>overflow-wrap</code>, <code>&amp;shy;</code>). Every shaped glyph run emits exact <code>alloc_run_text_pos</code> cluster mappings so copy/paste and PDF ToUnicode search stay accurate.</p>
         <div class="code-card">
           <div class="code-card-header"><span>woff2-and-rtl.ts</span><button class="copy-btn" type="button" data-copy-target="doc-custom-font">Copy</button></div>
           <pre><code id="doc-custom-font"><span class="tok-kw">import</span> { launch } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
@@ -598,26 +764,35 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
       </section>
 
       <section id="graphics-css">
-        <h2>Vector SVG, WebP &amp; CSS print layout</h2>
-        <p>Render modern invoices, dashboards, charts and multi-page financial statements directly to crisp PDF vectors without rasterizing text or icons:</p>
+        <h2>Tailwind CSS v3/v4, Vector SVG, Forms &amp; <code>@page</code> Margin Boxes</h2>
+        <p>Render Tailwind CSS templates, dashboards, vector charts, forms and multi-page financial statements directly to crisp PDF vectors without rasterizing text or icons:</p>
         <ul>
-          <li><strong>Native vector SVG:</strong> Inline <code>&lt;svg&gt;</code> elements and <code>&lt;img src="data:image/svg+xml,..."&gt;</code> (paths including elliptical arcs, rects, circles, polygons, <code>&lt;text&gt;</code>, affine transforms, linear and radial gradients) draw directly to Skia vector paths in the PDF.</li>
-          <li><strong>Modern raster media &amp; backgrounds:</strong> Native <strong>WebP</strong>, PNG, JPEG and GIF decoding; <code>linear-gradient()</code> and <code>radial-gradient()</code>; <code>background-size</code> (<code>cover</code>, <code>contain</code>, lengths), <code>background-position</code> and <code>background-repeat</code>; <code>border-radius</code>, <code>box-shadow</code> and CSS <code>transform</code>.</li>
-          <li><strong>Print &amp; pagination CSS:</strong> Flexbox &amp; CSS Grid (<code>taffy</code>), <code>::before</code>/<code>::after</code> pseudo-elements (<code>content</code> strings and <code>attr()</code>), HTML tables with <code>rowspan</code> + <code>colspan</code> + repeating <code>&lt;thead&gt;</code>, <code>position: fixed</code> per-page watermarks/banners, <code>break-before</code>, <code>break-after: avoid</code> (with UA defaults on headings), <code>break-inside: avoid</code>, <code>@page</code> size/margin rules, and <code>@media print</code> vs <code>screen</code>.</li>
+          <li><strong>Tailwind CSS v3/v4 &amp; modern CSS:</strong> Backslash-escaped utility selectors (<code>.w-1\/2</code>, <code>.print\:hidden</code>, <code>.w-\[200px\]</code>), <code>@layer</code> (Cascade L5), <code>@property</code>, native CSS nesting, <code>oklch()</code>/<code>oklab()</code>/<code>hwb()</code>/<code>color-mix()</code>, <code>:is()</code>/<code>:where()</code>/<code>:not()</code>/<code>:has()</code>, <code>calc()</code> with <code>%</code>, <code>min()</code>/<code>max()</code>/<code>clamp()</code>, and logical properties (<code>margin-inline</code>, <code>padding-block</code>).</li>
+          <li><strong>Native vector SVG &amp; media:</strong> Inline <code>&lt;svg&gt;</code> and <code>data:image/svg+xml</code> supporting <code>&lt;defs&gt;</code>/<code>&lt;use&gt;</code>/<code>&lt;symbol&gt;</code>, <code>&lt;clipPath&gt;</code>, <code>&lt;marker&gt;</code>, embedded <code>&lt;style&gt;</code>, <code>&lt;image&gt;</code>, paths/elliptical arcs, gradients, and HarfBuzz <code>&lt;text&gt;</code>; plus WebP (with EXIF auto-orientation), PNG, JPEG, GIF, <code>&lt;picture&gt;</code>/<code>srcset</code>, and <code>imageQuality</code>/<code>maxImageDpi</code> photo compression.</li>
+          <li><strong>Print pagination, <code>@page</code> margin boxes &amp; HTML form controls:</strong> Flexbox &amp; CSS Grid (<code>taffy</code>, <code>auto-fit</code>/<code>auto-fill</code>, <code>aspect-ratio</code>), <strong>CSS <code>@page</code> margin boxes</strong> (<code>@top-left</code>..<code>@bottom-right</code>, <code>counter(page)</code>/<code>counter(pages)</code>, <code>:first</code>/<code>:left</code>/<code>:right</code>), tables with <code>rowspan</code> + <code>colspan</code> + <code>&lt;colgroup&gt;</code> + repeating <code>&lt;thead&gt;</code>/<code>&lt;tfoot&gt;</code>, <code>position: fixed</code>, <code>break-after: avoid</code>, <code>orphans</code>/<code>widows</code>, and native rendering of <code>&lt;input&gt;</code>, <code>&lt;select&gt;</code>, <code>&lt;textarea&gt;</code>, <code>&lt;button&gt;</code>, <code>&lt;progress&gt;</code>, <code>&lt;meter&gt;</code> and <code>&lt;details&gt;</code>.</li>
         </ul>
         <div class="code-card">
-          <div class="code-card-header"><span>svg-and-print-layout.html</span><button class="copy-btn" type="button" data-copy-target="doc-svg-css">Copy</button></div>
+          <div class="code-card-header"><span>tailwind-page-boxes-and-svg.html</span><button class="copy-btn" type="button" data-copy-target="doc-svg-css">Copy</button></div>
           <pre><code id="doc-svg-css">&lt;style&gt;
-  @page { size: A4; margin: 18mm 14mm; }
-  .watermark { position: fixed; top: 8mm; right: 10mm; opacity: 0.25; }
-  h2 { break-after: avoid; }
-  .badge::before { content: "STATUS: " attr(data-state); font-weight: 600; }
-  .hero-banner { background: radial-gradient(circle at top left, #fbeee7, #faf9f5); }
+  @layer base {
+    @page {
+      size: A4;
+      margin: 22mm 16mm;
+      @top-left { content: "ACME CORP · QUARTERLY REPORT"; font-size: 8pt; color: #64748b; }
+      @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; }
+    }
+  }
+  .card { background: color-mix(in oklch, #c2461f 8%, white); padding-inline: 16px; }
+  .w-1\/2 { width: calc(50% - 8px); }
 &lt;/style&gt;
-&lt;div class="watermark"&gt;CONFIDENTIAL&lt;/div&gt;
+&lt;div class="card w-1/2"&gt;
+  &lt;label&gt;&lt;input type="checkbox" checked&gt; PDF/A-3b &amp;amp; PDF/UA-1 verified&lt;/label&gt;
+  &lt;progress value="85" max="100"&gt;&lt;/progress&gt;
+&lt;/div&gt;
 &lt;svg width="180" height="44" viewBox="0 0 180 44"&gt;
-  &lt;rect width="180" height="44" rx="8" fill="#c2461f"/&gt;
-  &lt;text x="90" y="28" text-anchor="middle" fill="#fff" font-size="16"&gt;Vector Chart&lt;/text&gt;
+  &lt;defs&gt;&lt;clipPath id="pill"&gt;&lt;rect width="180" height="44" rx="8"/&gt;&lt;/clipPath&gt;&lt;/defs&gt;
+  &lt;g clip-path="url(#pill)"&gt;&lt;rect width="180" height="44" fill="#c2461f"/&gt;&lt;/g&gt;
+  &lt;text x="90" y="28" text-anchor="middle" fill="#fff" font-size="15"&gt;Vector Chart&lt;/text&gt;
 &lt;/svg&gt;</code></pre>
         </div>
       </section>
@@ -629,23 +804,23 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
           <div class="arch-step">
             <div class="lbl">TypeScript</div>
             <h3>Collect</h3>
-            <p>Resolves <code>goto()</code>, <code>addStyleTag({ path })</code>, remote stylesheets, WebP/PNG/JPEG/SVG images and WOFF2/TTF fonts (<code>src/io.ts</code>, <code>src/assets.ts</code>) into one self-contained JSON <code>RenderRequest</code>.</p>
+            <p>Resolves <code>goto()</code>, <code>addStyleTag({ path })</code>, remote stylesheets, WebP/PNG/JPEG/SVG images and <code>unicode-range</code>-filtered WOFF2/TTF fonts under <code>AssetSecurityOptions</code> (<code>src/io.ts</code>, <code>src/assets.ts</code>) into one self-contained JSON <code>RenderRequest</code>.</p>
           </div>
           <div class="arch-step">
             <div class="lbl">Rust</div>
             <h3>Lay out</h3>
-            <p>Parses HTML and CSS, evaluates <code>::before</code>/<code>::after</code> and <code>@media print</code>, shapes complex/RTL text with HarfBuzz + BiDi, computes Flexbox/Grid with Taffy, and paginates tables with <code>rowspan</code> and repeating <code>&lt;thead&gt;</code>.</p>
+            <p>Parses HTML and Tailwind v3/v4 CSS (<code>@layer</code>, <code>@property</code>, nesting, <code>oklch()</code>, <code>:has()</code>), shapes complex/RTL/CJK text with HarfBuzz + BiDi, computes Flexbox/Grid with Taffy, and paginates tables &amp; <code>@page</code> margin boxes.</p>
           </div>
           <div class="arch-step">
-            <div class="lbl">Skia</div>
-            <h3>Draw</h3>
-            <p>Writes vector PDF pages with subsetted fonts, native vector SVG, shared <code>Picture</code> Form XObjects, links, outlines, PDF/A-2b XMP metadata and the tagged structure tree.</p>
+            <div class="lbl">Skia + PDF Post</div>
+            <h3>Draw &amp; Seal</h3>
+            <p>Writes vector PDF pages with subsetted fonts, native vector SVG, true <code>/Subtype /Form</code> XObject deduplication, links, outlines, tagged PDF/UA-1, PDF/A-3b <code>/EmbeddedFiles</code>, ISO 32000-2 AES-256 R=6 encryption, and PAdES <code>/ByteRange</code> signing (<code>rs_lib/src/pdf_post.rs</code>).</p>
           </div>
         </div>
         <ul>
-          <li><strong>Skia <code>Picture</code> Form XObject reuse.</strong> Repeated multi-page table headers (<code>&lt;thead&gt;</code>), <code>position: fixed</code> elements and static running headers/footers are recorded once into a Skia <code>Picture</code> and stamped onto every page as a shared PDF Form XObject — reducing both render time and output PDF bytes.</li>
+          <li><strong>True <code>/Subtype /Form</code> XObject deduplication.</strong> Repeated multi-page table headers (<code>&lt;thead&gt;</code>), <code>&lt;tfoot&gt;</code>, <code>position: fixed</code> elements and static running headers/footers are deduplicated into shared PDF Form XObjects — cutting both render time and multi-page output PDF bytes.</li>
           <li><strong>Units.</strong> Skia's PDF backend works in 72 DPI points; CSS and Puppeteer use 96 DPI pixels. Each page is scaled by <code>0.75</code> right after <code>begin_page()</code>, so all layout math stays in CSS pixels and matches Chromium's page geometry.</li>
-          <li><strong>Packaging.</strong> Rust + <code>skia-safe</code> compile to <code>wasm32-unknown-emscripten</code> (<code>-O2</code> + Binaryen + SIMD128) and are deflate-raw + base64 inlined into one ESM file (<span data-bind="pkg.lambdaPdfInlineEsmMb" data-fmt="mb2">3.89 MB</span>), alongside standalone <code>.wasm</code> binaries for Cloudflare Workers (<span data-bind="cf.wasmRawMb" data-fmt="mb2">7.22 MB</span> raw / <span data-bind="cf.wasmGzipMiB" data-fmt="mib">2.903 MiB</span> gzipped full; <code>6.80 MB</code> raw / <code>2.499 MiB</code> gzipped <code>wasm-lite</code>). No <code>wasm-bindgen</code>, no postinstall download.</li>
+          <li><strong>Packaging.</strong> Rust + <code>skia-safe</code> compile to <code>wasm32-unknown-emscripten</code> (<code>-O2</code> + Binaryen + SIMD128) and are deflate-raw + base64 inlined into one ESM file (<span data-bind="pkg.lambdaPdfInlineEsmMb" data-fmt="mb2">3.72 MB</span>), alongside standalone <code>.wasm</code> binaries for Cloudflare Workers (<span data-bind="cf.wasmRawMb" data-fmt="mb2">7.29 MB</span> raw / <span data-bind="cf.wasmGzipMiB" data-fmt="mib">2.770 MiB</span> gzipped full; <code data-bind="cf.lite.rawMb" data-fmt="mb2">6.46 MB</code> raw / <code data-bind="cf.lite.wasmGzipMiB" data-fmt="mib">2.424 MiB</code> gzipped <code>wasm-lite</code>). On filesystem runtimes (Deno/Node/Bun), <code>src/wasm.ts</code> loads the adjacent <code>.wasm</code> directly to stay under 128 MB RAM.</li>
           <li><strong>Isolation.</strong> Emscripten is built with <code>-sNO_FILESYSTEM=1</code>. Wasm memory is freed in a <code>finally</code> block after every render.</li>
         </ul>
       </section>
@@ -693,26 +868,43 @@ console.<span class="tok-fn">log</span>(<span class="tok-fn">hasNativeRenderer</
 
       <section id="tradeoffs">
         <h2>Tradeoffs and limitations</h2>
-        <p>From the <a href="./benchmarks.html#tradeoffs">v0.8.1 benchmark report</a>: cases where Chromium is still the better tool, or where you should plan for runtime limits.</p>
+        <p>From the <a href="./benchmarks.html#tradeoffs">v0.8.7 benchmark report</a>: cases where Chromium is still the better tool, or where you should plan for runtime limits.</p>
         <ul>
           <li><strong>Static HTML &amp; CSS (no client-side JS):</strong> Pre-render React, Vue, or Svelte server-side (e.g. <code>renderToStaticMarkup</code>); interactive SPAs, <code>page.evaluate()</code>, <code>page.screenshot()</code>, or client-side Chart.js require a browser.</li>
-          <li><strong>128 MB Lambda &amp; V8 Wasm compilation threads:</strong> Passes 128 MB cleanly at <span data-bind="tier128.lp.pss" data-fmt="num1">94.6</span> MB peak PSS (<code>--wasm-num-compilation-tasks=1</code>, matching a 0.07-vCPU Lambda microVM, or <code>NODE_OPTIONS=--liftoff-only</code> on Node at <code>107.7 MB</code>); on multi-core hosts with default 16-thread V8 tier-up, use 256 MB (<span data-bind="c.lambda-pdf.usdPer1MPdfs" data-fmt="money" data-usd="0.3">$0.30</span>/1M) for generous burst headroom.</li>
-          <li><strong>Cloudflare Workers Free 10 ms active CPU cap:</strong> Both full (<span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.915 MiB</span>) and <code>wasm-lite</code> (<code>2.510 MiB</code>, <code>502 KB</code> headroom) fit the 3 MiB Free upload cap, and <code>wasm-lite</code> renders simple labels in <code>4–7 ms</code> warm (Tier 1 full is <code>10 ms</code>); invoices (<code>21–26 ms</code>) or 52-page docs should run on <strong>Workers Paid ($5/mo, up to 5 min CPU)</strong> or AWS Lambda.</li>
+          <li><strong>128 MB Lambda &amp; V8 Wasm compilation threads:</strong> Passes 128 MB cleanly at <span data-bind="tier128.lp.pss" data-fmt="num1">92.1</span> MB peak PSS (<span data-bind="tier128.lp.headroomMb" data-fmt="num1">35.9</span> MB headroom with <code>--wasm-num-compilation-tasks=1</code>, matching a 0.07-vCPU Lambda microVM, or <code>NODE_OPTIONS=--liftoff-only</code> on Node); on multi-core hosts with default 16-thread V8 tier-up, use 256 MB (<span data-bind="c.lambda-pdf.usdPer1MPdfs" data-fmt="money" data-usd="0.28">$0.28</span>/1M) for generous burst headroom.</li>
+          <li><strong>Cloudflare Workers Free 10 ms active CPU cap:</strong> Both full (<span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.788 MiB</span>, <span data-bind="cf.headroomKb" data-fmt="int">217</span> KB headroom) and <code>wasm-lite</code> (<code data-bind="cf.lite.totalUploadGzipMiB" data-fmt="mib">2.442 MiB</code>, <span data-bind="cf.lite.headroomKb" data-fmt="int">571</span> KB headroom) fit the 3 MiB Free upload cap, and Tier 1 labels render in <code>9.0 ms</code> full; invoices (<code>17–21.5 ms</code>) or 52-page docs (<code>105 ms</code>) should run on <strong>Workers Paid ($5/mo, up to 5 min CPU)</strong> or AWS Lambda.</li>
           <li><strong>Desktop-core latency vs throttled Lambda vCPU:</strong> Lambda tier timings cap memory + V8 compile threads, not CPU clock speed; even 6× slower wall-clock on 128–256 MB Lambda still undercuts Puppeteer by &gt;3×. Reproducible cloud harnesses live in <code>benchmarks/cloud/</code>.</li>
-          <li><strong>Warm memory footprint (<span data-bind="c.lambda-pdf.peakPssMb" data-fmt="num1">165.2</span> MB peak PSS):</strong> <span data-bind="diff.pssVsPptr" data-fmt="num0">77</span> MB lower than Puppeteer (<span data-bind="c.puppeteer.peakPssMb" data-fmt="num1">242.0</span> MB), with bounded Skia caches (<code>4 MB</code> resource / <code>1 MB</code> font) and <code>8 MiB</code> initial Wasm linear memory.</li>
-          <li><strong>Browser-only CSS effects:</strong> Native vector SVG, WOFF2/WebP, HarfBuzz/BiDi RTL, <code>::before</code>/<code>::after</code>, <code>rowspan</code>, <code>position: fixed</code>, <code>break-after: avoid</code>, and PDF/A-2b are built in; <code>backdrop-filter</code>, <code>position: sticky</code>, and client-side Canvas/WebGL remain browser-only.</li>
+          <li><strong>Warm memory footprint (<span data-bind="c.lambda-pdf.peakPssMb" data-fmt="num1">191.5</span> MB peak PSS):</strong> <span data-bind="diff.pssVsPptr" data-fmt="num0">48</span> MB lower than Puppeteer (<span data-bind="c.puppeteer.peakPssMb" data-fmt="num1">239.9</span> MB), with bounded Skia caches (<code>4 MB</code> resource / <code>1 MB</code> font) and <code>8 MiB</code> initial Wasm linear memory.</li>
+          <li><strong>Browser-only CSS effects:</strong> Tailwind CSS v3/v4, native vector SVG (<code>&lt;use&gt;</code>/<code>&lt;clipPath&gt;</code>/<code>&lt;marker&gt;</code>), WOFF2/variable fonts/WebP, HarfBuzz/BiDi RTL + CJK kinsoku, HTML form controls, <code>@page</code> margin boxes, PDF/A-3b ZUGFeRD/Factur-X, PDF/UA-1, AES-256 and PAdES are built in; <code>backdrop-filter</code>, <code>position: sticky</code>, and client-side Canvas/WebGL remain browser-only.</li>
         </ul>
       </section>
 
       <section id="security-scope">
-        <h2>Security and scope</h2>
+        <h2>Security (<code>AssetSecurityOptions</code>) &amp; scope</h2>
         <ul>
-          <li><strong>Strict I/O boundary.</strong> The Rust/Skia Wasm binary is compiled with <code>-sNO_FILESYSTEM=1</code> and has no direct filesystem or network access. All <code>path</code>, <code>addStyleTag({ path })</code>, <code>file://</code> and <code>http(s)://</code> fetches run in TypeScript (<code>src/io.ts</code>, <code>src/assets.ts</code>) before a self-contained JSON payload is passed into Wasm.</li>
-          <li><strong>Memory safety.</strong> Wasm allocations are freed via <code>_lambda_pdf_dealloc</code> and <code>_lambda_pdf_clear</code> in <code>finally</code> blocks after every render.</li>
-          <li><strong>No client-side JavaScript execution.</strong> HTML and CSS are rendered statically with Skia and Taffy, so untrusted scripts never run inside your PDF renderer. For SPAs (React, Vue, Svelte), pre-render HTML on the server (e.g. <code>renderToStaticMarkup</code>) before calling <code>pdf()</code>.</li>
-          <li><strong>CSS scope.</strong> Browser-only visual effects like <code>backdrop-filter</code>, <code>position: sticky</code>, Canvas/WebGL charts and interactive DOM scripts are out of scope. Use static HTML/CSS or inline SVG charts.</li>
-          <li><strong>Private or authenticated assets.</strong> Inline stylesheets, images and fonts as <code>&lt;style&gt;</code>, <code>data:</code> URIs, <code>page.addStyleTag({ content })</code> or <code>page.addFont()</code> when they sit behind authentication or a VPC.</li>
+          <li><strong>SSRF / IMDS / Private-IP protection built in:</strong> By default (<code>blockPrivateIPs: true</code>), outbound fetches from HTML templates block loopback, RFC 1918 ranges, link-local and cloud metadata endpoints (<code>169.254.169.254</code>, <code>fd00:ec2::254</code>, <code>metadata.google.internal</code>), validate every HTTP redirect hop manually (<code>maxRedirects: 3</code>), and enforce streaming asset caps (<code>10 MiB</code>/asset, <code>25 MiB</code> total, <code>50</code> assets, <code>6</code> concurrent).</li>
+          <li><strong><code>file://</code> directory confinement:</strong> Local <code>file://</code> subresources are blocked by default (<code>allowFileAccess: false</code>) or confined to the navigated file's directory during <code>page.goto("file://...")</code>. Pass explicit <code>allowedHosts</code> or <code>allowNetwork: false</code> for air-gapped HTML rendering.</li>
+          <li><strong>Rust decompression &amp; OOM bomb guards:</strong> Inside Wasm (compiled with <code>-sNO_FILESYSTEM=1</code>), Rust enforces WOFF2/image pixel/CSS-Grid/FFI bomb caps and strips unsafe PDF <code>/URI</code> schemes (e.g. <code>javascript:</code>), freeing allocations in <code>finally</code> blocks after every render.</li>
+          <li><strong>No client-side JavaScript &amp; <code>onWarning</code> observability:</strong> Untrusted scripts never execute. Wire <code>onWarning</code> on <code>launch()</code> or <code>pdf()</code> to log blocked SSRF URLs, failed remote fetches, or <code>setJavaScriptEnabled(true)</code> notices.</li>
         </ul>
+        <div class="code-card">
+          <div class="code-card-header"><span>hardened-security-policy.ts</span><button class="copy-btn" type="button" data-copy-target="doc-security">Copy</button></div>
+          <pre><code id="doc-security"><span class="tok-kw">import</span> { pdf } <span class="tok-kw">from</span> <span class="tok-str">"@pdfs/lambda-pdf"</span>;
+
+<span class="tok-kw">const</span> bytes = <span class="tok-kw">await</span> <span class="tok-fn">pdf</span>(untrustedUserHtml, {
+  format: <span class="tok-str">"A4"</span>,
+  security: {
+    allowNetwork: <span class="tok-kw">true</span>,
+    allowFileAccess: <span class="tok-kw">false</span>,
+    blockPrivateIPs: <span class="tok-kw">true</span>,
+    allowedHosts: [<span class="tok-str">"cdn.example.com"</span>, <span class="tok-str">"fonts.googleapis.com"</span>, <span class="tok-str">"fonts.gstatic.com"</span>],
+    maxRedirects: <span class="tok-num">2</span>,
+    maxAssetBytes: <span class="tok-num">5</span> * <span class="tok-num">1024</span> * <span class="tok-num">1024</span>,
+    maxAssets: <span class="tok-num">20</span>,
+  },
+  onWarning: (w) =&gt; console.<span class="tok-fn">warn</span>(<span class="tok-str">`[${w.code}] ${w.url ?? ""} ${w.message}`</span>),
+});</code></pre>
+        </div>
       </section>
     </article>
   </main>
@@ -730,6 +922,7 @@ console.<span class="tok-fn">log</span>(<span class="tok-fn">hasNativeRenderer</
             <li><a href="#installation">Installation</a></li>
             <li><a href="#aws-lambda">AWS Lambda guide</a></li>
             <li><a href="#cloudflare-workers">Cloudflare Workers</a></li>
+            <li><a href="#cloud-functions">GCP &amp; Azure Functions</a></li>
             <li><a href="#pdf-options">PDFOptions reference</a></li>
             <li><a href="#api-reference">Browser and Page API</a></li>
           </ul>
