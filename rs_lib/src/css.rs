@@ -751,6 +751,45 @@ impl ComputedStyle {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum MarginContentPart {
+    Literal(String),
+    PageNumber,
+    TotalPages,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PageMarginBox {
+    pub content: Vec<MarginContentPart>,
+    pub font_size: Option<f32>,
+    pub color: Option<Color>,
+    pub font_family: Option<Vec<String>>,
+    pub font_weight: Option<u16>,
+    pub font_style_italic: Option<bool>,
+}
+
+impl PageMarginBox {
+    pub fn eval_text(&self, page_num: usize, total_pages: usize) -> String {
+        let mut out = String::new();
+        for part in &self.content {
+            match part {
+                MarginContentPart::Literal(s) => out.push_str(s),
+                MarginContentPart::PageNumber => {
+                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{page_num}"));
+                }
+                MarginContentPart::TotalPages => {
+                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{total_pages}"));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.content.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PageRule {
     pub width_px: Option<f32>,
@@ -760,6 +799,12 @@ pub struct PageRule {
     pub margin_right: Option<f32>,
     pub margin_bottom: Option<f32>,
     pub margin_left: Option<f32>,
+    pub top_left: Option<PageMarginBox>,
+    pub top_center: Option<PageMarginBox>,
+    pub top_right: Option<PageMarginBox>,
+    pub bottom_left: Option<PageMarginBox>,
+    pub bottom_center: Option<PageMarginBox>,
+    pub bottom_right: Option<PageMarginBox>,
 }
 
 impl PageRule {
@@ -785,6 +830,37 @@ impl PageRule {
         if other.margin_left.is_some() {
             self.margin_left = other.margin_left;
         }
+        if other.top_left.is_some() {
+            self.top_left = other.top_left.clone();
+        }
+        if other.top_center.is_some() {
+            self.top_center = other.top_center.clone();
+        }
+        if other.top_right.is_some() {
+            self.top_right = other.top_right.clone();
+        }
+        if other.bottom_left.is_some() {
+            self.bottom_left = other.bottom_left.clone();
+        }
+        if other.bottom_center.is_some() {
+            self.bottom_center = other.bottom_center.clone();
+        }
+        if other.bottom_right.is_some() {
+            self.bottom_right = other.bottom_right.clone();
+        }
+    }
+
+    pub fn has_margin_boxes(&self) -> bool {
+        [
+            &self.top_left,
+            &self.top_center,
+            &self.top_right,
+            &self.bottom_left,
+            &self.bottom_center,
+            &self.bottom_right,
+        ]
+        .iter()
+        .any(|b| b.as_ref().is_some_and(|m| !m.is_empty()))
     }
 }
 
@@ -3390,7 +3466,98 @@ fn apply_page_rule_for_selector(
 }
 
 fn apply_page_rule(block: &str, page: &mut PageRule, ctx: &StyleContext) {
-    for decl in parse_declarations(block) {
+    // Separate nested `@top-*` / `@bottom-*` margin box blocks from top-level `@page` declarations.
+    let bytes = block.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut top_level_decls = String::with_capacity(block.len());
+
+    while i < len {
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= len {
+            break;
+        }
+        if bytes[i] == b'@' {
+            let name_start = i + 1;
+            let mut j = name_start;
+            while j < len && bytes[j] != b'{' && bytes[j] != b';' {
+                j += 1;
+            }
+            if j >= len {
+                break;
+            }
+            let at_name = block[name_start..j].trim();
+            if bytes[j] == b';' {
+                i = j + 1;
+                continue;
+            }
+            let (inner, next_i) = read_balanced_braces(block, j);
+            i = next_i;
+            let parsed_box = parse_page_margin_box(inner, ctx);
+            if at_name.eq_ignore_ascii_case("top-left") {
+                page.top_left = Some(parsed_box);
+            } else if at_name.eq_ignore_ascii_case("top-center") {
+                page.top_center = Some(parsed_box);
+            } else if at_name.eq_ignore_ascii_case("top-right") {
+                page.top_right = Some(parsed_box);
+            } else if at_name.eq_ignore_ascii_case("bottom-left") {
+                page.bottom_left = Some(parsed_box);
+            } else if at_name.eq_ignore_ascii_case("bottom-center") {
+                page.bottom_center = Some(parsed_box);
+            } else if at_name.eq_ignore_ascii_case("bottom-right") {
+                page.bottom_right = Some(parsed_box);
+            }
+            continue;
+        }
+        // Scan one declaration up to `;` (respecting quotes/parens) or next `@` after `;`
+        let start = i;
+        let mut quote: Option<u8> = None;
+        let mut paren_depth: i32 = 0;
+        while i < len {
+            let b = bytes[i];
+            if b == b'\\' && i + 1 < len {
+                i += 1 + char_len_at(block, i + 1);
+                continue;
+            }
+            if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                }
+                i += 1;
+                continue;
+            }
+            match b {
+                b'"' | b'\'' => {
+                    quote = Some(b);
+                    i += 1;
+                }
+                b'(' => {
+                    paren_depth += 1;
+                    i += 1;
+                }
+                b')' => {
+                    paren_depth = (paren_depth - 1).max(0);
+                    i += 1;
+                }
+                b';' if paren_depth == 0 => {
+                    i += 1;
+                    break;
+                }
+                b'@' if paren_depth == 0 => {
+                    break;
+                }
+                _ => i += 1,
+            }
+        }
+        top_level_decls.push_str(&block[start..i]);
+        if !top_level_decls.ends_with(';') {
+            top_level_decls.push(';');
+        }
+    }
+
+    for decl in parse_declarations(&top_level_decls) {
         let val = decl.value.trim();
         match decl.name.as_str() {
             "size" => {
@@ -3492,6 +3659,125 @@ fn apply_page_rule(block: &str, page: &mut PageRule, ctx: &StyleContext) {
             _ => {}
         }
     }
+}
+
+fn parse_page_margin_box(block: &str, ctx: &StyleContext) -> PageMarginBox {
+    let mut mbox = PageMarginBox::default();
+    for decl in parse_declarations(block) {
+        let val = decl.value.trim();
+        match decl.name.as_str() {
+            "content" => {
+                mbox.content = parse_margin_box_content(val);
+            }
+            "font-size" => {
+                mbox.font_size = parse_length_px(
+                    val,
+                    DEFAULT_ROOT_FONT_SIZE,
+                    DEFAULT_ROOT_FONT_SIZE,
+                    ctx.viewport_width_px,
+                    ctx.viewport_height_px,
+                );
+            }
+            "color" => {
+                mbox.color = parse_color(val, Color::BLACK);
+            }
+            "font-family" => {
+                let fams: Vec<String> = val
+                    .split(',')
+                    .map(|s| s.trim().trim_matches(|c| c == '"' || c == '\'').to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !fams.is_empty() {
+                    mbox.font_family = Some(fams);
+                }
+            }
+            "font-weight" => {
+                mbox.font_weight = parse_font_weight(val, 400);
+            }
+            "font-style" => {
+                let low = val.to_ascii_lowercase();
+                if low == "italic" || low == "oblique" {
+                    mbox.font_style_italic = Some(true);
+                } else if low == "normal" {
+                    mbox.font_style_italic = Some(false);
+                }
+            }
+            _ => {}
+        }
+    }
+    mbox
+}
+
+fn parse_margin_box_content(val: &str) -> Vec<MarginContentPart> {
+    let trimmed = val.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("none")
+        || trimmed.eq_ignore_ascii_case("normal")
+    {
+        return Vec::new();
+    }
+    let bytes = trimmed.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut parts = Vec::new();
+
+    while i < len {
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= len {
+            break;
+        }
+        if bytes[i] == b'"' || bytes[i] == b'\'' {
+            let q = bytes[i];
+            i += 1;
+            let mut s = String::new();
+            while i < len && bytes[i] != q {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    i += 1;
+                    let ch = trimmed[i..].chars().next().unwrap_or('\0');
+                    s.push(ch);
+                    i += ch.len_utf8();
+                } else {
+                    let ch = trimmed[i..].chars().next().unwrap_or('\0');
+                    s.push(ch);
+                    i += ch.len_utf8();
+                }
+            }
+            if i < len && bytes[i] == q {
+                i += 1;
+            }
+            if !s.is_empty() {
+                parts.push(MarginContentPart::Literal(s));
+            }
+        } else {
+            // Look for `counter(page)` or `counter(pages)`
+            let start = i;
+            while i < len && !bytes[i].is_ascii_whitespace() && bytes[i] != b'"' && bytes[i] != b'\'' {
+                if bytes[i] == b'(' {
+                    while i < len && bytes[i] != b')' {
+                        i += 1;
+                    }
+                    if i < len {
+                        i += 1;
+                    }
+                    break;
+                }
+                i += 1;
+            }
+            let tok = trimmed[start..i].trim();
+            if tok.len() > 8 && tok[..8].eq_ignore_ascii_case("counter(") && tok.ends_with(')') {
+                let inner = tok[8..tok.len() - 1].trim();
+                let cname = inner.split(',').next().unwrap_or("").trim();
+                if cname.eq_ignore_ascii_case("page") {
+                    parts.push(MarginContentPart::PageNumber);
+                } else if cname.eq_ignore_ascii_case("pages") {
+                    parts.push(MarginContentPart::TotalPages);
+                }
+            }
+        }
+    }
+    parts
 }
 
 fn named_paper_size_px(name: &str) -> Option<(f32, f32)> {
@@ -9607,5 +9893,36 @@ mod tests {
         let para = elems[4];
         assert_eq!(para.style.orphans, 3);
         assert_eq!(para.style.widows, 4);
+    }
+
+    #[test]
+    fn parses_page_margin_boxes_with_counters_and_first_override() {
+        let html = r#"<style>
+            @page {
+                size: A4;
+                margin: 20mm 15mm;
+                @top-left { content: "Confidential"; font-size: 9pt; color: #555; }
+                @bottom-right { content: "Page " counter(page) " / " counter(pages); font-weight: bold; }
+            }
+            @page :first {
+                @top-left { content: none; }
+            }
+        </style><p>Body</p>"#;
+        let doc = parse_html(html);
+        let out = compute_styles(&doc.body, &doc.styles, &default_ctx("print"));
+
+        let p2 = out.page_rules.resolved_for_page(1);
+        assert!(p2.has_margin_boxes());
+        let tl = p2.top_left.as_ref().expect("@top-left parsed");
+        assert_eq!(tl.eval_text(2, 5), "Confidential");
+        assert!((tl.font_size.unwrap() - 12.0).abs() < 0.1);
+        let br = p2.bottom_right.as_ref().expect("@bottom-right parsed");
+        assert_eq!(br.eval_text(2, 5), "Page 2 / 5");
+        assert_eq!(br.font_weight, Some(700));
+
+        // :first clears @top-left via `content: none`
+        let p1 = out.page_rules.resolved_for_page(0);
+        assert!(p1.top_left.as_ref().unwrap().is_empty());
+        assert_eq!(p1.bottom_right.as_ref().unwrap().eval_text(1, 5), "Page 1 / 5");
     }
 }

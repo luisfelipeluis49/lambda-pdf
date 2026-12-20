@@ -12,7 +12,7 @@ use skia_safe::{
 use crate::css::{
     compute_styles_owned_with_html, BackgroundImage, BackgroundRepeat, BackgroundSize, BorderSide,
     BorderStyle, ComputedStyle, GradientStop, Length, LinearGradient, ObjectFit, Overflow,
-    PageRule, RadialGradient, RadialShape, RadialSize, StyleContext, StyledNode,
+    PageMarginBox, PageRule, RadialGradient, RadialShape, RadialSize, StyleContext, StyledNode,
 };
 use crate::fonts::FontRegistry;
 use crate::html::{parse_html, DomNode, DomNodeKind};
@@ -22,7 +22,10 @@ use crate::layout::{
     ImageCache, LaidOutBox, StructureEntry,
 };
 use crate::paginate::{compute_page_slices_with_heights, parse_page_ranges};
-use crate::request::RenderRequest;
+use crate::pdf_post::{
+    post_process_pdf, FormPlacement, FormXObjectSpec, PostProcessOptions, StructAttrPatch,
+};
+use crate::request::{PdfALevel, RenderRequest};
 
 const CSS_TO_PDF_SCALE: f32 = 72.0 / 96.0; // 0.75
 
@@ -42,6 +45,19 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
             "Invalid scale {}: must be between 0.1 and 2.0",
             req.scale
         ));
+    }
+    let pdfa_level = req
+        .metadata
+        .as_ref()
+        .and_then(|m| m.pdfa)
+        .unwrap_or(PdfALevel::None);
+    let pdfua = req
+        .metadata
+        .as_ref()
+        .and_then(|m| m.pdfua)
+        .unwrap_or(false);
+    if pdfa_level.is_enabled() && req.encryption.is_some() {
+        return Err("PDF/A conformance forbids PDF encryption (/Encrypt).".to_string());
     }
 
     // 1. Parse HTML DOM, title, lang, and embedded <style> sheets.
@@ -95,7 +111,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
     }
     fonts.register_payloads(&req.custom_fonts);
 
-    let want_structure = req.tagged || req.outline;
+    let want_structure = req.tagged || req.outline || pdfua;
     let mut image_cache = ImageCache::new();
 
     // 5. Compute full document layout via Taffy + Inline IFC + Table engine.
@@ -137,12 +153,17 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
 
     // 7. Build Skia PDF metadata (including Tagged PDF structure tree & Document Outline).
     let mut metadata = pdf::Metadata::default();
-    let effective_title = req
+    let raw_title = req
         .metadata
         .as_ref()
         .and_then(|m| m.title.as_deref())
         .filter(|s| !s.is_empty())
         .unwrap_or(&parsed.title);
+    let effective_title = if raw_title.is_empty() && pdfua {
+        "Untitled Document"
+    } else {
+        raw_title
+    };
     if !effective_title.is_empty() {
         metadata.title = effective_title.to_string();
     }
@@ -159,6 +180,8 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
     }
     if !parsed.lang.is_empty() {
         metadata.lang = parsed.lang.clone();
+    } else if pdfua {
+        metadata.lang = "en".to_string();
     }
     metadata.creator = req
         .metadata
@@ -167,7 +190,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         .filter(|s| !s.is_empty())
         .unwrap_or("@pdfs/lambda-pdf")
         .to_string();
-    metadata.pdf_a = req.metadata.as_ref().and_then(|m| m.pdfa).unwrap_or(false);
+    metadata.pdf_a = pdfa_level.is_enabled();
     metadata.raster_dpi = Some(150.0);
     if let Some(q) = req.image_quality {
         metadata.encoding_quality = Some(q.clamp(1, 101));
@@ -178,8 +201,22 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         pdf::CompressionLevel::LowButFast
     };
 
+    let mut struct_attr_patches: Vec<StructAttrPatch> = Vec::new();
     if want_structure {
-        let root_struct = build_skia_structure_tree(&layout_out.structure_root);
+        let mut figure_bboxes: HashMap<i32, [f32; 4]> = HashMap::new();
+        collect_figure_bboxes(
+            &layout_out.root,
+            margin_left,
+            margin_top,
+            req.scale,
+            page_h_px,
+            &mut figure_bboxes,
+        );
+        if !figure_bboxes.is_empty() {
+            apply_figure_bboxes(&mut layout_out.structure_root, &figure_bboxes);
+        }
+        let root_struct =
+            build_skia_structure_tree(&layout_out.structure_root, &mut struct_attr_patches);
         metadata.structure_element_tree_root = Some(root_struct);
     }
     if req.outline {
@@ -363,16 +400,89 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
     let mut buffer: Vec<u8> = Vec::with_capacity(cap);
     let mut document = pdf::new_document(&mut buffer, Some(&metadata));
 
+    // Track true shared `/Subtype /Form` XObject specs for multi-page deduplication.
+    let mut form_xobjects: Vec<FormXObjectSpec> = Vec::new();
+    let fixed_form_idx: Option<usize> = if let Some(ref pic) = fixed_picture {
+        let w_pt = content_w_px * CSS_TO_PDF_SCALE;
+        let h_pt = content_h_px * CSS_TO_PDF_SCALE;
+        let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, req.scale);
+        let idx = form_xobjects.len();
+        form_xobjects.push(FormXObjectSpec {
+            sub_pdf,
+            width_pt: w_pt,
+            height_pt: h_pt,
+            placements: Vec::new(),
+            is_artifact: want_structure,
+        });
+        Some(idx)
+    } else {
+        None
+    };
+
+    let static_header_form_idx: Option<(usize, f32)> =
+        if let Some(PreparedMarginTemplate::StaticPicture(ref pic)) = prepared_header {
+            let w_pt = page_w_px * CSS_TO_PDF_SCALE;
+            let h_pt = header_band_h * CSS_TO_PDF_SCALE;
+            let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, 1.0);
+            let idx = form_xobjects.len();
+            form_xobjects.push(FormXObjectSpec {
+                sub_pdf,
+                width_pt: w_pt,
+                height_pt: h_pt,
+                placements: Vec::new(),
+                is_artifact: want_structure,
+            });
+            Some((idx, h_pt))
+        } else {
+            None
+        };
+
+    let static_footer_form_idx: Option<usize> =
+        if let Some(PreparedMarginTemplate::StaticPicture(ref pic)) = prepared_footer {
+            let w_pt = page_w_px * CSS_TO_PDF_SCALE;
+            let h_pt = footer_band_h * CSS_TO_PDF_SCALE;
+            let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, 1.0);
+            let idx = form_xobjects.len();
+            form_xobjects.push(FormXObjectSpec {
+                sub_pdf,
+                width_pt: w_pt,
+                height_pt: h_pt,
+                placements: Vec::new(),
+                is_artifact: want_structure,
+            });
+            Some(idx)
+        } else {
+            None
+        };
+
+    let mut thead_form_indices: HashMap<usize, (usize, f32, f32)> = HashMap::new();
+    for (&table_id, (thead_x, pic)) in &thead_pictures {
+        if let Some(&thead_box) = thead_map.get(&table_id) {
+            let w_pt = (thead_box.width.max(1.0) * req.scale) * CSS_TO_PDF_SCALE;
+            let h_pt = (thead_box.height.max(1.0) * req.scale) * CSS_TO_PDF_SCALE;
+            let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, req.scale);
+            let idx = form_xobjects.len();
+            form_xobjects.push(FormXObjectSpec {
+                sub_pdf,
+                width_pt: w_pt,
+                height_pt: h_pt,
+                placements: Vec::new(),
+                is_artifact: want_structure,
+            });
+            thead_form_indices.insert(table_id, (idx, *thead_x, h_pt));
+        }
+    }
+
     // Resolve effective `<body>` / page background if `printBackground` is enabled.
     let body_bg = layout_out.root.style.background_color;
     let mut is_first_emitted_page = true;
     let has_page_specific = styled.page_rules.has_page_specific_rules();
 
-    for page_idx in selected_indices {
+    for (emitted_page_idx, page_idx) in selected_indices.into_iter().enumerate() {
         let slice = &slices[page_idx];
+        let resolved_pr = styled.page_rules.resolved_for_page(page_idx);
         let (pw_px, ph_px, p_mt, p_mr, p_mb, p_ml) = if has_page_specific {
-            let pr = styled.page_rules.resolved_for_page(page_idx);
-            resolve_page_geometry(req, &pr)
+            resolve_page_geometry(req, &resolved_pr)
         } else {
             (
                 page_w_px,
@@ -436,7 +546,14 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
 
         // If this is a table continuation page with a repeatable `<thead>`, render it at top!
         if let Some(rh) = &slice.repeat_header {
-            if let Some((thead_x, pic)) = thead_pictures.get(&rh.table_id) {
+            if let Some(&(form_idx, thead_x, thead_h_pt)) = thead_form_indices.get(&rh.table_id) {
+                form_xobjects[form_idx].placements.push(FormPlacement {
+                    emitted_page_idx,
+                    tx_pt: (p_ml + thead_x * req.scale) * CSS_TO_PDF_SCALE,
+                    ty_pt: page_h_pt - p_mt * CSS_TO_PDF_SCALE - thead_h_pt,
+                });
+                content_y_offset = rh.thead_height;
+            } else if let Some((thead_x, pic)) = thead_pictures.get(&rh.table_id) {
                 canvas.save();
                 canvas.clip_rect(
                     Rect::from_xywh(0.0, 0.0, p_layout_w_px, rh.thead_height),
@@ -574,7 +691,13 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
 
         // Paint `position: fixed` boxes on EVERY paginated page in page coordinates
         // (inside the page clip & scale, unaffected by `-slice.doc_y_start`).
-        if let Some(ref fixed_pic) = fixed_picture {
+        if let Some(form_idx) = fixed_form_idx {
+            form_xobjects[form_idx].placements.push(FormPlacement {
+                emitted_page_idx,
+                tx_pt: p_ml * CSS_TO_PDF_SCALE,
+                ty_pt: page_h_pt - (p_mt + p_content_h_px) * CSS_TO_PDF_SCALE,
+            });
+        } else if let Some(ref fixed_pic) = fixed_picture {
             if want_structure && active_page_node != Some(pdf::node_id::PAGINATION_HEADER_ARTIFACT)
             {
                 pdf::set_node_id(canvas, pdf::node_id::PAGINATION_HEADER_ARTIFACT);
@@ -617,7 +740,13 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
             let p_ftr_h = p_mb.max(24.0);
             let p_ftr_y = (ph_px - p_ftr_h).max(0.0);
 
-            if let Some(ref mut hdr) = prepared_header {
+            if let Some((form_idx, h_pt)) = static_header_form_idx {
+                form_xobjects[form_idx].placements.push(FormPlacement {
+                    emitted_page_idx,
+                    tx_pt: 0.0,
+                    ty_pt: page_h_pt - h_pt,
+                });
+            } else if let Some(ref mut hdr) = prepared_header {
                 if want_structure
                     && active_page_node != Some(pdf::node_id::PAGINATION_HEADER_ARTIFACT)
                 {
@@ -640,7 +769,13 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
                 );
             }
 
-            if let Some(ref mut ftr) = prepared_footer {
+            if let Some(form_idx) = static_footer_form_idx {
+                form_xobjects[form_idx].placements.push(FormPlacement {
+                    emitted_page_idx,
+                    tx_pt: 0.0,
+                    ty_pt: 0.0,
+                });
+            } else if let Some(ref mut ftr) = prepared_footer {
                 if want_structure
                     && active_page_node != Some(pdf::node_id::PAGINATION_FOOTER_ARTIFACT)
                 {
@@ -664,6 +799,25 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
             }
         }
 
+        // Render CSS `@page` margin boxes (`@top-left`, `@bottom-right`, etc.) automatically!
+        if resolved_pr.has_margin_boxes() {
+            paint_css_page_margin_boxes(
+                canvas,
+                &resolved_pr,
+                page_idx + 1,
+                total_pages,
+                pw_px,
+                ph_px,
+                p_mt,
+                p_mr,
+                p_mb,
+                p_ml,
+                &fonts,
+                want_structure,
+                &mut active_page_node,
+            );
+        }
+
         if want_structure && active_page_node != Some(pdf::node_id::NOTHING) {
             pdf::set_node_id(canvas, pdf::node_id::NOTHING);
         }
@@ -672,7 +826,24 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
     let _ = footer_y;
 
     document.close();
-    Ok(buffer)
+
+    // Filter out any Form XObject specs that ended up with 0 placements.
+    form_xobjects.retain(|s| !s.placements.is_empty());
+
+    let post_opts = PostProcessOptions {
+        pdfa: pdfa_level,
+        pdfua,
+        title: effective_title,
+        creator: &metadata.creator,
+        attachments: &req.attachments,
+        encryption: req.encryption.as_ref(),
+        reserve_signature: req.reserve_signature,
+        signature_contents_bytes: req.signature_contents_bytes.unwrap_or(8192),
+        form_xobjects,
+        struct_attr_patches,
+    };
+
+    post_process_pdf(buffer, &post_opts)
 }
 
 fn resolve_page_geometry(
@@ -725,8 +896,26 @@ fn resolve_page_geometry(
     (w, h, mt.max(0.0), mr.max(0.0), mb.max(0.0), ml.max(0.0))
 }
 
-fn build_skia_structure_tree(entry: &StructureEntry) -> pdf::StructureElementNode {
-    let mut node = pdf::StructureElementNode::new(&entry.pdf_type);
+fn build_skia_structure_tree(
+    entry: &StructureEntry,
+    patches: &mut Vec<StructAttrPatch>,
+) -> pdf::StructureElementNode {
+    let has_attrs = entry.col_span.is_some() || entry.row_span.is_some() || entry.bbox.is_some();
+    let type_name = if has_attrs {
+        let idx = patches.len();
+        let marker = format!("{}__A{idx}", entry.pdf_type);
+        patches.push(StructAttrPatch {
+            marker: marker.clone(),
+            real_type: entry.pdf_type.clone(),
+            col_span: entry.col_span,
+            row_span: entry.row_span,
+            bbox: entry.bbox,
+        });
+        marker
+    } else {
+        entry.pdf_type.clone()
+    };
+    let mut node = pdf::StructureElementNode::new(&type_name);
     node.set_node_id(entry.node_id);
     if let Some(alt) = &entry.alt {
         if !alt.is_empty() {
@@ -740,9 +929,175 @@ fn build_skia_structure_tree(entry: &StructureEntry) -> pdf::StructureElementNod
     }
     for child in &entry.children {
         // IMPORTANT: Use `append_child` (never `set_child_vector` which has ownership bugs).
-        node.append_child(build_skia_structure_tree(child));
+        node.append_child(build_skia_structure_tree(child, patches));
     }
     node
+}
+
+fn collect_figure_bboxes(
+    b: &LaidOutBox,
+    margin_left: f32,
+    margin_top: f32,
+    scale: f32,
+    page_h_px: f32,
+    out: &mut HashMap<i32, [f32; 4]>,
+) {
+    if let Some(sid) = b.struct_node_id {
+        if sid > 0 && matches!(b.content, BoxContent::Image(_) | BoxContent::Svg(_)) {
+            let x1 = (margin_left + b.x * scale) * CSS_TO_PDF_SCALE;
+            let x2 = (margin_left + (b.x + b.width) * scale) * CSS_TO_PDF_SCALE;
+            let y_top_px = margin_top + b.y * scale;
+            let y_bot_px = margin_top + (b.y + b.height) * scale;
+            let y1 = ((page_h_px - y_bot_px) * CSS_TO_PDF_SCALE).max(0.0);
+            let y2 = ((page_h_px - y_top_px) * CSS_TO_PDF_SCALE).max(y1);
+            out.insert(sid, [x1, y1, x2, y2]);
+        }
+    }
+    for ch in &b.children {
+        collect_figure_bboxes(ch, margin_left, margin_top, scale, page_h_px, out);
+    }
+}
+
+fn apply_figure_bboxes(entry: &mut StructureEntry, map: &HashMap<i32, [f32; 4]>) {
+    if entry.pdf_type == "Figure" {
+        if let Some(&bb) = map.get(&entry.node_id) {
+            entry.bbox = Some(bb);
+        }
+    }
+    for ch in &mut entry.children {
+        apply_figure_bboxes(ch, map);
+    }
+}
+
+fn picture_to_sub_pdf(pic: &Picture, width_pt: f32, height_pt: f32, scale_css: f32) -> Vec<u8> {
+    let mut sub_buf = Vec::with_capacity(4096);
+    let mut sub_meta = pdf::Metadata::default();
+    sub_meta.compression_level = pdf::CompressionLevel::Default;
+    let mut sub_doc = pdf::new_document(&mut sub_buf, Some(&sub_meta));
+    let mut page = sub_doc.begin_page((width_pt.max(1.0), height_pt.max(1.0)), None);
+    let canvas = page.canvas();
+    canvas.scale((CSS_TO_PDF_SCALE * scale_css, CSS_TO_PDF_SCALE * scale_css));
+    canvas.draw_picture(pic, None, None);
+    sub_doc = page.end_page();
+    sub_doc.close();
+    sub_buf
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_css_page_margin_boxes(
+    canvas: &Canvas,
+    pr: &PageRule,
+    page_num: usize,
+    total_pages: usize,
+    pw_px: f32,
+    ph_px: f32,
+    p_mt: f32,
+    p_mr: f32,
+    p_mb: f32,
+    p_ml: f32,
+    fonts: &FontRegistry,
+    want_structure: bool,
+    active_page_node: &mut Option<i32>,
+) {
+    let left_x = p_ml.max(12.0);
+    let right_x = (pw_px - p_mr.max(12.0)).max(left_x + 1.0);
+    let center_x = (left_x + right_x) * 0.5;
+    let top_band_h = p_mt.max(24.0);
+    let bot_band_h = p_mb.max(24.0);
+    let bot_band_y = (ph_px - bot_band_h).max(0.0);
+
+    let draw_slot = |canvas: &Canvas,
+                     slot: Option<&PageMarginBox>,
+                     align: u8,
+                     band_y: f32,
+                     band_h: f32,
+                     artifact_id: i32,
+                     active_node: &mut Option<i32>| {
+        let Some(mbox) = slot else { return };
+        if mbox.is_empty() {
+            return;
+        }
+        let text = mbox.eval_text(page_num, total_pages);
+        if text.is_empty() {
+            return;
+        }
+        if want_structure && *active_node != Some(artifact_id) {
+            pdf::set_node_id(canvas, artifact_id);
+            *active_node = Some(artifact_id);
+        }
+        let font_size = mbox.font_size.unwrap_or(10.0).max(4.0);
+        let weight = mbox.font_weight.unwrap_or(400);
+        let italic = mbox.font_style_italic.unwrap_or(false);
+        let default_fams = [String::from("sans-serif")];
+        let fams = mbox.font_family.as_deref().unwrap_or(&default_fams);
+        let cached = fonts.resolve_cached(fams, font_size, weight, italic);
+        let tw = cached.measure_str_fast(&text, 0.0, 0.0);
+        let x = match align {
+            0 => left_x,
+            1 => center_x - tw * 0.5,
+            _ => right_x - tw,
+        };
+        let baseline_y = band_y + (band_h + font_size * 0.72) * 0.5;
+        let mut paint = Paint::default();
+        paint.set_anti_alias(true);
+        paint.set_color(mbox.color.unwrap_or(Color::from_rgb(0x33, 0x33, 0x33)));
+        canvas.draw_str(&text, Point::new(x, baseline_y), &cached.font, &paint);
+    };
+
+    draw_slot(
+        canvas,
+        pr.top_left.as_ref(),
+        0,
+        0.0,
+        top_band_h,
+        pdf::node_id::PAGINATION_HEADER_ARTIFACT,
+        active_page_node,
+    );
+    draw_slot(
+        canvas,
+        pr.top_center.as_ref(),
+        1,
+        0.0,
+        top_band_h,
+        pdf::node_id::PAGINATION_HEADER_ARTIFACT,
+        active_page_node,
+    );
+    draw_slot(
+        canvas,
+        pr.top_right.as_ref(),
+        2,
+        0.0,
+        top_band_h,
+        pdf::node_id::PAGINATION_HEADER_ARTIFACT,
+        active_page_node,
+    );
+    draw_slot(
+        canvas,
+        pr.bottom_left.as_ref(),
+        0,
+        bot_band_y,
+        bot_band_h,
+        pdf::node_id::PAGINATION_FOOTER_ARTIFACT,
+        active_page_node,
+    );
+    draw_slot(
+        canvas,
+        pr.bottom_center.as_ref(),
+        1,
+        bot_band_y,
+        bot_band_h,
+        pdf::node_id::PAGINATION_FOOTER_ARTIFACT,
+        active_page_node,
+    );
+    draw_slot(
+        canvas,
+        pr.bottom_right.as_ref(),
+        2,
+        bot_band_y,
+        bot_band_h,
+        pdf::node_id::PAGINATION_FOOTER_ARTIFACT,
+        active_page_node,
+    );
 }
 
 fn collect_table_band_boxes<'a>(
@@ -1039,7 +1394,7 @@ fn paint_box(
                 || (marker_y >= ctx.slice_top - b.style.font_size
                     && marker_y <= ctx.slice_bottom + b.style.font_size)
             {
-                ctx.ensure_node_id(canvas, eff_id);
+                ctx.ensure_node_id(canvas, b.list_marker_struct_id.unwrap_or(eff_id));
                 let cached = ctx.fonts.resolve_cached(
                     &b.style.font_family,
                     b.style.font_size,
@@ -2644,7 +2999,8 @@ mod tests {
                 subject: Some("Q4 Earnings Summary".to_string()),
                 keywords: Some("finance, earnings, q4".to_string()),
                 creator: Some("Acme Billing Engine".to_string()),
-                pdfa: Some(false),
+                pdfa: Some(PdfALevel::None),
+                pdfua: None,
             }),
             ..RenderRequest::default()
         };
@@ -2680,7 +3036,7 @@ mod tests {
             metadata: Some(PdfMetadataInput {
                 title: Some("Archival Invoice".to_string()),
                 author: Some("Archive Bot".to_string()),
-                pdfa: Some(true),
+                pdfa: Some(PdfALevel::PdfA2b),
                 ..PdfMetadataInput::default()
             }),
             ..RenderRequest::default()
@@ -2820,5 +3176,72 @@ mod tests {
         assert!(!raw.contains("javascript:alert"), "javascript: URI must be stripped");
         assert!(!raw.contains("file:///etc/passwd"), "file: URI must be stripped");
         assert!(!raw.contains("vbscript:evil"), "vbscript: URI must be stripped");
+    }
+
+    #[test]
+    fn pdfua_accessibility_tags_and_true_form_xobject_dedup() {
+        // 1. PDF/UA-1 test
+        let ua_req = RenderRequest {
+            html: r#"<html lang="en"><body>
+                <h1>Accessible Report</h1>
+                <p lang="fr">Bonjour le monde</p>
+                <ul><li>First item</li><li>Second item</li></ul>
+                <table>
+                    <tr><th colspan="2">Summary</th></tr>
+                    <tr><td rowspan="2">A</td><td>B</td></tr>
+                    <tr><td>C</td></tr>
+                </table>
+                <svg width="40" height="40" viewBox="0 0 40 40"><title>Red Box</title><rect width="40" height="40" fill="red"/></svg>
+                <img alt="" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10'/></svg>"/>
+                <hr/>
+            </body></html>"#
+                .to_string(),
+            metadata: Some(PdfMetadataInput {
+                pdfua: Some(true),
+                ..Default::default()
+            }),
+            ..RenderRequest::default()
+        };
+        let ua_bytes = render_document(&ua_req).expect("PDF/UA render should succeed");
+        let ua_raw = String::from_utf8_lossy(&ua_bytes);
+        assert!(ua_raw.contains("pdfuaid:part>1<"), "missing pdfuaid:part");
+        assert!(ua_raw.contains("/DisplayDocTitle true"), "missing DisplayDocTitle");
+        assert!(ua_raw.contains("/Tabs /S"), "missing /Tabs /S");
+        assert!(ua_raw.contains("/S /Lbl"), "missing /Lbl list label");
+        assert!(ua_raw.contains("/S /LBody"), "missing /LBody list body");
+        assert!(
+            ua_raw.contains("/ColSpan 2"),
+            "missing /ColSpan 2; StructElem objects:\n{}",
+            ua_raw
+                .split("endobj")
+                .filter(|s| s.contains("/StructElem"))
+                .collect::<Vec<_>>()
+                .join("\n---")
+        );
+        assert!(ua_raw.contains("/RowSpan 2"), "missing /RowSpan 2");
+        assert!(ua_raw.contains("/BBox ["), "missing Figure /BBox");
+        assert!(ua_raw.contains("/Lang (fr)"), "missing per-element /Lang (fr)");
+        assert!(ua_raw.contains("/Alt (Red Box)"), "missing SVG <title> /Alt fallback");
+
+        // 2. Multi-page static header + position:fixed emits genuine /Subtype /Form XObjects
+        let mut rows = String::new();
+        for i in 1..=60 {
+            rows.push_str(&format!("<p style=\"height:40px;\">Line {i}</p>"));
+        }
+        let form_req = RenderRequest {
+            html: format!(
+                "<html><body><div style=\"position:fixed;top:0;right:0;font-size:10px;\">WATERMARK</div>{rows}</body></html>"
+            ),
+            display_header_footer: true,
+            header_template: "<div style=\"font-size:9px;\">SHARED FORM HEADER</div>".to_string(),
+            footer_template: "<div style=\"font-size:9px;\">Page <span class=\"pageNumber\"></span></div>".to_string(),
+            margin_top_px: 48.0,
+            margin_bottom_px: 48.0,
+            ..RenderRequest::default()
+        };
+        let form_bytes = render_document(&form_req).expect("multi-page form render should succeed");
+        let form_raw = String::from_utf8_lossy(&form_bytes);
+        assert!(form_raw.contains("/Subtype /Form"), "expected genuine /Subtype /Form XObject");
+        assert!(form_raw.contains("/Fm0 "), "expected /Fm0 Form XObject reference");
     }
 }

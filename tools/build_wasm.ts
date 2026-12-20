@@ -246,6 +246,32 @@ async function main(): Promise<void> {
   const emJsPath = `${targetDir}/lambda_pdf_wasm.js`;
   const emWasmPath = `${targetDir}/lambda_pdf_wasm.wasm`;
 
+  if (!debug && lite) {
+    const wasmOptBin = env.EMSDK
+      ? `${env.EMSDK}/upstream/bin/wasm-opt`
+      : "wasm-opt";
+    try {
+      await Deno.stat(wasmOptBin);
+      await runCmd(
+        [
+          wasmOptBin,
+          "-Os",
+          "--enable-simd",
+          "--enable-bulk-memory",
+          "--enable-nontrapping-float-to-int",
+          "--enable-exception-handling",
+          "--one-caller-inline-max-function-size=1200",
+          emWasmPath,
+          "-o",
+          emWasmPath,
+        ],
+        env,
+      );
+    } catch {
+      // wasm-opt optional if not installed
+    }
+  }
+
   const wasmBytes = await Deno.readFile(emWasmPath);
 
   const codeStats = inspectWasmCodeSection(wasmBytes);

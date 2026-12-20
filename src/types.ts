@@ -168,7 +168,7 @@ export interface AssetSecurityOptions {
 export type NetworkPolicy = AssetSecurityOptions;
 
 /**
- * Extended PDF document metadata and PDF/A conformance options.
+ * Extended PDF document metadata and PDF/A / PDF/UA conformance options.
  */
 export interface PDFMetadata {
   /** Document title (overrides HTML `<title>` when specified). */
@@ -182,13 +182,93 @@ export interface PDFMetadata {
   /** Creator application name (defaults to `"@pdfs/lambda-pdf"`). */
   creator?: string;
   /**
-   * When `true`, enables PDF/A-2b compliant metadata, XMP packet, document
-   * UUID, and sRGB output intent in Skia's PDF backend.
+   * Enables PDF/A archival conformance (`true` or `"2b"` for PDF/A-2b; `"3b"`
+   * for PDF/A-3b with embedded file associated-file extension schemas such as
+   * Factur-X / ZUGFeRD).
    *
    * @defaultValue `false`
    */
-  pdfa?: boolean;
+  pdfa?: boolean | "2b" | "3b";
+  /**
+   * When `true`, enables PDF/UA-1 accessibility conformance (`pdfuaid:part = 1`
+   * XMP identifier, `/ViewerPreferences << /DisplayDocTitle true >>`, `/Tabs /S`
+   * on every page, tagged structure tree, and guaranteed non-empty `dc:title`).
+   *
+   * @defaultValue `false`
+   */
+  pdfua?: boolean;
 }
+
+/**
+ * Associated file relationship (`/AFRelationship`) for PDF/A-3 embedded files.
+ */
+export type PDFAttachmentRelationship =
+  | "Data"
+  | "Alternative"
+  | "Source"
+  | "Supplement"
+  | "Unspecified";
+
+/**
+ * File attachment to embed inside the PDF (`/EmbeddedFiles` + `/AF`), e.g.
+ * Factur-X / ZUGFeRD XML invoices for PDF/A-3b hybrid documents.
+ */
+export interface PDFAttachment {
+  /** Filename embedded in the PDF (e.g. `"factur-x.xml"`). */
+  name: string;
+  /** Raw bytes or UTF-8 text string to embed. */
+  data: Uint8Array | string;
+  /** MIME type (e.g. `"text/xml"`). Defaults to `"application/octet-stream"`. */
+  mimeType?: string;
+  /** Optional human-readable description stored in `/Desc`. */
+  description?: string;
+  /** PDF/A-3 `/AFRelationship` value. Defaults to `"Alternative"`. */
+  relationship?: PDFAttachmentRelationship;
+}
+
+/**
+ * Usage permissions enforced when opening an encrypted PDF with the user password.
+ */
+export interface PDFEncryptionPermissions {
+  /**
+   * Printing permission (`false` = disabled, `"lowResolution"` = degraded,
+   * `true` or `"highResolution"` = full quality).
+   *
+   * @defaultValue `"highResolution"`
+   */
+  printing?: boolean | "lowResolution" | "highResolution";
+  /** Allow modifying document contents. @defaultValue `false` */
+  modifying?: boolean;
+  /** Allow copying text and graphics. @defaultValue `false` */
+  copying?: boolean;
+  /** Allow adding or modifying annotations and form fields. @defaultValue `false` */
+  annotating?: boolean;
+}
+
+/**
+ * PDF 2.0 AES-256 (R=6) document encryption options.
+ *
+ * Cannot be combined with `metadata.pdfa` (PDF/A forbids `/Encrypt`).
+ */
+export interface PDFEncryptionOptions {
+  /** Password required to open and view the PDF. */
+  userPassword?: string;
+  /** Owner password granting full permissions (defaults to `userPassword`). */
+  ownerPassword?: string;
+  /** Document usage permissions for user-password sessions. */
+  permissions?: PDFEncryptionPermissions;
+}
+
+/**
+ * External PAdES (`/SubFilter /ETSI.CAdES.detached`) signing callback.
+ *
+ * Receives the 32-byte SHA-256 digest computed over the exact PDF `/ByteRange`
+ * slices and returns DER-encoded CMS/PKCS#7 detached signature bytes to embed
+ * into `/Contents`.
+ */
+export type PDFSignCallback = (
+  digestSha256: Uint8Array,
+) => Uint8Array | Promise<Uint8Array>;
 
 /**
  * Valid options to configure PDF generation via `Page.pdf()`.
@@ -357,6 +437,26 @@ export interface PDFOptions {
    * during PDF rendering.
    */
   security?: AssetSecurityOptions;
+
+  /**
+   * Optional file attachments to embed in the PDF (`/EmbeddedFiles` + `/AF`),
+   * such as `factur-x.xml` / ZUGFeRD XML invoices in PDF/A-3b documents.
+   */
+  attachments?: PDFAttachment[];
+
+  /**
+   * Optional PDF 2.0 AES-256 (R=6) document encryption configuration.
+   *
+   * Throws a `RangeError` if combined with `metadata.pdfa`.
+   */
+  encryption?: PDFEncryptionOptions;
+
+  /**
+   * Optional external PAdES (`/ByteRange`) signing hook. Receives the 32-byte
+   * SHA-256 digest of the PDF byte ranges and embeds the returned CMS/PKCS#7
+   * signature bytes into `/Contents` without shifting byte offsets.
+   */
+  sign?: PDFSignCallback;
 }
 
 /**
@@ -616,6 +716,42 @@ export interface NormalizedCustomFont {
 }
 
 /**
+ * Serialized file attachment passed across the Wasm ABI.
+ */
+export interface NormalizedPDFAttachment {
+  /** Embedded filename. */
+  name: string;
+  /** Base64-encoded file bytes. */
+  base64: string;
+  /** MIME type string. */
+  mimeType: string;
+  /** Optional description string. */
+  description?: string;
+  /** Associated file relationship (`/AFRelationship`). */
+  relationship: PDFAttachmentRelationship;
+}
+
+/**
+ * Serialized AES-256 R=6 encryption configuration passed across the Wasm ABI.
+ */
+export interface NormalizedPDFEncryption {
+  /** User password. */
+  userPassword: string;
+  /** Owner password. */
+  ownerPassword: string;
+  /** Printing permission level. */
+  printing: "none" | "low" | "high";
+  /** Allow modifying document contents. */
+  modifying: boolean;
+  /** Allow copying text/graphics. */
+  copying: boolean;
+  /** Allow annotations/forms. */
+  annotating: boolean;
+  /** Optional 64-byte CSPRNG seed encoded as hex. */
+  randomSeedHex?: string;
+}
+
+/**
  * Internal JSON-serializable render request payload passed across the Wasm ABI.
  */
 export interface NormalizedRenderRequest {
@@ -681,4 +817,12 @@ export interface NormalizedRenderRequest {
   imageQuality?: number;
   /** Optional maximum image DPI for downsampling oversized raster photos. */
   maxImageDpi?: number;
+  /** Optional embedded file attachments (`/EmbeddedFiles` + `/AF`). */
+  attachments?: NormalizedPDFAttachment[];
+  /** Optional PDF 2.0 AES-256 R=6 encryption parameters. */
+  encryption?: NormalizedPDFEncryption;
+  /** Reserve a PAdES `/ByteRange` signature placeholder for external signing. */
+  reserveSignature?: boolean;
+  /** Size in bytes to reserve inside `/Contents <...>` (default 8192). */
+  signatureContentsBytes?: number;
 }

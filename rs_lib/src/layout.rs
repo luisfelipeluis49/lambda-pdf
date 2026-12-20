@@ -81,6 +81,9 @@ pub struct StructureEntry {
     pub pdf_type: String,
     pub alt: Option<String>,
     pub lang: Option<String>,
+    pub col_span: Option<i32>,
+    pub row_span: Option<i32>,
+    pub bbox: Option<[f32; 4]>,
     pub children: Vec<StructureEntry>,
 }
 
@@ -100,6 +103,7 @@ pub struct LaidOutBox {
     pub href: Option<String>,
     pub struct_node_id: Option<i32>,
     pub list_marker: Option<String>,
+    pub list_marker_struct_id: Option<i32>,
     pub content: BoxContent,
     pub background_media: Option<DecodedMedia>,
     pub children: Vec<LaidOutBox>,
@@ -507,6 +511,9 @@ pub fn compute_layout_with_cache(
         } else {
             Some(doc_lang.to_string())
         },
+        col_span: None,
+        row_span: None,
+        bbox: None,
         children: structure_children,
     };
     if want_structure && structure_root.node_id == 0 {
@@ -707,6 +714,7 @@ impl<'a> StyledRef<'a> {
                 href: None,
                 struct_node_id: None,
                 list_marker: None,
+                list_marker_struct_id: None,
                 content: BoxContent::Container,
                 background_media: None,
                 children: Vec::new(),
@@ -727,12 +735,14 @@ enum TaffyNodePayload<'a> {
         styled: StyledRef<'a>,
         struct_id: Option<i32>,
         list_marker: Option<String>,
+        list_marker_struct_id: Option<i32>,
     },
     InlineLeaf {
         styled: StyledRef<'a>,
         prepared: PreparedInline,
         struct_id: Option<i32>,
         list_marker: Option<String>,
+        list_marker_struct_id: Option<i32>,
     },
     ImageLeaf {
         styled: StyledRef<'a>,
@@ -790,6 +800,58 @@ fn extract_heading_title(sn: &StyledNode) -> Option<String> {
         None
     } else {
         Some(text)
+    }
+}
+
+fn extract_elem_lang(sn: &StyledNode) -> Option<String> {
+    match &sn.node.kind {
+        DomNodeKind::Element(el) => el
+            .attr("lang")
+            .or_else(|| el.attr("xml:lang"))
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string()),
+        _ => None,
+    }
+}
+
+fn is_decorative_element(sn: &StyledNode) -> bool {
+    match &sn.node.kind {
+        DomNodeKind::Element(el) => {
+            if let Some(ah) = el.attr("aria-hidden") {
+                if ah.trim().eq_ignore_ascii_case("true") {
+                    return true;
+                }
+            }
+            if let Some(role) = el.attr("role") {
+                let r = role.trim();
+                if r.eq_ignore_ascii_case("presentation") || r.eq_ignore_ascii_case("none") {
+                    return true;
+                }
+            }
+            if el.tag == "img" {
+                if let Some(alt) = el.attr("alt") {
+                    if alt.is_empty() {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn extract_svg_title(svg_xml: &str) -> Option<String> {
+    let lower = svg_xml.to_ascii_lowercase();
+    let start_tag = lower.find("<title")?;
+    let after_tag = lower[start_tag..].find('>')? + start_tag + 1;
+    let end_tag = lower[after_tag..].find("</title>")? + after_tag;
+    let raw = svg_xml[after_tag..end_tag].trim();
+    if raw.is_empty() {
+        None
+    } else {
+        Some(raw.to_string())
     }
 }
 
@@ -960,18 +1022,23 @@ fn collect_inline_fragment(
             };
             let anchor = el.id.as_deref().or(inherited_anchor);
             let mut my_struct_id = inherited_struct_id;
-            if engine.want_structure && (el.tag == "a" || el.tag == "code") {
-                if let Some(pdf_type) = map_pdf_struct_type(&el.tag) {
-                    let id = engine.alloc_struct_id();
-                    struct_children.push(StructureEntry {
-                        node_id: id,
-                        pdf_type: pdf_type.to_string(),
-                        alt: None,
-                        lang: None,
-                        children: Vec::new(),
-                    });
-                    my_struct_id = Some(id);
-                }
+            let inline_lang = extract_elem_lang(sn);
+            if engine.want_structure
+                && (el.tag == "a" || el.tag == "code" || (el.tag == "span" && inline_lang.is_some()))
+            {
+                let pdf_type = map_pdf_struct_type(&el.tag).unwrap_or("Span");
+                let id = engine.alloc_struct_id();
+                struct_children.push(StructureEntry {
+                    node_id: id,
+                    pdf_type: pdf_type.to_string(),
+                    alt: None,
+                    lang: inline_lang,
+                    col_span: None,
+                    row_span: None,
+                    bbox: None,
+                    children: Vec::new(),
+                });
+                my_struct_id = Some(id);
             }
             let inline_bg = sn.style.background_color;
             let inline_pad = EdgeSizes {
@@ -1704,11 +1771,24 @@ fn build_taffy_tree<'a>(
 
     // Semantic PDF structure node.
     let mut my_struct_children: Vec<StructureEntry> = Vec::new();
-    let my_struct_id = if engine.want_structure && !is_root {
+    let elem_lang = extract_elem_lang(sn);
+    let is_decorative = is_decorative_element(sn);
+    let my_struct_id = if engine.want_structure && !is_root && !is_decorative {
         map_pdf_struct_type(tag).map(|_| engine.alloc_struct_id())
     } else {
         None
     };
+    let (lbl_struct_id, lbody_struct_id) = if tag == "li" && my_struct_id.is_some() {
+        let lbl = if list_marker.is_some() {
+            Some(engine.alloc_struct_id())
+        } else {
+            None
+        };
+        (lbl, Some(engine.alloc_struct_id()))
+    } else {
+        (None, None)
+    };
+    let content_struct_id = lbody_struct_id.or(my_struct_id);
 
     // 1. HTML Table: delegate to dedicated table layout engine!
     if tag == "table" || eff_style.display == Display::Table {
@@ -1745,7 +1825,10 @@ fn build_taffy_tree<'a>(
                 node_id: sid,
                 pdf_type: "Table".to_string(),
                 alt: None,
-                lang: None,
+                lang: elem_lang,
+                col_span: None,
+                row_span: None,
+                bbox: None,
                 children: my_struct_children,
             });
         }
@@ -1800,6 +1883,31 @@ fn build_taffy_tree<'a>(
                 }
             }
         }
+        let pic_decorative = is_decorative || is_decorative_element(target_sn);
+        let pic_struct_id = if engine.want_structure {
+            if pic_decorative {
+                Some(skia_safe::pdf::node_id::OTHER_ARTIFACT)
+            } else {
+                let sid = engine.alloc_struct_id();
+                let alt = match &target_sn.node.kind {
+                    DomNodeKind::Element(el) => el.attr("alt").map(|s| s.to_string()),
+                    _ => None,
+                };
+                struct_out.push(StructureEntry {
+                    node_id: sid,
+                    pdf_type: "Figure".to_string(),
+                    alt,
+                    lang: extract_elem_lang(target_sn).or(elem_lang),
+                    col_span: None,
+                    row_span: None,
+                    bbox: None,
+                    children: Vec::new(),
+                });
+                Some(sid)
+            }
+        } else {
+            None
+        };
         let target_style = &target_sn.style;
         let tstyle =
             computed_to_taffy_style(target_style, is_root, eff_avail_w, engine.page_content_h);
@@ -1809,21 +1917,21 @@ fn build_taffy_tree<'a>(
                 payloads.push(TaffyNodePayload::SvgLeaf {
                     styled: StyledRef::Node(target_sn),
                     svg: Some(svg),
-                    struct_id: my_struct_id,
+                    struct_id: pic_struct_id,
                 });
             }
             Some(DecodedMedia::Raster(decoded)) => {
                 payloads.push(TaffyNodePayload::ImageLeaf {
                     styled: StyledRef::Node(target_sn),
                     decoded: Some(decoded),
-                    struct_id: my_struct_id,
+                    struct_id: pic_struct_id,
                 });
             }
             None => {
                 payloads.push(TaffyNodePayload::ImageLeaf {
                     styled: StyledRef::Node(target_sn),
                     decoded: None,
-                    struct_id: my_struct_id,
+                    struct_id: pic_struct_id,
                 });
             }
         }
@@ -1850,6 +1958,11 @@ fn build_taffy_tree<'a>(
         if media.is_none() && !src.is_empty() {
             media = engine.decode_media(src);
         }
+        let leaf_struct_id = if is_decorative && engine.want_structure {
+            Some(skia_safe::pdf::node_id::OTHER_ARTIFACT)
+        } else {
+            my_struct_id
+        };
         let tstyle =
             computed_to_taffy_style(eff_style, is_root, eff_avail_w, engine.page_content_h);
         let pid = payloads.len();
@@ -1858,21 +1971,21 @@ fn build_taffy_tree<'a>(
                 payloads.push(TaffyNodePayload::SvgLeaf {
                     styled: make_styled_ref(style_override),
                     svg: Some(svg),
-                    struct_id: my_struct_id,
+                    struct_id: leaf_struct_id,
                 });
             }
             Some(DecodedMedia::Raster(decoded)) => {
                 payloads.push(TaffyNodePayload::ImageLeaf {
                     styled: make_styled_ref(style_override),
                     decoded: Some(decoded),
-                    struct_id: my_struct_id,
+                    struct_id: leaf_struct_id,
                 });
             }
             None => {
                 payloads.push(TaffyNodePayload::ImageLeaf {
                     styled: make_styled_ref(style_override),
                     decoded: None,
-                    struct_id: my_struct_id,
+                    struct_id: leaf_struct_id,
                 });
             }
         }
@@ -1881,7 +1994,10 @@ fn build_taffy_tree<'a>(
                 node_id: sid,
                 pdf_type: "Figure".to_string(),
                 alt,
-                lang: None,
+                lang: elem_lang,
+                col_span: None,
+                row_span: None,
+                bbox: None,
                 children: Vec::new(),
             });
         }
@@ -1899,11 +2015,17 @@ fn build_taffy_tree<'a>(
                 DomNodeKind::Element(el) => el
                     .attr("aria-label")
                     .or_else(|| el.attr("title"))
-                    .map(|s| s.to_string()),
+                    .map(|s| s.to_string())
+                    .or_else(|| svg_xml.and_then(extract_svg_title)),
                 _ => None,
             }
         } else {
             None
+        };
+        let leaf_struct_id = if is_decorative && engine.want_structure {
+            Some(skia_safe::pdf::node_id::OTHER_ARTIFACT)
+        } else {
+            my_struct_id
         };
         let parsed_svg = svg_xml.and_then(|xml| engine.decode_svg_xml(xml));
         let tstyle =
@@ -1912,14 +2034,17 @@ fn build_taffy_tree<'a>(
         payloads.push(TaffyNodePayload::SvgLeaf {
             styled: make_styled_ref(style_override),
             svg: parsed_svg,
-            struct_id: my_struct_id,
+            struct_id: leaf_struct_id,
         });
         if let Some(sid) = my_struct_id {
             struct_out.push(StructureEntry {
                 node_id: sid,
                 pdf_type: "Figure".to_string(),
                 alt,
-                lang: None,
+                lang: elem_lang,
+                col_span: None,
+                row_span: None,
+                bbox: None,
                 children: Vec::new(),
             });
         }
@@ -1944,7 +2069,7 @@ fn build_taffy_tree<'a>(
         return finish_node(taffy.new_leaf_with_context(tstyle, pid).ok(), cb_abs);
     }
 
-    // 3. Horizontal rule (`<hr>`)
+    // 3. Horizontal rule (`<hr>`) — layout artifact in tagged/PDF-UA documents.
     if tag == "hr" {
         let mut tstyle =
             computed_to_taffy_style(eff_style, is_root, eff_avail_w, engine.page_content_h);
@@ -1958,7 +2083,11 @@ fn build_taffy_tree<'a>(
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::HrLeaf {
             styled: make_styled_ref(style_override),
-            struct_id: my_struct_id,
+            struct_id: if engine.want_structure {
+                Some(skia_safe::pdf::node_id::LAYOUT_ARTIFACT)
+            } else {
+                None
+            },
         });
         return finish_node(taffy.new_leaf_with_context(tstyle, pid).ok(), cb_abs);
     }
@@ -1970,7 +2099,7 @@ fn build_taffy_tree<'a>(
             sn,
             None,
             None,
-            my_struct_id,
+            content_struct_id,
             &mut frags,
             engine,
             &mut my_struct_children,
@@ -1985,8 +2114,9 @@ fn build_taffy_tree<'a>(
         payloads.push(TaffyNodePayload::InlineLeaf {
             styled: make_styled_ref(style_override),
             prepared,
-            struct_id: my_struct_id,
+            struct_id: content_struct_id,
             list_marker: None,
+            list_marker_struct_id: None,
         });
         return finish_node(taffy.new_leaf_with_context(tstyle, pid).ok(), cb_abs);
     }
@@ -2008,7 +2138,7 @@ fn build_taffy_tree<'a>(
             &sn.children,
             my_href,
             my_anchor,
-            my_struct_id,
+            content_struct_id,
             &mut frags,
             engine,
             &mut my_struct_children,
@@ -2020,8 +2150,9 @@ fn build_taffy_tree<'a>(
         payloads.push(TaffyNodePayload::InlineLeaf {
             styled: make_styled_ref(style_override),
             prepared,
-            struct_id: my_struct_id,
+            struct_id: content_struct_id,
             list_marker,
+            list_marker_struct_id: lbl_struct_id,
         });
         if let Some(sid) = my_struct_id {
             if let Some(pdf_type) = map_pdf_struct_type(tag) {
@@ -2030,13 +2161,52 @@ fn build_taffy_tree<'a>(
                 } else {
                     None
                 };
-                struct_out.push(StructureEntry {
-                    node_id: sid,
-                    pdf_type: pdf_type.to_string(),
-                    alt,
-                    lang: None,
-                    children: my_struct_children,
-                });
+                if let Some(lbody_id) = lbody_struct_id {
+                    let mut li_children = Vec::new();
+                    if let Some(lbl_id) = lbl_struct_id {
+                        li_children.push(StructureEntry {
+                            node_id: lbl_id,
+                            pdf_type: "Lbl".to_string(),
+                            alt: None,
+                            lang: None,
+                            col_span: None,
+                            row_span: None,
+                            bbox: None,
+                            children: Vec::new(),
+                        });
+                    }
+                    li_children.push(StructureEntry {
+                        node_id: lbody_id,
+                        pdf_type: "LBody".to_string(),
+                        alt: None,
+                        lang: None,
+                        col_span: None,
+                        row_span: None,
+                        bbox: None,
+                        children: my_struct_children,
+                    });
+                    struct_out.push(StructureEntry {
+                        node_id: sid,
+                        pdf_type: "LI".to_string(),
+                        alt,
+                        lang: elem_lang,
+                        col_span: None,
+                        row_span: None,
+                        bbox: None,
+                        children: li_children,
+                    });
+                } else {
+                    struct_out.push(StructureEntry {
+                        node_id: sid,
+                        pdf_type: pdf_type.to_string(),
+                        alt,
+                        lang: elem_lang,
+                        col_span: None,
+                        row_span: None,
+                        bbox: None,
+                        children: my_struct_children,
+                    });
+                }
             }
         }
         return finish_node(taffy.new_leaf_with_context(tstyle, pid).ok(), cb_abs);
@@ -2133,8 +2303,9 @@ fn build_taffy_tree<'a>(
         payloads.push(TaffyNodePayload::InlineLeaf {
             styled: StyledRef::Anon(Arc::new(anon_style)),
             prepared,
-            struct_id: my_struct_id,
+            struct_id: content_struct_id,
             list_marker: None,
+            list_marker_struct_id: None,
         });
         taffy.new_leaf_with_context(tstyle, pid).ok()
     };
@@ -2263,8 +2434,9 @@ fn build_taffy_tree<'a>(
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::Container {
             styled: StyledRef::Anon(Arc::new(row_style)),
-            struct_id: my_struct_id,
+            struct_id: content_struct_id,
             list_marker: None,
+            list_marker_struct_id: None,
         });
         if let Ok(nid) = taffy.new_with_children(tstyle, &row_children) {
             let _ = taffy.set_node_context(nid, Some(pid));
@@ -2351,8 +2523,9 @@ fn build_taffy_tree<'a>(
     let pid = payloads.len();
     payloads.push(TaffyNodePayload::Container {
         styled: make_styled_ref(style_override),
-        struct_id: my_struct_id,
+        struct_id: content_struct_id,
         list_marker,
+        list_marker_struct_id: lbl_struct_id,
     });
 
     if let Some(sid) = my_struct_id {
@@ -2362,13 +2535,52 @@ fn build_taffy_tree<'a>(
             } else {
                 None
             };
-            struct_out.push(StructureEntry {
-                node_id: sid,
-                pdf_type: pdf_type.to_string(),
-                alt,
-                lang: None,
-                children: my_struct_children,
-            });
+            if let Some(lbody_id) = lbody_struct_id {
+                let mut li_children = Vec::new();
+                if let Some(lbl_id) = lbl_struct_id {
+                    li_children.push(StructureEntry {
+                        node_id: lbl_id,
+                        pdf_type: "Lbl".to_string(),
+                        alt: None,
+                        lang: None,
+                        col_span: None,
+                        row_span: None,
+                        bbox: None,
+                        children: Vec::new(),
+                    });
+                }
+                li_children.push(StructureEntry {
+                    node_id: lbody_id,
+                    pdf_type: "LBody".to_string(),
+                    alt: None,
+                    lang: None,
+                    col_span: None,
+                    row_span: None,
+                    bbox: None,
+                    children: my_struct_children,
+                });
+                struct_out.push(StructureEntry {
+                    node_id: sid,
+                    pdf_type: "LI".to_string(),
+                    alt,
+                    lang: elem_lang,
+                    col_span: None,
+                    row_span: None,
+                    bbox: None,
+                    children: li_children,
+                });
+            } else {
+                struct_out.push(StructureEntry {
+                    node_id: sid,
+                    pdf_type: pdf_type.to_string(),
+                    alt,
+                    lang: elem_lang,
+                    col_span: None,
+                    row_span: None,
+                    bbox: None,
+                    children: my_struct_children,
+                });
+            }
         }
     } else {
         struct_out.extend(my_struct_children);
@@ -2414,8 +2626,8 @@ fn measure_taffy_payload(
             };
             let (w, h) = measure_prepared_inline(prepared, max_w, allow_wrap, fonts);
             Size {
-                width: known_dimensions.width.unwrap_or(w),
-                height: known_dimensions.height.unwrap_or(h),
+                width: known_dimensions.width.unwrap_or(w.ceil()),
+                height: known_dimensions.height.unwrap_or(h.ceil()),
             }
         }
         TaffyNodePayload::ImageLeaf { decoded, .. } => {
@@ -2642,6 +2854,7 @@ fn empty_box(sn: &StyledNode, x: f32, y: f32, w: f32, h: f32) -> LaidOutBox {
         },
         struct_node_id: None,
         list_marker: None,
+        list_marker_struct_id: None,
         content: BoxContent::Container,
         background_media: None,
         children: Vec::new(),
@@ -2720,6 +2933,7 @@ fn extract_laid_out_box(
             prepared,
             struct_id,
             list_marker,
+            list_marker_struct_id,
         } => {
             let st = styled.style();
             let mut inline_layout = layout_prepared_inline(
@@ -2808,6 +3022,7 @@ fn extract_laid_out_box(
             b.content_height = content_h;
             b.struct_node_id = *struct_id;
             b.list_marker = list_marker.take();
+            b.list_marker_struct_id = *list_marker_struct_id;
             b.background_media = engine.resolve_background_media(&b.style);
             b.content = BoxContent::InlineText(inline_layout);
             b
@@ -2912,6 +3127,7 @@ fn extract_laid_out_box(
             styled,
             struct_id,
             list_marker,
+            list_marker_struct_id,
         } => {
             let st = styled.style();
             if st.break_before != BreakValue::Auto
@@ -2935,6 +3151,7 @@ fn extract_laid_out_box(
             b.content_height = content_h;
             b.struct_node_id = *struct_id;
             b.list_marker = list_marker.take();
+            b.list_marker_struct_id = *list_marker_struct_id;
             b.background_media = engine.resolve_background_media(&b.style);
 
             let taffy_children = taffy.children(nid).unwrap_or_default();
@@ -3778,7 +3995,10 @@ fn layout_table(
                     node_id: cid,
                     pdf_type: cell_pdf_type.to_string(),
                     alt: None,
-                    lang: None,
+                    lang: extract_elem_lang(cell),
+                    col_span: (pc.colspan > 1).then_some(pc.colspan as i32),
+                    row_span: (pc.rowspan > 1).then_some(pc.rowspan as i32),
+                    bbox: None,
                     children: cell_struct_children,
                 });
             }
@@ -3797,6 +4017,9 @@ fn layout_table(
                 pdf_type: "TR".to_string(),
                 alt: None,
                 lang: None,
+                col_span: None,
+                row_span: None,
+                bbox: None,
                 children: row_struct_children,
             });
         }

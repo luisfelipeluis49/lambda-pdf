@@ -27,8 +27,13 @@ import type {
   GoToOptions,
   MediaFeature,
   NormalizedCustomFont,
+  NormalizedPDFAttachment,
+  NormalizedPDFEncryption,
   NormalizedRenderRequest,
+  PDFAttachment,
+  PDFEncryptionOptions,
   PDFOptions,
+  PDFSignCallback,
   Viewport,
   WaitForOptions,
 } from "./types.ts";
@@ -37,8 +42,146 @@ import { renderPdfWasm } from "./wasm_bridge.ts";
 const DEFAULT_VIEWPORT: Readonly<Viewport> = { width: 800, height: 600 };
 const DEFAULT_TIMEOUT_MS = 30_000;
 const TITLE_TAG_RE = /<title\b[^>]*>([\s\S]*?)<\/title>/i;
+const BYTE_RANGE_RE = /\/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]/;
 
 const textDecoder = new TextDecoder("utf-8", { fatal: false });
+const textEncoder = new TextEncoder();
+const latin1Decoder = new TextDecoder("latin1");
+
+const HEX_CHARS = "0123456789ABCDEF";
+
+function bytesToUpperHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    out += HEX_CHARS[b >> 4] + HEX_CHARS[b & 0x0f];
+  }
+  return out;
+}
+
+function normalizeAttachments(
+  attachments?: PDFAttachment[],
+): NormalizedPDFAttachment[] | undefined {
+  if (!attachments || attachments.length === 0) {
+    return undefined;
+  }
+  return attachments.map((att) => {
+    if (!att.name || att.name.trim() === "") {
+      throw new TypeError("PDFAttachment.name must be a non-empty string.");
+    }
+    const raw = typeof att.data === "string"
+      ? textEncoder.encode(att.data)
+      : att.data;
+    return {
+      name: att.name,
+      base64: bytesToBase64(raw),
+      mimeType: att.mimeType ?? "application/octet-stream",
+      ...(att.description !== undefined
+        ? { description: att.description }
+        : {}),
+      relationship: att.relationship ?? "Alternative",
+    };
+  });
+}
+
+function normalizeEncryption(
+  encryption?: PDFEncryptionOptions,
+): NormalizedPDFEncryption | undefined {
+  if (!encryption) {
+    return undefined;
+  }
+  const perms = encryption.permissions;
+  let printing: "none" | "low" | "high" = "high";
+  if (perms?.printing === false) {
+    printing = "none";
+  } else if (perms?.printing === "lowResolution") {
+    printing = "low";
+  } else if (
+    perms?.printing === true || perms?.printing === "highResolution"
+  ) {
+    printing = "high";
+  }
+  let randomSeedHex: string | undefined;
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    const seed = new Uint8Array(64);
+    globalThis.crypto.getRandomValues(seed);
+    randomSeedHex = bytesToUpperHex(seed);
+  }
+  return {
+    userPassword: encryption.userPassword ?? "",
+    ownerPassword: encryption.ownerPassword ?? "",
+    printing,
+    modifying: perms?.modifying ?? false,
+    copying: perms?.copying ?? false,
+    annotating: perms?.annotating ?? false,
+    ...(randomSeedHex !== undefined ? { randomSeedHex } : {}),
+  };
+}
+
+async function applyExternalPdfSignature(
+  pdfBytes: Uint8Array,
+  sign: PDFSignCallback,
+): Promise<Uint8Array> {
+  // Scan the trailing 32 KB (where the incremental signature update lives).
+  const tailStart = Math.max(0, pdfBytes.byteLength - 32_768);
+  const tailText = latin1Decoder.decode(pdfBytes.subarray(tailStart));
+  const match = BYTE_RANGE_RE.exec(tailText);
+  if (!match) {
+    throw new Error("Failed to locate /ByteRange placeholder in rendered PDF.");
+  }
+  const off0 = Number(match[1]);
+  const len0 = Number(match[2]);
+  const off1 = Number(match[3]);
+  const len1 = Number(match[4]);
+
+  if (
+    off0 !== 0 ||
+    len0 <= 0 ||
+    off1 <= len0 + 2 ||
+    off1 + len1 !== pdfBytes.byteLength ||
+    pdfBytes[len0] !== 0x3c || // '<'
+    pdfBytes[off1 - 1] !== 0x3e // '>'
+  ) {
+    throw new Error(
+      `Invalid /ByteRange [${off0} ${len0} ${off1} ${len1}] for PDF of length ${pdfBytes.byteLength}.`,
+    );
+  }
+
+  const payload = new Uint8Array(len0 + len1);
+  payload.set(pdfBytes.subarray(0, len0), 0);
+  payload.set(pdfBytes.subarray(off1, off1 + len1), len0);
+
+  if (!globalThis.crypto?.subtle) {
+    throw new Error(
+      "WebCrypto crypto.subtle is required for PDFOptions.sign().",
+    );
+  }
+  const digestBuf = await globalThis.crypto.subtle.digest("SHA-256", payload);
+  const digestSha256 = new Uint8Array(digestBuf);
+
+  const signatureBytes = await sign(digestSha256);
+  if (!(signatureBytes instanceof Uint8Array)) {
+    throw new TypeError(
+      "PDFOptions.sign() must return a Uint8Array (or Promise<Uint8Array>).",
+    );
+  }
+
+  const maxHexChars = (off1 - 1) - (len0 + 1);
+  if (signatureBytes.byteLength * 2 > maxHexChars) {
+    throw new RangeError(
+      `Signature length (${signatureBytes.byteLength} bytes) exceeds reserved /Contents capacity (${
+        Math.floor(maxHexChars / 2)
+      } bytes).`,
+    );
+  }
+
+  const hex = bytesToUpperHex(signatureBytes);
+  const writeOffset = len0 + 1;
+  for (let i = 0; i < hex.length; i++) {
+    pdfBytes[writeOffset + i] = hex.charCodeAt(i);
+  }
+  return pdfBytes;
+}
 
 /**
  * Internal initialization options for {@link Page}.
@@ -516,6 +659,16 @@ export class Page {
       maxImageDpi = options.maxImageDpi;
     }
 
+    if (options.metadata?.pdfa && options.encryption) {
+      throw new RangeError(
+        "PDF/A conformance forbids PDF encryption (/Encrypt). Disable metadata.pdfa or omit encryption.",
+      );
+    }
+
+    const attachments = normalizeAttachments(options.attachments);
+    const encryption = normalizeEncryption(options.encryption);
+    const hasSign = typeof options.sign === "function";
+
     const timeoutMs = options.timeout ?? this._defaultTimeout;
     const { controller, cleanup } = createTimeoutController(timeoutMs);
 
@@ -606,13 +759,26 @@ export class Page {
               ...(options.metadata.pdfa !== undefined
                 ? { pdfa: options.metadata.pdfa }
                 : {}),
+              ...(options.metadata.pdfua !== undefined
+                ? { pdfua: options.metadata.pdfua }
+                : {}),
             },
           }
           : {}),
+        ...(attachments !== undefined ? { attachments } : {}),
+        ...(encryption !== undefined ? { encryption } : {}),
+        ...(hasSign
+          ? { reserveSignature: true, signatureContentsBytes: 8192 }
+          : {}),
       };
 
-      const bytes = await renderPdfWasm(request);
+      let bytes = await renderPdfWasm(request);
       throwIfAborted(controller.signal);
+
+      if (hasSign && options.sign) {
+        bytes = await applyExternalPdfSignature(bytes, options.sign);
+        throwIfAborted(controller.signal);
+      }
 
       if (options.path !== undefined) {
         await writeFileBytes(options.path, bytes);

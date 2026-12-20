@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use serde::de;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -23,6 +24,67 @@ pub struct CustomFontPayload {
     pub unicode_ranges: Vec<(u32, u32)>,
 }
 
+/// PDF/A conformance level (`false` / omitted -> `None`, `true` / `"2b"` -> `PdfA2b`, `"3b"` -> `PdfA3b`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PdfALevel {
+    #[default]
+    None,
+    PdfA2b,
+    PdfA3b,
+}
+
+impl PdfALevel {
+    pub fn is_enabled(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub fn is_3b(self) -> bool {
+        matches!(self, Self::PdfA3b)
+    }
+}
+
+impl<'de> Deserialize<'de> for PdfALevel {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct PdfAVisitor;
+        impl<'de> de::Visitor<'de> for PdfAVisitor {
+            type Value = PdfALevel;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a boolean or \"2b\" / \"3b\"")
+            }
+
+            fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(if v { PdfALevel::PdfA2b } else { PdfALevel::None })
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                if v.eq_ignore_ascii_case("2b") {
+                    Ok(PdfALevel::PdfA2b)
+                } else if v.eq_ignore_ascii_case("3b") {
+                    Ok(PdfALevel::PdfA3b)
+                } else {
+                    Err(E::custom(format!("unsupported pdfa level: {v}")))
+                }
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(PdfALevel::None)
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(PdfALevel::None)
+            }
+        }
+        deserializer.deserialize_any(PdfAVisitor)
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PdfMetadataInput {
@@ -37,7 +99,55 @@ pub struct PdfMetadataInput {
     #[serde(default)]
     pub creator: Option<String>,
     #[serde(default)]
-    pub pdfa: Option<bool>,
+    pub pdfa: Option<PdfALevel>,
+    #[serde(default)]
+    pub pdfua: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfAttachmentInput {
+    pub name: String,
+    pub base64: String,
+    #[serde(default = "default_mime_type")]
+    pub mime_type: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default = "default_relationship")]
+    pub relationship: String,
+}
+
+fn default_mime_type() -> String {
+    "application/octet-stream".to_string()
+}
+
+fn default_relationship() -> String {
+    "Alternative".to_string()
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfEncryptionInput {
+    #[serde(default)]
+    pub user_password: String,
+    #[serde(default)]
+    pub owner_password: String,
+    /// `"none"`, `"low"`, or `"high"`
+    #[serde(default = "default_printing")]
+    pub printing: String,
+    #[serde(default)]
+    pub modifying: bool,
+    #[serde(default)]
+    pub copying: bool,
+    #[serde(default)]
+    pub annotating: bool,
+    /// Optional hex-encoded CSPRNG seed (64 bytes = 128 hex chars) supplied by JS WebCrypto.
+    #[serde(default)]
+    pub random_seed_hex: Option<String>,
+}
+
+fn default_printing() -> String {
+    "high".to_string()
 }
 
 fn default_weight() -> u16 {
@@ -128,6 +238,14 @@ pub struct RenderRequest {
     pub image_quality: Option<i32>,
     #[serde(default)]
     pub max_image_dpi: Option<f32>,
+    #[serde(default)]
+    pub attachments: Vec<PdfAttachmentInput>,
+    #[serde(default)]
+    pub encryption: Option<PdfEncryptionInput>,
+    #[serde(default)]
+    pub reserve_signature: bool,
+    #[serde(default)]
+    pub signature_contents_bytes: Option<usize>,
 }
 
 fn default_letter_w() -> f32 {
@@ -172,6 +290,10 @@ impl Default for RenderRequest {
             metadata: None,
             image_quality: None,
             max_image_dpi: None,
+            attachments: Vec::new(),
+            encryption: None,
+            reserve_signature: false,
+            signature_contents_bytes: None,
         }
     }
 }

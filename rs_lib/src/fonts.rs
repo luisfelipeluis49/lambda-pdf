@@ -213,6 +213,12 @@ impl CachedFont {
         covers_all_ascii_range: bool,
     ) -> Self {
         let mut font = Font::from_typeface(typeface, size);
+        // PDFs are resolution-independent vector documents: use exact unhinted
+        // linear design metrics matching PDF `/W` glyph widths (avoids FreeType
+        // autohinter pixel-grid rounding mismatches in `pdftotext`).
+        font.set_hinting(skia_safe::FontHinting::None);
+        font.set_subpixel(true);
+        font.set_linear_metrics(true);
         if faux_bold {
             font.set_embolden(true);
         }

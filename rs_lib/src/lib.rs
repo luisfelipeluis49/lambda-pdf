@@ -5,6 +5,7 @@ pub mod html;
 pub mod inline;
 pub mod layout;
 pub mod paginate;
+pub mod pdf_post;
 pub mod render;
 pub mod request;
 pub mod shaping;
