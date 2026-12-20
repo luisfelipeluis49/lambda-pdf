@@ -1823,6 +1823,71 @@ fn shape_and_reorder_line_runs(
     total_w
 }
 
+/// Truncates overflowing lines in `layout` to fit within `max_width`, appending `"…"`
+/// (`U+2026`) when CSS `text-overflow: ellipsis` is active.
+#[inline(never)]
+pub fn apply_ellipsis_to_layout(layout: &mut InlineLayout, max_width: f32, fonts: &FontRegistry) {
+    if !max_width.is_finite() || max_width <= 0.0 {
+        return;
+    }
+    let mut new_max_w = 0.0f32;
+    for line in &mut layout.lines {
+        if line.width <= max_width + 0.5 || line.runs.is_empty() {
+            new_max_w = new_max_w.max(line.width);
+            continue;
+        }
+        let ref_cached = resolve_run_cached(&line.runs[0], fonts);
+        let ell_w = ref_cached.measure_str_fast("\u{2026}", 0.0, 0.0);
+        let budget = (max_width - ell_w).max(0.0);
+
+        let mut kept: Vec<LaidOutRun> = Vec::new();
+        let mut acc_x = 0.0f32;
+        for mut run in std::mem::take(&mut line.runs) {
+            if acc_x + run.width <= budget + 0.01 {
+                run.x = acc_x;
+                acc_x += run.width;
+                kept.push(run);
+            } else {
+                let cached = resolve_run_cached(&run, fonts);
+                let ls = run.style.letter_spacing;
+                let ws = run.style.word_spacing;
+                let pad_x = if run.inline_bg.is_some() {
+                    run.inline_pad.left + run.inline_pad.right
+                } else {
+                    0.0
+                };
+                let rem = (budget - acc_x - pad_x).max(0.0);
+                let mut cut = 0usize;
+                let mut cur = 0.0f32;
+                for (byte_idx, ch) in run.text.char_indices() {
+                    let (_, gw) = cached.char_glyph_and_width(ch);
+                    let step = gw + ls + if ch == ' ' { ws } else { 0.0 };
+                    if cur + step > rem + 0.01 {
+                        break;
+                    }
+                    cur += step;
+                    cut = byte_idx + ch.len_utf8();
+                }
+                let trimmed = run.text[..cut].trim_end();
+                let mut truncated = trimmed.to_string();
+                truncated.push('\u{2026}');
+                let w = cached.measure_str_fast(&truncated, ls, ws) + pad_x;
+                run.text = truncated;
+                run.x = acc_x;
+                run.width = w;
+                run.shaped = None;
+                acc_x += w;
+                kept.push(run);
+                break;
+            }
+        }
+        line.runs = kept;
+        line.width = acc_x;
+        new_max_w = new_max_w.max(acc_x);
+    }
+    layout.width = new_max_w;
+}
+
 /// Computes intrinsic minimum and maximum content widths for Taffy sizing.
 pub fn measure_inline_intrinsic(
     fragments: &[InlineFragment],

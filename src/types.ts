@@ -337,6 +337,22 @@ export interface PDFOptions {
   metadata?: PDFMetadata;
 
   /**
+   * Optional JPEG encoding quality (`1`–`101`) passed to Skia's PDF backend
+   * (`encodingQuality`). For example, `85` encodes decoded WebP/PNG/JPEG photos
+   * as compact JPEG streams instead of lossless `/FlateDecode`. Omit for
+   * lossless default (`101`).
+   */
+  imageQuality?: number;
+
+  /**
+   * Optional maximum effective image resolution in DPI (e.g. `150` or `100`).
+   * Oversized raster photos whose intrinsic dimensions exceed
+   * `targetBoxInches * maxImageDpi * 1.25` are downsampled onto an offscreen
+   * raster before embedding in the PDF.
+   */
+  maxImageDpi?: number;
+
+  /**
    * Optional security and resource-limit policy for external asset fetches
    * during PDF rendering.
    */
@@ -661,4 +677,8 @@ export interface NormalizedRenderRequest {
   customFonts: NormalizedCustomFont[];
   /** Optional extended PDF metadata and PDF/A conformance settings. */
   metadata?: PDFMetadata;
+  /** Optional JPEG encoding quality (`1`–`101`) for raster images in PDF output. */
+  imageQuality?: number;
+  /** Optional maximum image DPI for downsampling oversized raster photos. */
+  maxImageDpi?: number;
 }

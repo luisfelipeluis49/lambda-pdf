@@ -42,6 +42,9 @@ interface FontFaceSpec {
 
 const LINK_TAG_RE = /<link\b[^>]*>/gi;
 const IMG_TAG_RE = /<img\b[^>]*>/gi;
+const SOURCE_TAG_RE = /<source\b[^>]*>/gi;
+const SVG_IMAGE_TAG_RE = /<image\b[^>]*>/gi;
+const INLINE_STYLE_ATTR_RE = /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
 const STYLE_TAG_RE = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
 const SCRIPT_OR_STYLE_RE =
   /<(script|style)\b[^>]*>[\s\S]*?<\/\1>|<!--[\s\S]*?-->/gi;
@@ -583,6 +586,86 @@ function extractFontFaceSpecs(
   return specs;
 }
 
+function isSupportedImageMime(mime: string | undefined): boolean {
+  if (!mime) {
+    return true;
+  }
+  const base = mime.trim().split(";")[0].trim().toLowerCase();
+  return (
+    base === "" ||
+    base === "image/webp" ||
+    base === "image/png" ||
+    base === "image/jpeg" ||
+    base === "image/jpg" ||
+    base === "image/gif" ||
+    base === "image/svg+xml"
+  );
+}
+
+function selectBestSrcsetCandidate(srcset: string): string | null {
+  const trimmed = srcset.trim();
+  if (trimmed === "") {
+    return null;
+  }
+  if (trimmed.startsWith("data:") && !trimmed.includes(" ")) {
+    return trimmed;
+  }
+  let bestUrl: string | null = null;
+  let bestScore = -1;
+  let i = 0;
+  const len = trimmed.length;
+  while (i < len) {
+    while (i < len && /[\s,]/.test(trimmed[i])) i++;
+    if (i >= len) break;
+    const urlStart = i;
+    const isData = trimmed.startsWith("data:", i);
+    let sawDataComma = false;
+    while (i < len && !/\s/.test(trimmed[i])) {
+      if (trimmed[i] === ",") {
+        if (isData && !sawDataComma) {
+          sawDataComma = true;
+        } else {
+          break;
+        }
+      }
+      i++;
+    }
+    const url = trimmed.slice(urlStart, i);
+    while (i < len && /\s/.test(trimmed[i])) i++;
+    const descStart = i;
+    while (i < len && trimmed[i] !== ",") i++;
+    const desc = trimmed.slice(descStart, i).trim();
+    let score = 1;
+    if (/^[0-9.]+w$/i.test(desc)) {
+      score = Number.parseFloat(desc.slice(0, -1)) || 1;
+    } else if (/^[0-9.]+x$/i.test(desc)) {
+      score = (Number.parseFloat(desc.slice(0, -1)) || 1) * 1000;
+    }
+    if (url !== "" && score > bestScore) {
+      bestScore = score;
+      bestUrl = url;
+    }
+  }
+  return bestUrl;
+}
+
+function extractCssBackgroundImageUrls(css: string): string[] {
+  const clean = stripCssComments(css).replace(FONT_FACE_RE, " ");
+  if (!clean.includes("url(") && !clean.includes("URL(")) {
+    return [];
+  }
+  const urls: string[] = [];
+  CSS_URL_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = CSS_URL_RE.exec(clean)) !== null) {
+    const raw = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+    if (raw !== "") {
+      urls.push(raw);
+    }
+  }
+  return urls;
+}
+
 function extractInlineStyleBlocks(html: string): string[] {
   const blocks: string[] = [];
   STYLE_TAG_RE.lastIndex = 0;
@@ -625,6 +708,7 @@ export async function collectRemoteAssets(
   waitForFonts: boolean,
   signal?: AbortSignal,
   security?: AssetSecurityOptions,
+  extraHtmlFragments?: readonly string[],
 ): Promise<CollectedAssets> {
   throwIfAborted(signal);
 
@@ -670,30 +754,93 @@ export async function collectRemoteAssets(
     }
   }
 
-  // 2. Discover external <img src="..."> references (map resolved URL -> original src keys).
+  // 2. Discover external image references from <img>, <picture>/<source srcset>,
+  //    <svg><image href>, inline style/CSS background-image: url(...), and
+  //    header/footer templates.
   const imageRefsByResolvedUrl = new Map<string, Set<string>>();
-  IMG_TAG_RE.lastIndex = 0;
-  let imgMatch: RegExpExecArray | null;
-  while ((imgMatch = IMG_TAG_RE.exec(html)) !== null) {
-    const attrs = parseTagAttributes(imgMatch[0]);
-    const rawSrc = attrs.src;
-    if (!rawSrc) {
-      continue;
+  const registerImageRef = (rawRef: string, refBaseUrl: string): void => {
+    if (!rawRef) {
+      return;
     }
-    const resolved = resolveAssetUrl(rawSrc, baseUrl, baseUrl, security);
+    const resolved = resolveAssetUrl(rawRef, refBaseUrl, baseUrl, security);
     if (resolved === null) {
-      continue;
+      return;
     }
     let refs = imageRefsByResolvedUrl.get(resolved);
     if (!refs) {
       if (scheduledAssets >= maxAssets) {
-        continue;
+        return;
       }
       refs = new Set<string>();
       imageRefsByResolvedUrl.set(resolved, refs);
       scheduledAssets++;
     }
-    refs.add(rawSrc);
+    refs.add(rawRef);
+  };
+
+  const htmlSources = extraHtmlFragments && extraHtmlFragments.length > 0
+    ? [html, ...extraHtmlFragments]
+    : [html];
+
+  const inlineCssBlocks: string[] = [];
+  for (const frag of htmlSources) {
+    if (!frag) continue;
+
+    IMG_TAG_RE.lastIndex = 0;
+    let imgMatch: RegExpExecArray | null;
+    while ((imgMatch = IMG_TAG_RE.exec(frag)) !== null) {
+      const attrs = parseTagAttributes(imgMatch[0]);
+      if (attrs.src) {
+        registerImageRef(attrs.src, baseUrl);
+      }
+      if (attrs.srcset) {
+        const best = selectBestSrcsetCandidate(attrs.srcset);
+        if (best) registerImageRef(best, baseUrl);
+      }
+    }
+
+    SOURCE_TAG_RE.lastIndex = 0;
+    let srcMatch: RegExpExecArray | null;
+    while ((srcMatch = SOURCE_TAG_RE.exec(frag)) !== null) {
+      const attrs = parseTagAttributes(srcMatch[0]);
+      if (!isSupportedImageMime(attrs.type) || !attrs.srcset) {
+        continue;
+      }
+      const best = selectBestSrcsetCandidate(attrs.srcset);
+      if (best) registerImageRef(best, baseUrl);
+    }
+
+    SVG_IMAGE_TAG_RE.lastIndex = 0;
+    let svgImgMatch: RegExpExecArray | null;
+    while ((svgImgMatch = SVG_IMAGE_TAG_RE.exec(frag)) !== null) {
+      const attrs = parseTagAttributes(svgImgMatch[0]);
+      const href = attrs.href ?? attrs["xlink:href"];
+      if (href) registerImageRef(href, baseUrl);
+    }
+
+    INLINE_STYLE_ATTR_RE.lastIndex = 0;
+    let styleAttrMatch: RegExpExecArray | null;
+    while ((styleAttrMatch = INLINE_STYLE_ATTR_RE.exec(frag)) !== null) {
+      const styleVal = decodeHtmlEntities(
+        styleAttrMatch[1] ?? styleAttrMatch[2] ?? "",
+      );
+      for (const rawUrl of extractCssBackgroundImageUrls(styleVal)) {
+        registerImageRef(rawUrl, baseUrl);
+      }
+    }
+
+    for (const block of extractInlineStyleBlocks(frag)) {
+      inlineCssBlocks.push(block);
+      for (const rawUrl of extractCssBackgroundImageUrls(block)) {
+        registerImageRef(rawUrl, baseUrl);
+      }
+    }
+  }
+
+  for (const css of extraCss) {
+    for (const rawUrl of extractCssBackgroundImageUrls(css)) {
+      registerImageRef(rawUrl, baseUrl);
+    }
   }
 
   // 3. Fetch stylesheets and images through a bounded concurrency pool.
@@ -734,6 +881,7 @@ export async function collectRemoteAssets(
 
   const fetchedStylesheets: Array<{ url: string; css: string }> = [];
   const images: Record<string, string> = {};
+  const fetchedImageByUrl = new Map<string, string>();
   for (const res of primaryResults) {
     if (res.status !== "fulfilled") {
       continue;
@@ -742,6 +890,7 @@ export async function collectRemoteAssets(
       fetchedStylesheets.push({ url: res.value.url, css: res.value.css });
     } else {
       const { url, base64 } = res.value;
+      fetchedImageByUrl.set(url, base64);
       const rawRefs = imageRefsByResolvedUrl.get(url);
       if (rawRefs && rawRefs.size > 0) {
         for (const rawRef of rawRefs) {
@@ -753,10 +902,60 @@ export async function collectRemoteAssets(
     }
   }
 
+  // 3b. Discover and fetch background-image URLs declared inside fetched external stylesheets.
+  if (fetchedStylesheets.length > 0) {
+    const cssBgRefs = new Map<string, Set<string>>();
+    for (const sheet of fetchedStylesheets) {
+      for (const rawUrl of extractCssBackgroundImageUrls(sheet.css)) {
+        const resolved = resolveAssetUrl(rawUrl, sheet.url, baseUrl, security);
+        if (resolved === null) continue;
+        const cachedB64 = fetchedImageByUrl.get(resolved);
+        if (cachedB64 !== undefined) {
+          images[rawUrl] = cachedB64;
+          continue;
+        }
+        let refs = cssBgRefs.get(resolved);
+        if (!refs) {
+          if (scheduledAssets >= maxAssets) continue;
+          refs = new Set<string>();
+          cssBgRefs.set(resolved, refs);
+          scheduledAssets++;
+        }
+        refs.add(rawUrl);
+      }
+    }
+    if (cssBgRefs.size > 0) {
+      const bgResults = await runWithConcurrency(
+        Array.from(cssBgRefs.keys()),
+        maxConcurrency,
+        async (url) => {
+          throwIfAborted(signal);
+          return {
+            url,
+            base64: bytesToBase64(
+              await loadBinaryResource(url, budget, signal, security),
+            ),
+          };
+        },
+      );
+      throwIfAborted(signal);
+      for (const res of bgResults) {
+        if (res.status === "fulfilled") {
+          const { url, base64 } = res.value;
+          const rawRefs = cssBgRefs.get(url);
+          if (rawRefs) {
+            for (const rawRef of rawRefs) {
+              images[rawRef] = base64;
+            }
+          }
+        }
+      }
+    }
+  }
+
   // 4. Discover and fetch external @font-face fonts if waitForFonts is enabled.
   const customFonts: NormalizedCustomFont[] = [];
   if (waitForFonts !== false) {
-    const inlineCssBlocks = extractInlineStyleBlocks(html);
     const fontSpecs: FontFaceSpec[] = [];
 
     for (const inlineCss of inlineCssBlocks) {

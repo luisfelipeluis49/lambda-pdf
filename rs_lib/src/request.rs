@@ -124,6 +124,10 @@ pub struct RenderRequest {
     pub custom_fonts: Vec<CustomFontPayload>,
     #[serde(default)]
     pub metadata: Option<PdfMetadataInput>,
+    #[serde(default)]
+    pub image_quality: Option<i32>,
+    #[serde(default)]
+    pub max_image_dpi: Option<f32>,
 }
 
 fn default_letter_w() -> f32 {
@@ -166,6 +170,8 @@ impl Default for RenderRequest {
             images: HashMap::new(),
             custom_fonts: Vec::new(),
             metadata: None,
+            image_quality: None,
+            max_image_dpi: None,
         }
     }
 }

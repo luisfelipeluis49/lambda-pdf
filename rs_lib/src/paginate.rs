@@ -94,7 +94,7 @@ pub struct BreakCandidate {
     pub table_id: Option<usize>,
 }
 
-/// Information about a table whose `<thead>` should repeat on continuation pages.
+/// Information about a table whose `<thead>` and/or `<tfoot>` should repeat on multi-page splits.
 #[derive(Debug, Clone)]
 pub struct RepeatableTableHeader {
     pub table_id: usize,
@@ -102,6 +102,8 @@ pub struct RepeatableTableHeader {
     pub table_bottom: f32,
     pub thead_top: f32,
     pub thead_height: f32,
+    pub tfoot_top: f32,
+    pub tfoot_height: f32,
 }
 
 /// A single paginated vertical slice of the laid-out document canvas.
@@ -114,6 +116,9 @@ pub struct PageSlice {
     /// Optional repeated `<thead>` to draw at the top of this continuation page,
     /// shifting the remaining content down by `thead_height`.
     pub repeat_header: Option<RepeatableTableHeader>,
+    /// Optional repeated `<tfoot>` to draw at the bottom of a split table page
+    /// whenever the real `<tfoot>` falls on a later page.
+    pub repeat_footer: Option<RepeatableTableHeader>,
 }
 
 /// Computes clean multi-page vertical slices from atomic break candidates
@@ -125,12 +130,29 @@ pub fn compute_page_slices(
     candidates: &[BreakCandidate],
     table_headers: &[RepeatableTableHeader],
 ) -> Vec<PageSlice> {
-    let page_h = page_content_height.max(1.0);
+    compute_page_slices_with_heights(
+        total_content_height,
+        |_| page_content_height,
+        candidates,
+        table_headers,
+    )
+}
+
+/// Computes clean multi-page vertical slices where each page index can have a distinct
+/// content height (e.g., `@page :first`, `@page :left`, `@page :right`).
+pub fn compute_page_slices_with_heights<F: Fn(usize) -> f32>(
+    total_content_height: f32,
+    page_height_for_idx: F,
+    candidates: &[BreakCandidate],
+    table_headers: &[RepeatableTableHeader],
+) -> Vec<PageSlice> {
+    let first_page_h = page_height_for_idx(0).max(1.0);
     if total_content_height <= 0.5 && candidates.is_empty() {
         return vec![PageSlice {
             doc_y_start: 0.0,
-            doc_y_end: page_h,
+            doc_y_end: first_page_h,
             repeat_header: None,
+            repeat_footer: None,
         }];
     }
 
@@ -189,6 +211,41 @@ pub fn compute_page_slices(
         }
     }
 
+    // Honor `break-before: avoid` / `page-break-before: avoid` by gluing each such candidate
+    // to the latest preceding non-empty candidate so it stays attached to the element before it.
+    for c in candidates {
+        if c.break_before != BreakValue::Avoid || c.y_bottom <= c.y_top + 0.1 {
+            continue;
+        }
+        let mut best_prev: Option<(f32, f32)> = None;
+        for prev in candidates {
+            if prev.y_bottom <= prev.y_top + 0.1 || prev.y_bottom > c.y_top + 0.5 {
+                continue;
+            }
+            if !(prev.keep_together || prev.break_before == BreakValue::Avoid) {
+                continue;
+            }
+            let cand_pair = (prev.y_top, prev.y_bottom);
+            best_prev = match best_prev {
+                None => Some(cand_pair),
+                Some(old) => {
+                    if cand_pair.1 > old.1 + 0.25
+                        || ((cand_pair.1 - old.1).abs() <= 0.25 && cand_pair.0 > old.0)
+                    {
+                        Some(cand_pair)
+                    } else {
+                        Some(old)
+                    }
+                }
+            };
+        }
+        if let Some((prev_top, _)) = best_prev {
+            if prev_top < c.y_top - 0.1 {
+                atomics.push((prev_top, c.y_bottom));
+            }
+        }
+    }
+
     atomics.sort_by(|a, b| {
         a.0.partial_cmp(&b.0)
             .unwrap_or(std::cmp::Ordering::Equal)
@@ -202,12 +259,15 @@ pub fn compute_page_slices(
     let mut start_idx: usize = 0;
 
     while slices.len() < max_pages {
+        let page_h = page_height_for_idx(slices.len()).max(1.0);
+
         // Check if we're continuing inside a table that has a repeatable `<thead>`.
         let active_header = if cursor_y > 0.5 {
             table_headers
                 .iter()
                 .find(|th| {
-                    cursor_y >= th.thead_top + th.thead_height - 0.5
+                    th.thead_height > 0.5
+                        && cursor_y >= th.thead_top + th.thead_height - 0.5
                         && cursor_y < th.table_bottom - 0.5
                         && th.thead_height < page_h * 0.5
                 })
@@ -217,7 +277,25 @@ pub fn compute_page_slices(
         };
 
         let header_h = active_header.as_ref().map(|h| h.thead_height).unwrap_or(0.0);
-        let usable_h = (page_h - header_h).max(1.0);
+        let base_usable_h = (page_h - header_h).max(1.0);
+
+        // Check if this page cuts through a table that has a repeatable `<tfoot>` on a later page.
+        let candidate_footer = table_headers
+            .iter()
+            .find(|th| {
+                th.tfoot_height > 0.5
+                    && th.tfoot_height < (base_usable_h * 0.5)
+                    && th.table_top < cursor_y + base_usable_h - 0.5
+                    && cursor_y < th.tfoot_top - 0.5
+                    && cursor_y + base_usable_h < th.table_bottom - 0.5
+            })
+            .cloned();
+
+        let footer_h = candidate_footer
+            .as_ref()
+            .map(|f| f.tfoot_height)
+            .unwrap_or(0.0);
+        let usable_h = (base_usable_h - footer_h).max(1.0);
         let mut proposed_end = cursor_y + usable_h;
 
         // Advance monotonic cursors past `cursor_y + 0.5`.
@@ -233,8 +311,7 @@ pub fn compute_page_slices(
             proposed_end = forced_breaks[fb_idx];
         } else if proposed_end < total_content_height - 0.5 {
             // 2. Avoid slicing any atomic item (line, table row, image, break-inside: avoid block,
-            //    or break-after: avoid glued pair) that straddles `proposed_end`.
-            //    Iterate to settle if pulling `proposed_end` up crosses another atomic span.
+            //    or break-after/before: avoid glued pair) that straddles `proposed_end`.
             for _ in 0..8 {
                 let mut pulled = proposed_end;
                 for &(y_top, y_bottom) in &atomics[start_idx..] {
@@ -259,10 +336,17 @@ pub fn compute_page_slices(
         }
 
         let clamped_end = proposed_end.min(total_content_height.max(cursor_y + 1.0));
+        // Only emit repeated `<tfoot>` if this slice actually contains part of that table
+        // and ends strictly before the real `<tfoot>` at the end of the table.
+        let active_footer = candidate_footer.filter(|th| {
+            clamped_end > th.table_top + th.thead_height + 0.5 && clamped_end < th.tfoot_top - 0.5
+        });
+
         slices.push(PageSlice {
             doc_y_start: cursor_y,
             doc_y_end: clamped_end,
             repeat_header: active_header,
+            repeat_footer: active_footer,
         });
 
         cursor_y = proposed_end;
@@ -274,8 +358,9 @@ pub fn compute_page_slices(
     if slices.is_empty() {
         slices.push(PageSlice {
             doc_y_start: 0.0,
-            doc_y_end: page_h,
+            doc_y_end: first_page_h,
             repeat_header: None,
+            repeat_footer: None,
         });
     }
 
@@ -473,5 +558,66 @@ mod tests {
         let slices2 = compute_page_slices(200.0, 100.0, &huge, &[]);
         assert_eq!(slices2.len(), 2);
         assert!((slices2[0].doc_y_end - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_compute_page_slices_break_before_avoid_and_repeat_tfoot() {
+        let candidates = vec![
+            BreakCandidate {
+                y_top: 0.0,
+                y_bottom: 65.0,
+                break_before: BreakValue::Auto,
+                break_after: BreakValue::Auto,
+                keep_together: true,
+                table_id: None,
+            },
+            BreakCandidate {
+                y_top: 65.0,
+                y_bottom: 85.0,
+                break_before: BreakValue::Auto,
+                break_after: BreakValue::Auto,
+                keep_together: true,
+                table_id: None,
+            },
+            BreakCandidate {
+                y_top: 85.0,
+                y_bottom: 115.0,
+                break_before: BreakValue::Avoid,
+                break_after: BreakValue::Auto,
+                keep_together: true,
+                table_id: None,
+            },
+        ];
+        // Item [85..115] has break-before: avoid, so it glues with [65..85] -> break pulls back to 65!
+        let slices = compute_page_slices(115.0, 100.0, &candidates, &[]);
+        assert_eq!(slices.len(), 2);
+        assert!((slices[0].doc_y_end - 65.0).abs() < 0.01);
+        assert!((slices[1].doc_y_start - 65.0).abs() < 0.01);
+
+        // Table spanning 2 pages with repeatable tfoot: page 1 gets repeat_footer, page 2 does not.
+        let th = vec![RepeatableTableHeader {
+            table_id: 1,
+            table_top: 0.0,
+            table_bottom: 180.0,
+            thead_top: 0.0,
+            thead_height: 20.0,
+            tfoot_top: 160.0,
+            tfoot_height: 20.0,
+        }];
+        let rows: Vec<BreakCandidate> = (0..9)
+            .map(|i| BreakCandidate {
+                y_top: (i * 20) as f32,
+                y_bottom: ((i + 1) * 20) as f32,
+                break_before: BreakValue::Auto,
+                break_after: BreakValue::Auto,
+                keep_together: true,
+                table_id: Some(1),
+            })
+            .collect();
+        let tslices = compute_page_slices(180.0, 100.0, &rows, &th);
+        assert!(tslices.len() >= 2);
+        assert!(tslices[0].repeat_footer.is_some());
+        assert!(tslices[1].repeat_header.is_some());
+        assert!(tslices.last().unwrap().repeat_footer.is_none());
     }
 }

@@ -495,10 +495,14 @@ function isGoogleFontsCssUrl(url: string): boolean {
   }
 }
 
+const IMAGE_ACCEPT_HEADER =
+  "image/webp,image/png,image/jpeg,image/svg+xml,image/gif,*/*;q=0.8";
+
 async function fetchBoundedBytes(
   url: string,
   signal?: AbortSignal,
   security?: AssetSecurityOptions,
+  extraHeaders?: Record<string, string>,
 ): Promise<Uint8Array> {
   const networkPolicy: AssetSecurityOptions = {
     ...security,
@@ -521,9 +525,12 @@ async function fetchBoundedBytes(
   }
 
   for (let redirectCount = 0;; redirectCount++) {
-    const headers = isGoogleFontsCssUrl(currentUrl)
-      ? { "User-Agent": MODERN_BROWSER_USER_AGENT }
+    let headers: Record<string, string> | undefined = extraHeaders
+      ? { ...extraHeaders }
       : undefined;
+    if (isGoogleFontsCssUrl(currentUrl)) {
+      headers = { ...(headers ?? {}), "User-Agent": MODERN_BROWSER_USER_AGENT };
+    }
     const res = await fetch(currentUrl, {
       redirect: "manual",
       ...(headers ? { headers } : {}),
@@ -593,7 +600,9 @@ export async function fetchBytes(
   signal?: AbortSignal,
   security?: AssetSecurityOptions,
 ): Promise<Uint8Array> {
-  return await fetchBoundedBytes(url, signal, security);
+  return await fetchBoundedBytes(url, signal, security, {
+    Accept: IMAGE_ACCEPT_HEADER,
+  });
 }
 
 const BASE64_ALPHABET =

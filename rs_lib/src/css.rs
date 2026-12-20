@@ -38,6 +38,9 @@ pub enum Display {
     TableFooterGroup,
     TableRow,
     TableCell,
+    TableCaption,
+    TableColumn,
+    TableColumnGroup,
     ListItem,
     None,
 }
@@ -439,6 +442,14 @@ impl Transform2D {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GridLine {
+    #[default]
+    Auto,
+    Line(i16),
+    Span(u16),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum GridTrack {
     Px(f32),
@@ -446,6 +457,7 @@ pub enum GridTrack {
     Percent(f32),
     Auto,
     MinMax(Box<GridTrack>, Box<GridTrack>),
+    RepeatAuto { fit: bool, tracks: Vec<GridTrack> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -473,7 +485,10 @@ pub struct ComputedStyle {
     pub z_index: i32,
     pub opacity: f32,
     pub visibility_hidden: bool,
-    pub overflow: Overflow,
+    pub overflow_x: Overflow,
+    pub overflow_y: Overflow,
+    pub text_overflow_ellipsis: bool,
+    pub aspect_ratio: Option<f32>,
     pub background_color: Option<Color>,
     pub background_image: Option<BackgroundImage>,
     pub background_size: BackgroundSize,
@@ -517,14 +532,21 @@ pub struct ComputedStyle {
     pub column_gap: f32,
     pub grid_template_columns: Vec<GridTrack>,
     pub grid_template_rows: Vec<GridTrack>,
+    pub grid_column_start: GridLine,
+    pub grid_column_end: GridLine,
+    pub grid_row_start: GridLine,
+    pub grid_row_end: GridLine,
     pub grid_column_span: u16,
     pub grid_row_span: u16,
     pub border_collapse: BorderCollapse,
     pub border_spacing: f32,
+    pub table_layout_fixed: bool,
     pub object_fit: ObjectFit,
     pub break_before: BreakValue,
     pub break_after: BreakValue,
     pub break_inside: BreakValue,
+    pub orphans: u16,
+    pub widows: u16,
 }
 
 impl Default for ComputedStyle {
@@ -553,7 +575,10 @@ impl Default for ComputedStyle {
             z_index: 0,
             opacity: 1.0,
             visibility_hidden: false,
-            overflow: Overflow::Visible,
+            overflow_x: Overflow::Visible,
+            overflow_y: Overflow::Visible,
+            text_overflow_ellipsis: false,
+            aspect_ratio: None,
             background_color: None,
             background_image: None,
             background_size: BackgroundSize::Auto,
@@ -597,14 +622,21 @@ impl Default for ComputedStyle {
             column_gap: 0.0,
             grid_template_columns: Vec::new(),
             grid_template_rows: Vec::new(),
+            grid_column_start: GridLine::Auto,
+            grid_column_end: GridLine::Auto,
+            grid_row_start: GridLine::Auto,
+            grid_row_end: GridLine::Auto,
             grid_column_span: 1,
             grid_row_span: 1,
             border_collapse: BorderCollapse::Separate,
             border_spacing: 2.0,
+            table_layout_fixed: false,
             object_fit: ObjectFit::Fill,
             break_before: BreakValue::Auto,
             break_after: BreakValue::Auto,
             break_inside: BreakValue::Auto,
+            orphans: 2,
+            widows: 2,
         }
     }
 }
@@ -635,7 +667,10 @@ impl ComputedStyle {
             z_index: 0,
             opacity: 1.0,
             visibility_hidden: parent.visibility_hidden,
-            overflow: Overflow::Visible,
+            overflow_x: Overflow::Visible,
+            overflow_y: Overflow::Visible,
+            text_overflow_ellipsis: false,
+            aspect_ratio: None,
             background_color: None,
             background_image: None,
             background_size: BackgroundSize::Auto,
@@ -679,14 +714,21 @@ impl ComputedStyle {
             column_gap: 0.0,
             grid_template_columns: Vec::new(),
             grid_template_rows: Vec::new(),
+            grid_column_start: GridLine::Auto,
+            grid_column_end: GridLine::Auto,
+            grid_row_start: GridLine::Auto,
+            grid_row_end: GridLine::Auto,
             grid_column_span: 1,
             grid_row_span: 1,
             border_collapse: parent.border_collapse,
             border_spacing: parent.border_spacing,
+            table_layout_fixed: false,
             object_fit: ObjectFit::Fill,
             break_before: BreakValue::Auto,
             break_after: BreakValue::Auto,
             break_inside: BreakValue::Auto,
+            orphans: parent.orphans,
+            widows: parent.widows,
         }
     }
 
@@ -702,6 +744,11 @@ impl ComputedStyle {
             || self.font_kerning != FontKerning::Auto
             || self.font_feature_settings.is_some()
     }
+
+    #[inline]
+    pub fn clips_overflow(&self) -> bool {
+        self.overflow_x != Overflow::Visible || self.overflow_y != Overflow::Visible
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -713,6 +760,64 @@ pub struct PageRule {
     pub margin_right: Option<f32>,
     pub margin_bottom: Option<f32>,
     pub margin_left: Option<f32>,
+}
+
+impl PageRule {
+    pub fn merge_from(&mut self, other: &PageRule) {
+        if other.width_px.is_some() {
+            self.width_px = other.width_px;
+        }
+        if other.height_px.is_some() {
+            self.height_px = other.height_px;
+        }
+        if other.landscape.is_some() {
+            self.landscape = other.landscape;
+        }
+        if other.margin_top.is_some() {
+            self.margin_top = other.margin_top;
+        }
+        if other.margin_right.is_some() {
+            self.margin_right = other.margin_right;
+        }
+        if other.margin_bottom.is_some() {
+            self.margin_bottom = other.margin_bottom;
+        }
+        if other.margin_left.is_some() {
+            self.margin_left = other.margin_left;
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PageRuleSet {
+    pub default: PageRule,
+    pub first: Option<PageRule>,
+    pub left: Option<PageRule>,
+    pub right: Option<PageRule>,
+}
+
+impl PageRuleSet {
+    pub fn resolved_for_page(&self, page_index: usize) -> PageRule {
+        let mut out = self.default.clone();
+        let side = if page_index % 2 == 0 {
+            self.right.as_ref()
+        } else {
+            self.left.as_ref()
+        };
+        if let Some(s) = side {
+            out.merge_from(s);
+        }
+        if page_index == 0 {
+            if let Some(ref f) = self.first {
+                out.merge_from(f);
+            }
+        }
+        out
+    }
+
+    pub fn has_page_specific_rules(&self) -> bool {
+        self.first.is_some() || self.left.is_some() || self.right.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -744,6 +849,7 @@ pub struct StyleContext {
 pub struct StyleOutput {
     pub root: StyledNode,
     pub page_rule: PageRule,
+    pub page_rules: PageRuleSet,
     pub font_faces: Vec<FontFaceRule>,
 }
 
@@ -1126,7 +1232,7 @@ fn get_ua_rules() -> &'static [StyleRule] {
     UA_RULES.get_or_init(|| {
         let mut rules = Vec::new();
         let mut order = 0usize;
-        let mut ua_page = PageRule::default();
+        let mut ua_page = PageRuleSet::default();
         let mut ua_fonts = Vec::new();
         let mut ua_layers = LayerRegistry::default();
         let mut ua_props = HashMap::new();
@@ -1188,7 +1294,7 @@ pub fn compute_styles_owned_with_html(
 
     // 2. Author stylesheets (sharing @layer order & @property definitions across sheets).
     let mut author_rules = Vec::new();
-    let mut page_rule = PageRule::default();
+    let mut page_rules = PageRuleSet::default();
     let mut font_faces = Vec::new();
     let mut layers = LayerRegistry::default();
     let mut properties: HashMap<String, PropertyDef> = HashMap::new();
@@ -1199,7 +1305,7 @@ pub fn compute_styles_owned_with_html(
             ctx,
             &mut order,
             &mut author_rules,
-            &mut page_rule,
+            &mut page_rules,
             &mut font_faces,
             &mut layers,
             &mut properties,
@@ -1277,9 +1383,11 @@ pub fn compute_styles_owned_with_html(
         root.style = Arc::new(s);
     }
 
+    let page_rule = page_rules.default.clone();
     StyleOutput {
         root,
         page_rule,
+        page_rules,
         font_faces,
     }
 }
@@ -1330,6 +1438,18 @@ th { font-weight: bold; text-align: center; }
 span, img, svg, br { display: inline; }
 bdo { unicode-bidi: bidi-override; }
 bdi { unicode-bidi: isolate; }
+caption { display: table-caption; text-align: center; }
+colgroup { display: table-column-group; }
+col { display: table-column; }
+details, summary { display: block; }
+details:not([open]) > :not(summary) { display: none; }
+[hidden] { display: none !important; }
+input, select, textarea, button, progress, meter { display: inline-block; box-sizing: border-box; font-size: 13.33px; }
+input[type="hidden"] { display: none !important; }
+button, input[type="button"], input[type="submit"], input[type="reset"] { padding: 2px 8px; border: 1px solid #767676; border-radius: 3px; background-color: #efefef; color: #000000; text-align: center; }
+input[type="text"], input[type="email"], input[type="number"], input[type="date"], input[type="password"], input[type="search"], input[type="tel"], input[type="url"], input:not([type]), select, textarea { padding: 2px 6px; border: 1px solid #767676; border-radius: 2px; background-color: #ffffff; color: #000000; }
+input[type="checkbox"], input[type="radio"] { width: 13px; height: 13px; margin: 2px 4px; vertical-align: middle; }
+progress, meter { width: 160px; height: 14px; vertical-align: middle; }
 "#;
 
 // ---------------------------------------------------------------------------
@@ -2083,9 +2203,13 @@ fn style_node_owned(
         let mut text_child_style: Option<Arc<ComputedStyle>> = None;
         let mut child_elem_pos = 0i32;
 
+        let closed_details = el.tag == "details" && el.attr("open").is_none();
         let mut child_iter = raw_children.into_iter();
         while let Some(mut child) = child_iter.next() {
             if matches!(child.kind, DomNodeKind::Text(_)) {
+                if closed_details {
+                    continue;
+                }
                 child.children.clear();
                 let tstyle = if plain_inline {
                     Arc::clone(&style_arc)
@@ -2316,7 +2440,7 @@ fn parse_stylesheet(
     ctx: &StyleContext,
     order: &mut usize,
     out_rules: &mut Vec<StyleRule>,
-    page_rule: &mut PageRule,
+    page_rules: &mut PageRuleSet,
     font_faces: &mut Vec<FontFaceRule>,
     layers: &mut LayerRegistry,
     properties: &mut HashMap<String, PropertyDef>,
@@ -2327,7 +2451,7 @@ fn parse_stylesheet(
         ctx,
         order,
         out_rules,
-        page_rule,
+        page_rules,
         font_faces,
         layers,
         properties,
@@ -2340,7 +2464,7 @@ struct StylesheetParser<'a> {
     ctx: &'a StyleContext,
     order: &'a mut usize,
     out_rules: &'a mut Vec<StyleRule>,
-    page_rule: &'a mut PageRule,
+    page_rules: &'a mut PageRuleSet,
     font_faces: &'a mut Vec<FontFaceRule>,
     layers: &'a mut LayerRegistry,
     properties: &'a mut HashMap<String, PropertyDef>,
@@ -2459,7 +2583,7 @@ impl<'a> StylesheetParser<'a> {
                 } else if at_name.eq_ignore_ascii_case("property") {
                     parse_property_rule(at_args, block, self.properties);
                 } else if at_name.eq_ignore_ascii_case("page") {
-                    apply_page_rule(block, self.page_rule, self.ctx);
+                    apply_page_rule_for_selector(at_args, block, self.page_rules, self.ctx);
                 } else if at_name.eq_ignore_ascii_case("font-face") {
                     if let Some(ff) = parse_font_face(block) {
                         self.font_faces.push(ff);
@@ -3235,6 +3359,35 @@ fn eval_media_feature(expr: &str, ctx: &StyleContext) -> bool {
 // ---------------------------------------------------------------------------
 // @page and @font-face
 // ---------------------------------------------------------------------------
+
+fn apply_page_rule_for_selector(
+    selector: &str,
+    block: &str,
+    pages: &mut PageRuleSet,
+    ctx: &StyleContext,
+) {
+    let trimmed = selector.trim();
+    if trimmed.is_empty() {
+        apply_page_rule(block, &mut pages.default, ctx);
+        return;
+    }
+    for part in trimmed.split(',') {
+        let p = part.trim();
+        if p.is_empty() {
+            apply_page_rule(block, &mut pages.default, ctx);
+        } else if p.eq_ignore_ascii_case(":first") {
+            let target = pages.first.get_or_insert_with(PageRule::default);
+            apply_page_rule(block, target, ctx);
+        } else if p.eq_ignore_ascii_case(":left") {
+            let target = pages.left.get_or_insert_with(PageRule::default);
+            apply_page_rule(block, target, ctx);
+        } else if p.eq_ignore_ascii_case(":right") {
+            let target = pages.right.get_or_insert_with(PageRule::default);
+            apply_page_rule(block, target, ctx);
+        }
+        // Named pages or unknown pseudo-pages are ignored so they never overwrite global `@page`.
+    }
+}
 
 fn apply_page_rule(block: &str, page: &mut PageRule, ctx: &StyleContext) {
     for decl in parse_declarations(block) {
@@ -4523,6 +4676,9 @@ fn apply_declaration(
                 "table-footer-group" => Display::TableFooterGroup,
                 "table-row" => Display::TableRow,
                 "table-cell" => Display::TableCell,
+                "table-caption" => Display::TableCaption,
+                "table-column" => Display::TableColumn,
+                "table-column-group" => Display::TableColumnGroup,
                 "list-item" => Display::ListItem,
                 "none" => Display::None,
                 _ => style.display,
@@ -4829,13 +4985,49 @@ fn apply_declaration(
                 _ => style.visibility_hidden,
             };
         }
-        "overflow" | "overflow-x" | "overflow-y" => {
-            style.overflow = match lower_keyword(val, &mut kw_buf) {
-                "hidden" | "scroll" | "auto" => Overflow::Hidden,
-                "clip" => Overflow::Clip,
-                "visible" => Overflow::Visible,
-                _ => style.overflow,
+        "overflow" => {
+            let mut toks = val.split_ascii_whitespace();
+            if let Some(first) = toks.next() {
+                if let Some(ox) = parse_overflow_kw(first, &mut kw_buf) {
+                    style.overflow_x = ox;
+                    style.overflow_y = toks
+                        .next()
+                        .and_then(|s| parse_overflow_kw(s, &mut kw_buf))
+                        .unwrap_or(ox);
+                }
+            }
+        }
+        "overflow-x" => {
+            if let Some(ox) = parse_overflow_kw(val, &mut kw_buf) {
+                style.overflow_x = ox;
+            }
+        }
+        "overflow-y" => {
+            if let Some(oy) = parse_overflow_kw(val, &mut kw_buf) {
+                style.overflow_y = oy;
+            }
+        }
+        "text-overflow" => {
+            style.text_overflow_ellipsis = match lower_keyword(val, &mut kw_buf) {
+                "ellipsis" => true,
+                "clip" => false,
+                _ => style.text_overflow_ellipsis,
             };
+        }
+        "aspect-ratio" => {
+            if val.eq_ignore_ascii_case("auto") {
+                style.aspect_ratio = None;
+            } else if let Some((a_s, b_s)) = val.split_once('/') {
+                if let (Ok(a), Ok(b)) = (a_s.trim().parse::<f32>(), b_s.trim().parse::<f32>()) {
+                    if a.is_finite() && b.is_finite() && a > 0.0 && b > 0.0 {
+                        style.aspect_ratio = Some(a / b);
+                    }
+                }
+            } else if let Ok(r) = val.parse::<f32>() {
+                if r.is_finite() && r > 0.0 {
+                    style.aspect_ratio = Some(r);
+                }
+            }
         }
         "content" => {
             if let Some(parsed) = parse_content_value(val, el) {
@@ -5201,13 +5393,78 @@ fn apply_declaration(
             style.grid_template_rows = parse_grid_tracks(val, fs, root_fs, vw, vh);
         }
         "grid-column" => {
-            if let Some(span) = parse_grid_span(val) {
-                style.grid_column_span = span;
+            if let Some((start, end, span_opt)) = parse_grid_placement(val) {
+                style.grid_column_start = start;
+                style.grid_column_end = end;
+                if let Some(sp) = span_opt {
+                    style.grid_column_span = sp;
+                }
+            }
+        }
+        "grid-column-start" => {
+            if let Some(gl) = parse_single_grid_line(val) {
+                style.grid_column_start = gl;
+                if let GridLine::Span(sp) = gl {
+                    style.grid_column_span = sp;
+                }
+            }
+        }
+        "grid-column-end" => {
+            if let Some(gl) = parse_single_grid_line(val) {
+                style.grid_column_end = gl;
+                if let GridLine::Span(sp) = gl {
+                    style.grid_column_span = sp;
+                }
             }
         }
         "grid-row" => {
-            if let Some(span) = parse_grid_span(val) {
-                style.grid_row_span = span;
+            if let Some((start, end, span_opt)) = parse_grid_placement(val) {
+                style.grid_row_start = start;
+                style.grid_row_end = end;
+                if let Some(sp) = span_opt {
+                    style.grid_row_span = sp;
+                }
+            }
+        }
+        "grid-row-start" => {
+            if let Some(gl) = parse_single_grid_line(val) {
+                style.grid_row_start = gl;
+                if let GridLine::Span(sp) = gl {
+                    style.grid_row_span = sp;
+                }
+            }
+        }
+        "grid-row-end" => {
+            if let Some(gl) = parse_single_grid_line(val) {
+                style.grid_row_end = gl;
+                if let GridLine::Span(sp) = gl {
+                    style.grid_row_span = sp;
+                }
+            }
+        }
+        "table-layout" => {
+            style.table_layout_fixed = match lower_keyword(val, &mut kw_buf) {
+                "fixed" => true,
+                "auto" => false,
+                _ => style.table_layout_fixed,
+            };
+        }
+        "orphans" => {
+            if val.eq_ignore_ascii_case("inherit") {
+                style.orphans = parent.orphans;
+            } else if let Ok(n) = val.parse::<u16>() {
+                if n >= 1 {
+                    style.orphans = n;
+                }
+            }
+        }
+        "widows" => {
+            if val.eq_ignore_ascii_case("inherit") {
+                style.widows = parent.widows;
+            } else if let Ok(n) = val.parse::<u16>() {
+                if n >= 1 {
+                    style.widows = n;
+                }
             }
         }
         "border-collapse" => {
@@ -6894,7 +7151,27 @@ fn parse_grid_tracks_inner(
             }
             let parts = split_top_level(inner, b',');
             if parts.len() >= 2 {
-                if let Ok(count) = parts[0].trim().parse::<usize>() {
+                let first = parts[0].trim();
+                let is_auto_fit = first.eq_ignore_ascii_case("auto-fit");
+                let is_auto_fill = first.eq_ignore_ascii_case("auto-fill");
+                if is_auto_fit || is_auto_fill {
+                    let mut repeated = Vec::new();
+                    parse_grid_tracks_inner(
+                        parts[1].trim(),
+                        fs,
+                        root_fs,
+                        vw,
+                        vh,
+                        depth + 1,
+                        &mut repeated,
+                    );
+                    if !repeated.is_empty() {
+                        out.push(GridTrack::RepeatAuto {
+                            fit: is_auto_fit,
+                            tracks: repeated,
+                        });
+                    }
+                } else if let Ok(count) = first.parse::<usize>() {
                     let count = count.min(64);
                     let mut repeated = Vec::new();
                     parse_grid_tracks_inner(
@@ -6950,23 +7227,57 @@ fn parse_single_grid_track(tok: &str, fs: f32, root_fs: f32, vw: f32, vh: f32) -
     parse_length_px(t, fs, root_fs, vw, vh).map(GridTrack::Px)
 }
 
-fn parse_grid_span(val: &str) -> Option<u16> {
-    let low = val.trim().to_ascii_lowercase();
-    if let Some(idx) = low.find("span") {
-        let after = low[idx + 4..].trim();
-        let num_tok = after.split_ascii_whitespace().next()?;
-        return num_tok.parse::<u16>().ok().filter(|&n| n > 0);
+fn parse_overflow_kw(val: &str, kw_buf: &mut [u8; 32]) -> Option<Overflow> {
+    match lower_keyword(val.trim(), kw_buf) {
+        "hidden" | "scroll" | "auto" => Some(Overflow::Hidden),
+        "clip" => Some(Overflow::Clip),
+        "visible" => Some(Overflow::Visible),
+        _ => None,
     }
-    // Check `start / span N` handled above; fallback to `start / end`.
-    if let Some(slash) = low.find('/') {
-        let a = low[..slash].trim().parse::<i32>().ok()?;
-        let b = low[slash + 1..].trim().parse::<i32>().ok()?;
-        let diff = (b - a).unsigned_abs() as u16;
-        if diff > 0 {
-            return Some(diff);
+}
+
+fn parse_single_grid_line(val: &str) -> Option<GridLine> {
+    let t = val.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if t.eq_ignore_ascii_case("auto") {
+        return Some(GridLine::Auto);
+    }
+    if t.len() >= 4 && t[..4].eq_ignore_ascii_case("span") {
+        let after = t[4..].trim();
+        let num_tok = after.split_ascii_whitespace().next()?;
+        let n = num_tok.parse::<u16>().ok().filter(|&v| v > 0)?;
+        return Some(GridLine::Span(n));
+    }
+    if let Ok(n) = t.parse::<i16>() {
+        if n != 0 {
+            return Some(GridLine::Line(n));
         }
     }
     None
+}
+
+fn parse_grid_placement(val: &str) -> Option<(GridLine, GridLine, Option<u16>)> {
+    let t = val.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if let Some((a_s, b_s)) = t.split_once('/') {
+        let start = parse_single_grid_line(a_s)?;
+        let end = parse_single_grid_line(b_s)?;
+        let span_opt = match (start, end) {
+            (_, GridLine::Span(n)) | (GridLine::Span(n), _) => Some(n),
+            (GridLine::Line(a), GridLine::Line(b)) if a > 0 && b > a => Some((b - a) as u16),
+            _ => None,
+        };
+        return Some((start, end, span_opt));
+    }
+    let single = parse_single_grid_line(t)?;
+    match single {
+        GridLine::Span(n) => Some((GridLine::Auto, GridLine::Span(n), Some(n))),
+        other => Some((other, GridLine::Auto, None)),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -9217,5 +9528,84 @@ mod tests {
             child.style.font_variant_numeric.0,
             FontVariantNumeric::TABULAR_NUMS | FontVariantNumeric::SLASHED_ZERO
         );
+    }
+
+    #[test]
+    fn page_pseudo_rules_isolate_first_left_right_without_clobbering_default() {
+        let html = r#"<style>
+            @page { size: A4; margin: 20px; }
+            @page :first { margin-top: 80px; }
+            @page :left { margin-left: 40px; }
+            @page :right { margin-right: 45px; }
+        </style><p>Hello</p>"#;
+        let doc = parse_html(html);
+        let out = compute_styles(&doc.body, &doc.styles, &default_ctx("print"));
+
+        assert_eq!(out.page_rule.margin_top, Some(20.0));
+        assert_eq!(out.page_rule.margin_left, Some(20.0));
+        assert_eq!(out.page_rule.margin_right, Some(20.0));
+
+        // Page 1 (idx 0): default + :right + :first (:first wins on margin-top!)
+        let p0 = out.page_rules.resolved_for_page(0);
+        assert_eq!(p0.margin_top, Some(80.0));
+        assert_eq!(p0.margin_right, Some(45.0));
+        assert_eq!(p0.margin_left, Some(20.0));
+
+        // Page 2 (idx 1): default + :left
+        let p1 = out.page_rules.resolved_for_page(1);
+        assert_eq!(p1.margin_top, Some(20.0));
+        assert_eq!(p1.margin_left, Some(40.0));
+        assert_eq!(p1.margin_right, Some(20.0));
+    }
+
+    #[test]
+    fn parses_grid_full_span_autofit_aspect_ratio_overflow_axes_and_hidden_details() {
+        let html = r#"<style>
+            .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+            .full { grid-column: 1 / -1; aspect-ratio: 16 / 9; overflow-x: hidden; overflow-y: visible; text-overflow: ellipsis; }
+            table { table-layout: fixed; }
+            p { orphans: 3; widows: 4; }
+        </style>
+        <div class="grid"><div class="full">Banner</div></div>
+        <div hidden id="h">Secret</div>
+        <details><summary>Sum</summary><p>HiddenBody</p>RawHidden</details>
+        <table><tr><td>A</td></tr></table>
+        <p>Text</p>"#;
+        let doc = parse_html(html);
+        let out = compute_styles(&doc.body, &doc.styles, &default_ctx("print"));
+
+        let elems: Vec<&StyledNode> = out
+            .root
+            .children
+            .iter()
+            .filter(|c| matches!(c.node.kind, DomNodeKind::Element(_)))
+            .collect();
+        let grid = elems[0];
+        assert!(matches!(
+            grid.style.grid_template_columns.as_slice(),
+            [GridTrack::RepeatAuto { fit: true, .. }]
+        ));
+        let full = &grid.children[0];
+        assert_eq!(full.style.grid_column_start, GridLine::Line(1));
+        assert_eq!(full.style.grid_column_end, GridLine::Line(-1));
+        assert!((full.style.aspect_ratio.unwrap() - (16.0 / 9.0)).abs() < 0.001);
+        assert_eq!(full.style.overflow_x, Overflow::Hidden);
+        assert_eq!(full.style.overflow_y, Overflow::Visible);
+        assert!(full.style.text_overflow_ellipsis);
+
+        let hidden_div = elems[1];
+        assert_eq!(hidden_div.style.display, Display::None);
+
+        let details = elems[2];
+        assert_eq!(details.children[0].style.display, Display::Block); // summary
+        assert_eq!(details.children[1].style.display, Display::None); // hidden <p>
+        assert_eq!(details.children.len(), 2); // raw text node omitted when closed
+
+        let table = elems[3];
+        assert!(table.style.table_layout_fixed);
+
+        let para = elems[4];
+        assert_eq!(para.style.orphans, 3);
+        assert_eq!(para.style.widows, 4);
     }
 }

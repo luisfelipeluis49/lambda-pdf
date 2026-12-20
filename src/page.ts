@@ -487,6 +487,35 @@ export class Page {
       parsePageRanges(pageRanges, 1_000_000);
     }
 
+    let imageQuality: number | undefined;
+    if (options.imageQuality !== undefined) {
+      if (
+        typeof options.imageQuality !== "number" ||
+        !Number.isFinite(options.imageQuality) ||
+        options.imageQuality < 1 ||
+        options.imageQuality > 101
+      ) {
+        throw new RangeError(
+          `Invalid imageQuality "${options.imageQuality}": expected a number between 1 and 101.`,
+        );
+      }
+      imageQuality = Math.round(options.imageQuality);
+    }
+
+    let maxImageDpi: number | undefined;
+    if (options.maxImageDpi !== undefined) {
+      if (
+        typeof options.maxImageDpi !== "number" ||
+        !Number.isFinite(options.maxImageDpi) ||
+        options.maxImageDpi <= 0
+      ) {
+        throw new RangeError(
+          `Invalid maxImageDpi "${options.maxImageDpi}": expected a positive finite number.`,
+        );
+      }
+      maxImageDpi = options.maxImageDpi;
+    }
+
     const timeoutMs = options.timeout ?? this._defaultTimeout;
     const { controller, cleanup } = createTimeoutController(timeoutMs);
 
@@ -501,6 +530,15 @@ export class Page {
 
       const waitForFonts = options.waitForFonts ?? true;
       const security = this._mergeSecurity(options.security);
+      const extraHtmlFragments: string[] = [];
+      if (options.displayHeaderFooter) {
+        if (options.headerTemplate) {
+          extraHtmlFragments.push(options.headerTemplate);
+        }
+        if (options.footerTemplate) {
+          extraHtmlFragments.push(options.footerTemplate);
+        }
+      }
       const assets = await collectRemoteAssets(
         this._html,
         this._extraCss,
@@ -508,6 +546,7 @@ export class Page {
         waitForFonts,
         controller.signal,
         security,
+        extraHtmlFragments,
       );
 
       throwIfAborted(controller.signal);
@@ -544,6 +583,8 @@ export class Page {
         extraCss: [...this._extraCss, ...assets.extraCss],
         images: assets.images,
         customFonts: [...this._customFonts, ...assets.customFonts],
+        ...(imageQuality !== undefined ? { imageQuality } : {}),
+        ...(maxImageDpi !== undefined ? { maxImageDpi } : {}),
         ...(options.metadata !== undefined
           ? {
             metadata: {
