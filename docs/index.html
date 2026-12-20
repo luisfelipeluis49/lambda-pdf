@@ -4,24 +4,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>@pdfs/lambda-pdf — Puppeteer-Compatible HTML to PDF in 3.89 MB of Skia WebAssembly</title>
-  <meta name="description" content="A Puppeteer-compatible HTML-to-PDF engine in a 3.89 MB Rust + Skia WebAssembly bundle. Measured against Puppeteer (pptr.dev): 3.84× faster warm renders, 72× smaller deployment, 90.9% lower AWS Lambda cost per million PDFs, and 2.51 MiB wasm-lite for Cloudflare Workers Free Plan.">
+  <meta name="description" content="A Puppeteer-compatible HTML-to-PDF engine in a 3.89 MB Rust + Skia WebAssembly bundle. Runs on 128 MB AWS Lambda (94.6 MB peak PSS), renders 3.76× faster than Puppeteer (pptr.dev), 72× smaller deployment, 90.5% lower AWS Lambda cost per million PDFs, and 2.51 MiB wasm-lite for Cloudflare Workers Free Plan.">
   <link rel="canonical" href="https://luisfelipeluis49.github.io/lambda-pdf/">
   <meta name="robots" content="index, follow">
   <meta name="theme-color" content="#faf9f5">
 
   <meta property="og:title" content="@pdfs/lambda-pdf — HTML to PDF without shipping a browser">
-  <meta property="og:description" content="Puppeteer-compatible HTML/CSS-to-PDF for AWS Lambda, Cloudflare Workers, Deno, Node.js 18+ and Bun. 2.91 MiB full / 2.51 MiB wasm-lite gzipped on Workers, 3.84× faster than Puppeteer, 90.9% lower AWS Lambda cost.">
+  <meta property="og:description" content="Puppeteer-compatible HTML/CSS-to-PDF for 128 MB AWS Lambda (94.6 MB PSS), Cloudflare Workers (2.91 MiB full / 2.51 MiB wasm-lite), Deno, Node.js 18+ and Bun. 3.76× faster than Puppeteer, 90.5% lower Lambda cost.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://luisfelipeluis49.github.io/lambda-pdf/">
   <meta property="og:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="@pdfs/lambda-pdf v0.8.0 vs Puppeteer: 3.84× faster warm renders, 72× smaller deployment, 90.9% lower cost per million PDFs, 2.51 MiB Cloudflare Workers Free Plan">
+  <meta property="og:image:alt" content="@pdfs/lambda-pdf v0.8.1 vs Puppeteer: 3.8× faster warm renders, 72× smaller deployment, 90.5% lower cost per million PDFs, 128 MB AWS Lambda and 2.51 MiB Cloudflare Workers Free Plan">
   <meta property="og:site_name" content="@pdfs/lambda-pdf">
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="@pdfs/lambda-pdf — HTML to PDF without shipping a browser">
-  <meta name="twitter:description" content="Drop-in Puppeteer page.pdf() replacement in 3.89 MB of Rust + Skia WebAssembly. Wins all 6 complexity tiers vs Puppeteer, plus 2.51 MiB wasm-lite for Cloudflare Workers Free Plan.">
+  <meta name="twitter:description" content="Drop-in Puppeteer page.pdf() replacement in 3.89 MB of Rust + Skia WebAssembly. Runs on 128 MB AWS Lambda (94.6 MB PSS), wins all 6 tiers vs Puppeteer, plus 2.51 MiB wasm-lite for Cloudflare Workers.">
   <meta name="twitter:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
 
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%23c2461f%27/%3E%3Ctext%20x=%2716%27%20y=%2723%27%20font-family=%27Georgia%2Cserif%27%20font-size=%2720%27%20text-anchor=%27middle%27%20fill=%27white%27%3E%CE%BB%3C/text%3E%3C/svg%3E">
@@ -38,10 +38,10 @@
         "name": "@pdfs/lambda-pdf",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux, macOS, Windows, AWS Lambda, Cloudflare Workers, Deno, Node.js, Bun",
-        "description": "Puppeteer-compatible HTML and CSS to PDF rendering engine powered by Rust and Google Skia compiled to a single 3.89 MB WebAssembly ESM bundle (plus 2.91 MiB full / 2.51 MiB wasm-lite for Cloudflare Workers) with zero Chromium binary.",
+        "description": "Puppeteer-compatible HTML and CSS to PDF rendering engine powered by Rust and Google Skia compiled to a single 3.89 MB WebAssembly ESM bundle (runs on 128 MB AWS Lambda at 94.6 MB peak PSS, plus 2.91 MiB full / 2.51 MiB wasm-lite for Cloudflare Workers) with zero Chromium binary.",
         "url": "https://luisfelipeluis49.github.io/lambda-pdf/",
         "downloadUrl": "https://jsr.io/@pdfs/lambda-pdf",
-        "softwareVersion": "0.8.0",
+        "softwareVersion": "0.8.1",
         "license": "https://opensource.org/licenses/MIT",
         "offers": {
           "@type": "Offer",
@@ -94,14 +94,14 @@
       <div class="container hero-grid">
         <div>
           <div class="hero-kicker">
-            <span class="tag">v0.8.0</span>
+            <span class="tag">v0.8.1</span>
             <span>Benchmarked against Puppeteer <span data-bind="env.puppeteerVersion">24.43.1</span> on <span data-bind="env.generatedAt" data-fmt="date">2026-12-20</span></span>
           </div>
           <h1>HTML to PDF, without shipping a browser.</h1>
           <p class="hero-lede">
             <code>@pdfs/lambda-pdf</code> renders the same <code>page.pdf()</code> output you get from Puppeteer, using Rust and Google Skia compiled to a
             <span data-bind="c.lambda-pdf.deploymentSizeMb" data-fmt="mb2">3.89 MB</span> WebAssembly module. Same 18 <code>PDFOptions</code> plus PDF/A-2b metadata, native SVG, WOFF2, WebP, and HarfBuzz RTL —
-            runs in a <strong>256 MB AWS Lambda</strong> function or on <strong>Cloudflare Workers</strong> Free Plan (<span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.914 MiB</span> full or <strong>2.510 MiB</strong> <code>wasm-lite</code> with 502 KB headroom and zero <code>nodejs_compat</code>).
+            <strong>runs on 128 MB AWS Lambda</strong> (<span data-bind="tier128.lp.pss" data-fmt="num1">94.6</span> MB peak PSS, <span data-bind="tier128.lp.headroomMb" data-fmt="num1">33.4</span> MB headroom) or <strong>Cloudflare Workers</strong> Free Plan (<span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.915 MiB</span> full or <strong>2.510 MiB</strong> <code>wasm-lite</code> with zero <code>nodejs_compat</code>).
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="./benchmarks.html">Read the benchmark report</a>
@@ -122,7 +122,7 @@
           </div>
           <ul class="hero-facts">
             <li>No Chromium binary</li>
-            <li>AWS Lambda &amp; Cloudflare Workers</li>
+            <li>128 MB AWS Lambda &amp; CF Workers</li>
             <li>Vector SVG, WOFF2, WebP &amp; RTL</li>
             <li>Tagged PDF &amp; PDF/A-2b</li>
           </ul>
@@ -141,19 +141,19 @@
           </div>
           <ul class="h2h-rows">
             <li class="h2h-row">
-              <div class="h2h-metric">Warm render, p50<small>Lower is better</small></div>
+              <div class="h2h-metric">Warm render, p50<button type="button" class="tip-btn" data-tip-help="Median (50th percentile) time to render the canonical business invoice after the runtime is warm. Half of renders finish faster than this." aria-label="Explain warm render p50">?</button><small>Lower is better</small></div>
               <div class="h2h-ratio"><span data-bind="ratio.warm" data-fmt="x">3.8×</span><small>faster</small></div>
               <div class="duo" data-duo="c.lambda-pdf.warmP50Ms,c.puppeteer.warmP50Ms">
-                <div class="duo-row"><span class="duo-name">@pdfs/lambda-pdf</span><span class="duo-track"><span class="duo-area"><span class="duo-bar lp" style="--w:26.0%"></span></span><span class="duo-val" data-bind="c.lambda-pdf.warmP50Ms" data-fmt="ms">26.6 ms</span></span></div>
-                <div class="duo-row"><span class="duo-name">Puppeteer</span><span class="duo-track"><span class="duo-area"><span class="duo-bar" style="--w:100%"></span></span><span class="duo-val" data-bind="c.puppeteer.warmP50Ms" data-fmt="ms">102.1 ms</span></span></div>
+                <div class="duo-row"><span class="duo-name">@pdfs/lambda-pdf</span><span class="duo-track"><span class="duo-area"><span class="duo-bar lp" style="--w:26.6%"></span></span><span class="duo-val" data-bind="c.lambda-pdf.warmP50Ms" data-fmt="ms">26.2 ms</span></span></div>
+                <div class="duo-row"><span class="duo-name">Puppeteer</span><span class="duo-track"><span class="duo-area"><span class="duo-bar" style="--w:100%"></span></span><span class="duo-val" data-bind="c.puppeteer.warmP50Ms" data-fmt="ms">98.6 ms</span></span></div>
               </div>
             </li>
             <li class="h2h-row">
               <div class="h2h-metric">Throughput, one process<small>PDFs per second, higher is better</small></div>
-              <div class="h2h-ratio"><span data-bind="ratio.tput" data-fmt="x">3.8×</span><small>more PDFs/s</small></div>
+              <div class="h2h-ratio"><span data-bind="ratio.tput" data-fmt="x">3.6×</span><small>more PDFs/s</small></div>
               <div class="duo" data-duo="c.lambda-pdf.pdfsPerSec,c.puppeteer.pdfsPerSec">
-                <div class="duo-row"><span class="duo-name">@pdfs/lambda-pdf</span><span class="duo-track"><span class="duo-area"><span class="duo-bar lp" style="--w:100%"></span></span><span class="duo-val"><span data-bind="c.lambda-pdf.pdfsPerSec" data-fmt="num2">36.53</span> /s</span></span></div>
-                <div class="duo-row"><span class="duo-name">Puppeteer</span><span class="duo-track"><span class="duo-area"><span class="duo-bar" style="--w:26.7%"></span></span><span class="duo-val"><span data-bind="c.puppeteer.pdfsPerSec" data-fmt="num2">9.74</span> /s</span></span></div>
+                <div class="duo-row"><span class="duo-name">@pdfs/lambda-pdf</span><span class="duo-track"><span class="duo-area"><span class="duo-bar lp" style="--w:100%"></span></span><span class="duo-val"><span data-bind="c.lambda-pdf.pdfsPerSec" data-fmt="num2">36.83</span> /s</span></span></div>
+                <div class="duo-row"><span class="duo-name">Puppeteer</span><span class="duo-track"><span class="duo-area"><span class="duo-bar" style="--w:27.9%"></span></span><span class="duo-val"><span data-bind="c.puppeteer.pdfsPerSec" data-fmt="num2">10.26</span> /s</span></span></div>
               </div>
             </li>
             <li class="h2h-row">
@@ -165,17 +165,17 @@
               </div>
             </li>
             <li class="h2h-row">
-              <div class="h2h-metric">Cost per 1,000,000 PDFs<small>AWS Lambda, INIT billed, <span data-bind="price.coldPct" data-fmt="num0">2</span>% cold starts</small></div>
-              <div class="h2h-ratio"><span data-bind="pct.cost" data-fmt="pct">90.9%</span><small>cheaper</small></div>
+              <div class="h2h-metric">Cost per 1,000,000 PDFs<button type="button" class="tip-btn" data-tip-help="AWS Lambda bills memory (GB) × duration (seconds, rounded up to 1 ms) plus $0.20 per million requests, including INIT duration on cold starts." aria-label="Explain GB-second billing">?</button><small>AWS Lambda, INIT billed, <span data-bind="price.coldPct" data-fmt="num0">2</span>% cold starts</small></div>
+              <div class="h2h-ratio"><span data-bind="pct.cost" data-fmt="pct">90.5%</span><small>cheaper</small></div>
               <div class="duo" data-duo="c.lambda-pdf.usdPer1MPdfs,c.puppeteer.usdPer1MPdfs">
-                <div class="duo-row"><span class="duo-name">@pdfs/lambda-pdf</span><span class="duo-track"><span class="duo-area"><span class="duo-bar lp" style="--w:9.1%"></span></span><span class="duo-val" data-bind="c.lambda-pdf.usdPer1MPdfs" data-fmt="money" data-usd="0.3">$0.30</span></span></div>
-                <div class="duo-row"><span class="duo-name">Puppeteer</span><span class="duo-track"><span class="duo-area"><span class="duo-bar" style="--w:100%"></span></span><span class="duo-val" data-bind="c.puppeteer.usdPer1MPdfs" data-fmt="money" data-usd="3.28">$3.28</span></span></div>
+                <div class="duo-row"><span class="duo-name">@pdfs/lambda-pdf</span><span class="duo-track"><span class="duo-area"><span class="duo-bar lp" style="--w:9.5%"></span></span><span class="duo-val" data-bind="c.lambda-pdf.usdPer1MPdfs" data-fmt="money" data-usd="0.3">$0.30</span></span></div>
+                <div class="duo-row"><span class="duo-name">Puppeteer</span><span class="duo-track"><span class="duo-area"><span class="duo-bar" style="--w:100%"></span></span><span class="duo-val" data-bind="c.puppeteer.usdPer1MPdfs" data-fmt="money" data-usd="3.16">$3.16</span></span></div>
               </div>
             </li>
           </ul>
           <figcaption class="h2h-foot">
             Steady state on the canonical business-invoice workload, measured on an <span data-bind="env.cpuModel">AMD Ryzen 7 3700X 8-Core Processor</span>.
-            Cost assumes 256 MB arm64 for <code>@pdfs/lambda-pdf</code> and 1769 MB x86_64 for Puppeteer, using desktop-core latency, so it is a lower bound until measured on Lambda.
+            <code>@pdfs/lambda-pdf</code> passes 128 MB Lambda at <span data-bind="tier128.lp.pss" data-fmt="num1">94.6</span> MB PSS; cost above assumes 256 MB arm64 for headroom vs 1769 MB x86_64 for Puppeteer.
             See <a href="./benchmarks.html#tradeoffs">the tradeoffs and caveats</a> for full methodology and limits.
           </figcaption>
         </figure>
@@ -193,17 +193,17 @@
           <div class="finding">
             <div class="finding-fig win"><span data-bind="count.wins.warm" data-fmt="int">6</span> of <span data-bind="count.workloads" data-fmt="int">6</span></div>
             <h3>tiers render faster when warm</h3>
-            <p>Up to <span data-bind="max.speedupWarm" data-fmt="x">4.0×</span> faster (including <span data-bind="w.tier6-stress-megadoc.speedupWarm" data-fmt="x">1.9×</span> faster on the 52-page stress tier with 1.000 text Jaccard), with identical page counts across all six tiers.</p>
+            <p>Up to <span data-bind="max.speedupWarm" data-fmt="x">4.1×</span> faster (including <span data-bind="w.tier6-stress-megadoc.speedupWarm" data-fmt="x">1.9×</span> faster on the 52-page stress tier with 1.000 text Jaccard), with identical page counts across all six tiers.</p>
           </div>
           <div class="finding">
-            <div class="finding-fig win"><span data-bind="pct.cost" data-fmt="pct">90.9%</span></div>
-            <h3>lower AWS Lambda compute cost</h3>
-            <p>A <span data-bind="pkg.lambdaPdfInlineEsmMb" data-fmt="mb2">3.89 MB</span> arm64 package vs a <span data-bind="pkg.chromiumBinaryDirMb" data-fmt="mb">280 MB</span> Chromium container or <span data-bind="c.puppeteer-sparticuz.coldStartMs" data-fmt="ms0">1,705 ms</span> <code>@sparticuz/chromium</code> cold start — beating Puppeteer cold starts on both Deno (<span data-bind="cold.lambda-pdf-deno.p50" data-fmt="ms0">208 ms</span>) and Node.js (<span data-bind="cold.lambda-pdf-node.p50" data-fmt="ms0">289 ms</span>).</p>
+            <div class="finding-fig win"><span data-bind="c.lambda-pdf.minLambdaMemoryMb" data-fmt="int">128</span> MB</div>
+            <h3>minimum AWS Lambda RAM</h3>
+            <p>Passes 128 MB AWS Lambda at <span data-bind="tier128.lp.pss" data-fmt="num1">94.6</span> MB peak PSS (<span data-bind="tier128.lp.headroomMb" data-fmt="num1">33.4</span> MB headroom) while Chromium OOMs at <span data-bind="tier128.cr.pss" data-fmt="num1">179.4</span> MB — cutting Lambda bills by <span data-bind="pct.cost" data-fmt="pct">90.5%</span> with <span data-bind="cold.lambda-pdf-deno.p50" data-fmt="ms0">186 ms</span> Deno / <span data-bind="cold.lambda-pdf-node.p50" data-fmt="ms0">215 ms</span> Node.js cold starts.</p>
           </div>
           <div class="finding">
             <div class="finding-fig"><span data-bind="ratio.size" data-fmt="x">72×</span> smaller</div>
             <h3>deployment artifact</h3>
-            <p>Fits cleanly inside AWS Lambda ZIP uploads (<span data-bind="pkg.awsLambdaZipLimitMb" data-fmt="mb">50.0 MB</span> cap) and Cloudflare Workers Free Plan (<span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.914 MiB</span> full or <strong>2.510 MiB</strong> <code>wasm-lite</code>).</p>
+            <p>Fits cleanly inside AWS Lambda ZIP uploads (<span data-bind="pkg.awsLambdaZipLimitMb" data-fmt="mb">50.0 MB</span> cap) and Cloudflare Workers Free Plan (<span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.915 MiB</span> full or <strong>2.510 MiB</strong> <code>wasm-lite</code>, <code>167 ms</code> cold / <code>26 ms</code> warm in <code>workerd</code>).</p>
           </div>
         </div>
       </div>
@@ -232,18 +232,18 @@ $0.30 per 1,000,000 PDFs
 $0.00030 per 1,000 PDFs
 Baseline
 AWS Lambda 256 MB arm64, 98% warm + 2% cold (INIT billed), + $0.20/1M requests."><rect x="262" y="16" width="780" height="40" fill="transparent"></rect><path d="M262,28h51.34606554748086a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-51.34606554748086z" fill="#c2461f"></path><text class="viz-val" x="323.34606554748086" y="40">$0.30</text></g><text class="viz-annot viz-annot-win" x="1146" y="40" text-anchor="end">1×</text><text class="viz-label" x="250" y="77" text-anchor="end">Puppeteer (pptr.dev)</text><text class="viz-sub" x="250" y="92" text-anchor="end">1769 MB x86_64, measured</text><g data-tip="Puppeteer (pptr.dev)
-$3.28 per 1,000,000 PDFs
+$3.16 per 1,000,000 PDFs
+$0.0032 per 1,000 PDFs
+10.5× the cost of @pdfs/lambda-pdf
+AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="60" width="780" height="40" fill="transparent"></rect><path d="M262,72h169.96370158373486a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-169.96370158373486z" fill="#64748b"></path><text class="viz-val" x="441.96370158373486" y="84">$3.16</text></g><text class="viz-annot" x="1146" y="84" text-anchor="end">10.5×</text><text class="viz-label" x="250" y="121" text-anchor="end">Playwright (playwright.dev)</text><text class="viz-sub" x="250" y="136" text-anchor="end">1769 MB x86_64, measured</text><g data-tip="Playwright (playwright.dev)
+$3.29 per 1,000,000 PDFs
 $0.0033 per 1,000 PDFs
-10.9× the cost of @pdfs/lambda-pdf
-AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="60" width="780" height="40" fill="transparent"></rect><path d="M262,72h171.8413658705548a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-171.8413658705548z" fill="#64748b"></path><text class="viz-val" x="443.8413658705548" y="84">$3.28</text></g><text class="viz-annot" x="1146" y="84" text-anchor="end">10.9×</text><text class="viz-label" x="250" y="121" text-anchor="end">Playwright (playwright.dev)</text><text class="viz-sub" x="250" y="136" text-anchor="end">1769 MB x86_64, measured</text><g data-tip="Playwright (playwright.dev)
-$3.33 per 1,000,000 PDFs
-$0.0033 per 1,000 PDFs
-11.1× the cost of @pdfs/lambda-pdf
-AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="104" width="780" height="40" fill="transparent"></rect><path d="M262,116h172.60353108673308a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-172.60353108673308z" fill="#64748b"></path><text class="viz-val" x="444.6035310867331" y="128">$3.33</text></g><text class="viz-annot" x="1146" y="128" text-anchor="end">11.1×</text><text class="viz-label" x="250" y="165" text-anchor="end">Puppeteer + @sparticuz/chromium</text><text class="viz-sub" x="250" y="180" text-anchor="end">2048 MB x86_64, measured + model</text><g data-tip="Puppeteer + @sparticuz/chromium
-$4.70 per 1,000,000 PDFs
-$0.0047 per 1,000 PDFs
-15.7× the cost of @pdfs/lambda-pdf
-AWS Lambda 2048 MB x86_64, 98% warm + 2% cold including +1400 ms brotli /tmp unpack."><rect x="262" y="148" width="780" height="40" fill="transparent"></rect><path d="M262,160h189.96335152054326a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-189.96335152054326z" fill="#64748b"></path><text class="viz-val" x="461.96335152054326" y="172">$4.70</text></g><text class="viz-annot" x="1146" y="172" text-anchor="end">15.7×</text><text class="viz-label" x="250" y="209" text-anchor="end">Browserless</text><text class="viz-sub" x="250" y="224" text-anchor="end">published pricing</text><g data-tip="Browserless
+11.0× the cost of @pdfs/lambda-pdf
+AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed)."><rect x="262" y="104" width="780" height="40" fill="transparent"></rect><path d="M262,116h171.99472416219703a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-171.99472416219703z" fill="#64748b"></path><text class="viz-val" x="443.99472416219703" y="128">$3.29</text></g><text class="viz-annot" x="1146" y="128" text-anchor="end">11.0×</text><text class="viz-label" x="250" y="165" text-anchor="end">Puppeteer + @sparticuz/chromium</text><text class="viz-sub" x="250" y="180" text-anchor="end">2048 MB x86_64, measured + model</text><g data-tip="Puppeteer + @sparticuz/chromium
+$4.56 per 1,000,000 PDFs
+$0.0046 per 1,000 PDFs
+15.2× the cost of @pdfs/lambda-pdf
+AWS Lambda 2048 MB x86_64, 98% warm + 2% cold including +1400 ms brotli /tmp unpack."><rect x="262" y="148" width="780" height="40" fill="transparent"></rect><path d="M262,160h188.43992174907447a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-188.43992174907447z" fill="#64748b"></path><text class="viz-val" x="460.4399217490745" y="172">$4.56</text></g><text class="viz-annot" x="1146" y="172" text-anchor="end">15.2×</text><text class="viz-label" x="250" y="209" text-anchor="end">Browserless</text><text class="viz-sub" x="250" y="224" text-anchor="end">published pricing</text><g data-tip="Browserless
 $780 per 1,000,000 PDFs
 $0.78 per 1,000 PDFs
 2,600× the cost of @pdfs/lambda-pdf
@@ -260,19 +260,53 @@ Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262
         </figure>
 
         <div class="table-wrap" style="margin-top:20px">
-          <table>
-            <caption class="sr-only">Cost comparison per 1,000 and per 1,000,000 PDFs</caption>
+          <table class="tbl-4">
+            <caption class="sr-only">Cost comparison per 1,000,000 PDFs across seven rendering options</caption>
+            <colgroup><col class="c1"><col class="c2"><col class="c3"><col class="c4"></colgroup>
             <thead>
               <tr>
-                <th scope="col">Option</th>
-                <th scope="col">Source</th>
-                <th scope="col" class="num">Per 1,000 PDFs</th>
-                <th scope="col" class="num">Per 1,000,000 PDFs</th>
-                <th scope="col" class="num">× lambda-pdf</th>
-                <th scope="col" class="num">lambda-pdf saves</th>
+                <th scope="col">Engine</th>
+                <th scope="col">Billing / Infra</th>
+                <th scope="col" class="num">Cost / 1M<button type="button" class="tip-btn" data-tip-help="Total monthly cost for 1,000,000 invoices. AWS Lambda rows bill memory (GB) × duration (s) + $0.20/1M requests (98% warm, 2% cold with INIT billed). Hosted APIs use published pricing." aria-label="Explain Cost per 1M PDFs">?</button></th>
+                <th scope="col" class="num">vs lambda-pdf</th>
               </tr>
             </thead>
-            <tbody id="tbl-economics"><!--SSR:tbl-economics--><tr class="row-lp"><td class="cell-name"><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">@pdfs/lambda-pdf</a><span class="cell-sub">Rust + Skia Wasm</span></td><td><span class="badge badge-src">measured</span></td><td class="num"><span data-usd="0.0003">$0.00030</span></td><td class="num"><span data-usd="0.3">$0.30</span></td><td class="num cell-muted">1×</td><td class="num cell-muted">baseline</td></tr><tr class=""><td class="cell-name"><a href="https://pptr.dev/" target="_blank" rel="noopener noreferrer">Puppeteer (pptr.dev)</a><span class="cell-sub">puppeteer-core@24.43.1 + Chromium (Container Image)</span></td><td><span class="badge badge-src">measured</span></td><td class="num"><span data-usd="0.00328">$0.0033</span></td><td class="num"><span data-usd="3.28">$3.28</span></td><td class="num">10.9×</td><td class="num cell-win">90.9%</td></tr><tr class=""><td class="cell-name"><a href="https://github.com/Sparticuz/chromium" target="_blank" rel="noopener noreferrer">Puppeteer + @sparticuz/chromium</a><span class="cell-sub">puppeteer-core@24.43.1 + @sparticuz/chromium (ZIP/Layer)</span></td><td><span class="badge badge-src">measured + model</span></td><td class="num"><span data-usd="0.0047">$0.0047</span></td><td class="num"><span data-usd="4.7">$4.70</span></td><td class="num">15.7×</td><td class="num cell-win">93.6%</td></tr><tr class=""><td class="cell-name"><a href="https://playwright.dev/" target="_blank" rel="noopener noreferrer">Playwright (playwright.dev)</a><span class="cell-sub">playwright-core@1.66.1 + Chromium</span></td><td><span class="badge badge-src">measured</span></td><td class="num"><span data-usd="0.00333">$0.0033</span></td><td class="num"><span data-usd="3.33">$3.33</span></td><td class="num">11.1×</td><td class="num cell-win">91.0%</td></tr><tr class=""><td class="cell-name"><a href="https://www.browserless.io/pricing" target="_blank" rel="noopener noreferrer">Browserless</a><span class="cell-sub">Hosted Chrome API</span></td><td><span class="badge badge-src">published price</span></td><td class="num"><span data-usd="0.78">$0.78</span></td><td class="num"><span data-usd="780">$780</span></td><td class="num">2,600×</td><td class="num cell-win">99.962%</td></tr><tr class=""><td class="cell-name"><a href="https://pdfshift.io/pricing" target="_blank" rel="noopener noreferrer">PDFShift</a><span class="cell-sub">Hosted Chromium API</span></td><td><span class="badge badge-src">published price</span></td><td class="num"><span data-usd="1">$1.00</span></td><td class="num"><span data-usd="999">$999</span></td><td class="num">3,330×</td><td class="num cell-win">99.970%</td></tr><tr class=""><td class="cell-name"><a href="https://docraptor.com/pricing" target="_blank" rel="noopener noreferrer">DocRaptor</a><span class="cell-sub">Hosted Prince XML API</span></td><td><span class="badge badge-src">published price</span></td><td class="num"><span data-usd="25">$25.00</span></td><td class="num"><span data-usd="25000">$25,000</span></td><td class="num">83,333×</td><td class="num cell-win">99.999%</td></tr><!--/SSR:tbl-economics--></tbody>
+            <tbody id="tbl-economics"><!--SSR:tbl-economics--><tr class="row-lp">
+      <td class="cell-name"><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">@pdfs/lambda-pdf</a><span class="cell-sub">Rust + Skia Wasm</span></td>
+      <td><span class="badge badge-src">measured</span><span class="cell-sub">256 MB arm64</span></td>
+      <td class="num"><strong><span data-usd="0.3">$0.30</span></strong><span class="cell-sub"><span data-usd="0.0003">$0.00030</span> / 1k</span></td>
+      <td class="num cell-muted">1×<span class="cell-sub">baseline</span></td>
+    </tr><tr class="">
+      <td class="cell-name"><a href="https://pptr.dev/" target="_blank" rel="noopener noreferrer">Puppeteer (pptr.dev)</a><span class="cell-sub">puppeteer-core@24.43.1 + Chromium (Container Image)</span></td>
+      <td><span class="badge badge-src">measured</span><span class="cell-sub">1769 MB x86_64</span></td>
+      <td class="num"><strong><span data-usd="3.16">$3.16</span></strong><span class="cell-sub"><span data-usd="0.00316">$0.0032</span> / 1k</span></td>
+      <td class="num cell-win">90.5% less<span class="cell-sub">10.5× cost</span></td>
+    </tr><tr class="">
+      <td class="cell-name"><a href="https://github.com/Sparticuz/chromium" target="_blank" rel="noopener noreferrer">Puppeteer + @sparticuz/chromium</a><span class="cell-sub">puppeteer-core@24.43.1 + @sparticuz/chromium (ZIP/Layer)</span></td>
+      <td><span class="badge badge-src">measured + model</span><span class="cell-sub">2048 MB x86_64</span></td>
+      <td class="num"><strong><span data-usd="4.56">$4.56</span></strong><span class="cell-sub"><span data-usd="0.00456">$0.0046</span> / 1k</span></td>
+      <td class="num cell-win">93.4% less<span class="cell-sub">15.2× cost</span></td>
+    </tr><tr class="">
+      <td class="cell-name"><a href="https://playwright.dev/" target="_blank" rel="noopener noreferrer">Playwright (playwright.dev)</a><span class="cell-sub">playwright-core@1.66.1 + Chromium</span></td>
+      <td><span class="badge badge-src">measured</span><span class="cell-sub">1769 MB x86_64</span></td>
+      <td class="num"><strong><span data-usd="3.29">$3.29</span></strong><span class="cell-sub"><span data-usd="0.00329">$0.0033</span> / 1k</span></td>
+      <td class="num cell-win">90.9% less<span class="cell-sub">11.0× cost</span></td>
+    </tr><tr class="">
+      <td class="cell-name"><a href="https://www.browserless.io/pricing" target="_blank" rel="noopener noreferrer">Browserless</a><span class="cell-sub">Hosted Chrome API</span></td>
+      <td><span class="badge badge-src">published price</span><span class="cell-sub">Hosted API</span></td>
+      <td class="num"><strong><span data-usd="780">$780</span></strong><span class="cell-sub"><span data-usd="0.78">$0.78</span> / 1k</span></td>
+      <td class="num cell-win">99.962% less<span class="cell-sub">2,600× cost</span></td>
+    </tr><tr class="">
+      <td class="cell-name"><a href="https://pdfshift.io/pricing" target="_blank" rel="noopener noreferrer">PDFShift</a><span class="cell-sub">Hosted Chromium API</span></td>
+      <td><span class="badge badge-src">published price</span><span class="cell-sub">Hosted API</span></td>
+      <td class="num"><strong><span data-usd="999">$999</span></strong><span class="cell-sub"><span data-usd="1">$1.00</span> / 1k</span></td>
+      <td class="num cell-win">99.970% less<span class="cell-sub">3,330× cost</span></td>
+    </tr><tr class="">
+      <td class="cell-name"><a href="https://docraptor.com/pricing" target="_blank" rel="noopener noreferrer">DocRaptor</a><span class="cell-sub">Hosted Prince XML API</span></td>
+      <td><span class="badge badge-src">published price</span><span class="cell-sub">Hosted API</span></td>
+      <td class="num"><strong><span data-usd="25000">$25,000</span></strong><span class="cell-sub"><span data-usd="25">$25.00</span> / 1k</span></td>
+      <td class="num cell-win">99.999% less<span class="cell-sub">83,333× cost</span></td>
+    </tr><!--/SSR:tbl-economics--></tbody>
           </table>
         </div>
         <p class="tbl-note">Hosted API prices from <a href="https://www.browserless.io/pricing" target="_blank" rel="noopener noreferrer">browserless.io</a>, <a href="https://pdfshift.io/pricing" target="_blank" rel="noopener noreferrer">pdfshift.io</a> and <a href="https://docraptor.com/pricing" target="_blank" rel="noopener noreferrer">docraptor.com</a>, as of <span data-bind="fx.asOf">2026-12-19</span>. Hosted APIs include servers and operations you would otherwise run yourself.</p>
@@ -283,42 +317,58 @@ Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262
       <div class="container">
         <div class="section-head">
           <h2 id="calc-title">Estimate your own bill</h2>
-          <p>Pick a measured workload and your monthly volume. The <a href="./benchmarks.html#economics">full calculator</a> adds architecture, memory, deployment mode, a custom exchange rate and the formula behind every number.</p>
+          <p>Pick a measured workload, volume, Lambda memory tier (down to 128 MB), architecture and AWS Free Tier — and compare AWS Lambda against Cloudflare Workers Paid, Puppeteer, Playwright and hosted APIs. The <a href="./benchmarks.html#economics">full calculator</a> also adds a custom exchange rate.</p>
         </div>
 
         <div class="calc calc-compact" data-calc="compact">
           <div class="calc-controls">
             <div class="field">
-              <label class="field-label" for="calc-idx-workload">Workload</label>
+              <label class="field-label" for="calc-idx-workload"><span class="label-inline">Workload<button type="button" class="tip-btn" data-tip-help="Each of the 6 complexity tiers uses its own measured warm p50 and cold-start timings from results.json." aria-label="Explain workload selector">?</button></span></label>
               <select class="select" id="calc-idx-workload" data-c="workload">
                 <option value="tier2-business-invoice">Tier 2: Styled Business Invoice</option>
               </select>
             </div>
             <div class="field">
-              <label class="field-label" for="calc-idx-volume">Monthly volume <span class="field-value" data-o="volume">1,000,000 PDFs / month</span></label>
+              <label class="field-label" for="calc-idx-volume"><span class="label-inline">Monthly volume<button type="button" class="tip-btn" data-tip-help="Logarithmic slider from 1,000 to 100 million PDFs per month, or pick a quick volume preset below." aria-label="Explain monthly volume">?</button></span> <span class="field-value" data-o="volume">1,000,000 PDFs / month</span></label>
               <input type="range" id="calc-idx-volume" min="0" max="1000" step="1" value="600" data-c="volume" aria-describedby="calc-idx-volume-help">
               <div class="pill-row" role="group" aria-label="Volume presets">
                 <button class="pill" type="button" data-volume="10000" aria-pressed="false">10k</button>
                 <button class="pill" type="button" data-volume="100000" aria-pressed="false">100k</button>
-                <button class="pill" type="button" data-volume="500000" aria-pressed="false">500k</button>
                 <button class="pill" type="button" data-volume="1000000" aria-pressed="true">1M</button>
-                <button class="pill" type="button" data-volume="5000000" aria-pressed="false">5M</button>
                 <button class="pill" type="button" data-volume="10000000" aria-pressed="false">10M</button>
-                <button class="pill" type="button" data-volume="50000000" aria-pressed="false">50M</button>
               </div>
               <p class="field-help" id="calc-idx-volume-help">Log scale from 1,000 to 100 million PDFs.</p>
             </div>
             <div class="field">
-              <label class="field-label" for="calc-idx-cold">Cold-start share <span class="field-value" data-o="cold">2.0%</span></label>
+              <span class="field-label"><span class="label-inline">Lambda memory tier<button type="button" class="tip-btn" data-tip-help="AWS Lambda allocates CPU proportionally to RAM. v0.8.1 passes 128 MB at 94.6 MB peak PSS (minimum verified); 256 MB is recommended for burst headroom." aria-label="Explain Lambda memory tier">?</button></span></span>
+              <div class="pill-row" role="group" aria-label="Lambda memory tier">
+                <button class="pill" type="button" data-mem="128" aria-pressed="false">128 MB <small>min</small></button>
+                <button class="pill" type="button" data-mem="256" aria-pressed="true">256 MB</button>
+                <button class="pill" type="button" data-mem="512" aria-pressed="false">512 MB</button>
+              </div>
+            </div>
+            <div class="field">
+              <span class="field-label"><span class="label-inline">AWS architecture<button type="button" class="tip-btn" data-tip-help="AWS Graviton (arm64) costs 20% less per GB-second than x86_64 ($0.0000133334 vs $0.0000166667/GB-s)." aria-label="Explain arm64 vs x86_64">?</button></span></span>
+              <div class="pill-row" role="group" aria-label="Architecture">
+                <button class="pill" type="button" data-arch="arm64" aria-pressed="true">arm64 <small>-20%</small></button>
+                <button class="pill" type="button" data-arch="x86_64" aria-pressed="false">x86_64</button>
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label" for="calc-idx-cold"><span class="label-inline">Cold-start share<button type="button" class="tip-btn" data-tip-help="Percentage of PDF requests hitting a cold Lambda container. Since Aug 2025, AWS Lambda bills INIT duration on every cold start." aria-label="Explain cold-start share and INIT billing">?</button></span> <span class="field-value" data-o="cold">2.0%</span></label>
               <input type="range" id="calc-idx-cold" min="0" max="25" step="0.5" value="2" data-c="cold">
             </div>
-            <label class="switch"><input type="checkbox" checked data-c="init"><span class="switch-track" aria-hidden="true"></span><span data-o="init">INIT duration billed</span></label>
+            <div class="switch-stack">
+              <label class="switch"><input type="checkbox" checked data-c="init"><span class="switch-track" aria-hidden="true"></span><span data-o="init">INIT duration billed (Aug 2025 AWS rule)</span></label>
+              <label class="switch"><input type="checkbox" data-c="free-tier"><span class="switch-track" aria-hidden="true"></span><span class="label-inline">Apply AWS Lambda Free Tier (1M req + 400k GB-s/mo)<button type="button" class="tip-btn" data-tip-help="Subtracts AWS's permanent monthly free tier (1,000,000 requests and 400,000 GB-seconds) from every Lambda row, clamped at $0.00." aria-label="Explain AWS Lambda Free Tier">?</button></span></label>
+              <label class="switch"><input type="checkbox" data-c="cf-base"><span class="switch-track" aria-hidden="true"></span><span class="label-inline">Include $5/mo Workers Paid base fee<button type="button" class="tip-btn" data-tip-help="Cloudflare Workers Paid charges a $5/mo base subscription plus $0.30/1M requests and $0.02/1M CPU-ms incremental. Toggle off to compare pure per-PDF incremental usage." aria-label="Explain Cloudflare Workers Paid base fee">?</button></span></label>
+            </div>
           </div>
           <div class="calc-output" aria-live="polite">
             <div class="calc-headline">
               <div class="k" data-o="headline-k">Annual savings vs Puppeteer (pptr.dev)</div>
-              <div class="v" data-o="headline">$28.41</div>
-              <div class="d" data-o="headline-d">88.8% lower bill: $0.30 vs $2.67 per month at 1M PDFs.</div>
+              <div class="v" data-o="headline">$29.60</div>
+              <div class="d" data-o="headline-d">89.3% lower bill: $0.30 vs $2.77 per month at 1M PDFs.</div>
             </div>
             <div class="calc-cards">
               <div class="calc-card"><div class="k">Monthly bill</div><div class="v" data-o="monthly">$0.30</div></div>
@@ -327,7 +377,11 @@ Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262
               <div class="calc-card"><div class="k">Per 1,000,000 PDFs</div><div class="v" data-o="per1m">$0.30</div></div>
             </div>
             <div class="calc-rows" data-o="rows"></div>
-            <p class="calc-note">@pdfs/lambda-pdf on 256 MB arm64; Puppeteer on a 1769 MB x86_64 container image. Bars use a log scale. <span data-fx-note>Shown in US dollars.</span></p>
+            <details class="audit">
+              <summary>Audit the math</summary>
+              <pre data-o="audit">Enable JavaScript to see the live formula with substituted values.</pre>
+            </details>
+            <p class="calc-note">AWS Lambda rows bill GB-seconds × rate + requests (1 ms granularity); Cloudflare Workers Paid uses $0.30/1M req + $0.02/1M CPU-ms. Bars use a log scale. <span data-fx-note>Shown in US dollars.</span></p>
           </div>
         </div>
       </div>
@@ -345,7 +399,7 @@ Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262
             <ol class="steps">
               <li><strong>Swap the import</strong>Replace <code>puppeteer</code>, <code>puppeteer-core</code> and <code>@sparticuz/chromium</code> with <code>@pdfs/lambda-pdf</code>.</li>
               <li><strong>Delete launch flags</strong><code>executablePath</code>, <code>--no-sandbox</code> and Chromium layers have nothing to point at.</li>
-              <li><strong>Shrink the function</strong>Start at 256–512 MB instead of 1769–2048 MB, and deploy as a plain ZIP.</li>
+              <li><strong>Shrink the function</strong>Start at 128–256 MB instead of 1769–2048 MB, and deploy as a plain ZIP.</li>
             </ol>
           </div>
           <div>
@@ -439,7 +493,7 @@ Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262
               </div>
               <p class="tab-note">
                 Cloudflare Workers blocks runtime <code>WebAssembly.compile(bytes)</code> and caps Free-plan uploads at 3 MiB gzipped.
-                <code>@pdfs/lambda-pdf/workers</code> ships a <span data-bind="cf.workersJsGzipKb" data-fmt="kb">11.4 KB</span> runtime + static <span data-bind="cf.wasmGzipMiB" data-fmt="mib">2.903 MiB</span> <code>.wasm</code> (<span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.914 MiB</span> total) with zero <code>nodejs_compat</code> — or use the companion npm package's <code>@pdfs/lambda-pdf/wasm-lite</code> at <strong>2.510 MiB</strong> gzipped (<strong>502 KB</strong> Free Plan headroom, 21 ms warm p50).
+                <code>@pdfs/lambda-pdf/workers</code> ships a <span data-bind="cf.workersJsGzipKb" data-fmt="kb">11.4 KB</span> runtime + static <span data-bind="cf.wasmGzipMiB" data-fmt="mib">2.903 MiB</span> <code>.wasm</code> (<span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.915 MiB</span> total, <code>26 ms</code> warm p50) with zero <code>nodejs_compat</code> — or use the companion npm package's <code>@pdfs/lambda-pdf/wasm-lite</code> at <strong>2.510 MiB</strong> gzipped (<strong>502 KB</strong> Free Plan headroom, 21 ms warm p50).
                 <a href="./benchmarks.html#cloudflare-workers">See workerd benchmarks</a> or <a href="./docs.html#cloudflare-workers">Workers guide</a>.
               </p>
             </div>
@@ -499,7 +553,7 @@ Published Dec 2026 pricing: $25.00/1k Silver plan ($29.80/1k Max)."><rect x="262
           <article class="feature">
             <div class="feature-glyph" aria-hidden="true">3.89 MB</div>
             <h3>AWS Lambda, Workers &amp; Edge</h3>
-            <p>Ships as one <span data-bind="pkg.lambdaPdfInlineEsmMb" data-fmt="mb2">3.89 MB</span> inline ESM for AWS Lambda (256–512 MB <code>arm64</code>), Deno, Node.js 18+ and Bun, plus <code>@pdfs/lambda-pdf/workers</code> (<span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.914 MiB</span> full or <code>2.510 MiB</code> <code>wasm-lite</code> with 502 KB Free Plan headroom and zero <code>nodejs_compat</code>) and an optional native Rust <code>cdylib</code> hook.</p>
+            <p>Ships as one <span data-bind="pkg.lambdaPdfInlineEsmMb" data-fmt="mb2">3.89 MB</span> inline ESM that passes <strong>128 MB AWS Lambda</strong> (<span data-bind="tier128.lp.pss" data-fmt="num1">94.6</span> MB PSS; 256 MB recommended for burst) alongside Deno, Node.js 18+ and Bun, plus <code>@pdfs/lambda-pdf/workers</code> (<span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.915 MiB</span> full or <code>2.510 MiB</code> <code>wasm-lite</code> with 502 KB Free Plan headroom and zero <code>nodejs_compat</code>) and an optional native Rust <code>cdylib</code> hook.</p>
           </article>
           <article class="feature">
             <div class="feature-glyph" aria-hidden="true">Aa</div>

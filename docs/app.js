@@ -158,10 +158,17 @@ function fmtMoney(usd, opt = {}) {
 /* AWS Lambda cost model — exact port of benchmarks/cost_model.ts           */
 /* ------------------------------------------------------------------------ */
 
+const AWS_FREE_GB_SEC = 400_000;
+const AWS_FREE_REQUESTS = 1_000_000;
+const CF_WORKERS_REQ_PER_1M_USD = 0.30;
+const CF_WORKERS_CPU_MS_PER_1M_USD = 0.02;
+const CF_WORKERS_BASE_FEE_USD = 5.0;
+
 /**
  * Monthly AWS Lambda bill in USD for `volume` invocations.
  * INIT billed:   blended = (1 − r) × ceil(warm ms) + r × ceil(cold ms)   (computeLambdaCostWithInitUsdPer1M)
  * INIT unbilled: every invocation billed at ceil(warm ms)               (computeLambdaCostUsdPer1M)
+ * Free Tier (optional): subtracts 1,000,000 requests and 400,000 GB-seconds per month (clamped at $0).
  */
 function lambdaCost(p, P) {
   const rate = p.arch === "arm64" ? P.awsArm64PerGbSecUsd : P.awsX86PerGbSecUsd;
@@ -172,8 +179,11 @@ function lambdaCost(p, P) {
     ? (1 - r) * (warmBilledMs / 1000) + r * (coldBilledMs / 1000)
     : warmBilledMs / 1000;
   const gbSeconds = (p.memMb / 1024) * blendedSec * p.volume;
-  const computeUsd = gbSeconds * rate;
-  const requestUsd = (p.volume / 1_000_000) * P.awsRequestsPer1MUsd;
+  const freeTier = Boolean(p.freeTier);
+  const billableGbSeconds = freeTier ? Math.max(0, gbSeconds - AWS_FREE_GB_SEC) : gbSeconds;
+  const billableRequests = freeTier ? Math.max(0, p.volume - AWS_FREE_REQUESTS) : p.volume;
+  const computeUsd = billableGbSeconds * rate;
+  const requestUsd = (billableRequests / 1_000_000) * P.awsRequestsPer1MUsd;
   return {
     usd: computeUsd + requestUsd,
     rate,
@@ -182,8 +192,40 @@ function lambdaCost(p, P) {
     coldBilledMs,
     blendedSec,
     gbSeconds,
+    billableGbSeconds,
+    billableRequests,
+    freeTier,
     computeUsd,
     requestUsd,
+  };
+}
+
+/** Monthly Cloudflare Workers Paid cost in USD for `volume` invocations. */
+function workersPaidCost(w, report, s) {
+  const cf = report.cloudflareWorkers;
+  const match = cf && cf.tierLatencies ? cf.tierLatencies.find((t) => t.id === w.id) : null;
+  let cpuMs;
+  let modeled = false;
+  if (match) {
+    cpuMs = match.warmMs;
+  } else {
+    const t2 = report.complexityWorkloads.find((x) => x.id === "tier2-business-invoice");
+    const scale = cf && t2 && t2.lambdaPdf.warmP50Ms > 0 ? cf.warmP50Ms / t2.lambdaPdf.warmP50Ms : 1;
+    cpuMs = w.lambdaPdf.warmP50Ms * scale;
+    modeled = true;
+  }
+  const requestUsd = (s.volume / 1_000_000) * CF_WORKERS_REQ_PER_1M_USD;
+  const totalCpuMs = s.volume * cpuMs;
+  const cpuUsd = (totalCpuMs / 1_000_000) * CF_WORKERS_CPU_MS_PER_1M_USD;
+  const baseFeeUsd = s.workersBaseFee ? CF_WORKERS_BASE_FEE_USD : 0;
+  return {
+    usd: baseFeeUsd + requestUsd + cpuUsd,
+    cpuMs,
+    totalCpuMs,
+    requestUsd,
+    cpuUsd,
+    baseFeeUsd,
+    modeled,
   };
 }
 
@@ -207,7 +249,12 @@ function calcScenario(report, s) {
   // modeled by scaling Puppeteer's per-workload timings with the measured ratio.
   const pwWarmRatio = pwWarm && pptrWarm ? pwWarm.stats.p50Ms / pptrWarm.stats.p50Ms : 1;
   const pwColdRatio = pwCold && pptrCold ? pwCold.stats.p50Ms / pptrCold.stats.p50Ms : 1;
-  const base = { volume: s.volume, coldRatio: s.coldRatio, initBilling: s.initBilling };
+  const base = {
+    volume: s.volume,
+    coldRatio: s.coldRatio,
+    initBilling: s.initBilling,
+    freeTier: Boolean(s.freeTier),
+  };
 
   const lines = [];
   const lp = lambdaCost({
@@ -220,18 +267,30 @@ function calcScenario(report, s) {
   lines.push({
     id: "lambda-pdf",
     kind: "lp",
-    name: "@pdfs/lambda-pdf",
-    sub: `${s.memMb} MB ${s.arch === "arm64" ? "arm64 Graviton" : "x86_64"}, measured`,
+    name: "@pdfs/lambda-pdf (AWS Lambda)",
+    sub: `${s.memMb} MB ${s.arch === "arm64" ? "arm64 Graviton" : "x86_64"}${s.freeTier ? ", Free Tier applied" : ""}, measured`,
     usd: lp.usd,
     detail: { ...lp, memMb: s.memMb, arch: s.arch, warmMs: w.lambdaPdf.warmP50Ms, coldMs: w.lambdaPdf.coldStartMs },
   });
+
+  if (report.cloudflareWorkers) {
+    const cf = workersPaidCost(w, report, s);
+    lines.push({
+      id: "cloudflare-workers",
+      kind: "workers",
+      name: "@pdfs/lambda-pdf/workers (CF Workers Paid)",
+      sub: `${fmtNum(cf.cpuMs, 0)} ms CPU${cf.modeled ? " (modeled)" : " (workerd)"}, $0.30/1M req + $0.02/1M CPU-ms${s.workersBaseFee ? " + $5/mo base" : " incremental"}`,
+      usd: cf.usd,
+      detail: cf,
+    });
+  }
 
   const pp = lambdaCost({ ...base, memMb: 1769, arch: "x86_64", warmMs: w.chromium.warmP50Ms, coldMs: w.chromium.coldStartMs }, P);
   lines.push({
     id: "puppeteer",
     kind: "self",
     name: "Puppeteer (pptr.dev)",
-    sub: "1769 MB x86_64 container image, measured",
+    sub: `1769 MB x86_64 container image${s.freeTier ? ", Free Tier applied" : ""}, measured`,
     usd: pp.usd,
     detail: { ...pp, memMb: 1769, arch: "x86_64", warmMs: w.chromium.warmP50Ms, coldMs: w.chromium.coldStartMs },
   });
@@ -242,7 +301,7 @@ function calcScenario(report, s) {
     id: "puppeteer-sparticuz",
     kind: "self",
     name: "Puppeteer + @sparticuz/chromium",
-    sub: `2048 MB x86_64 ZIP/layer, +${fmtInt(P.sparticuzBrotliUnpackMs)} ms /tmp unpack`,
+    sub: `2048 MB x86_64 ZIP/layer, +${fmtInt(P.sparticuzBrotliUnpackMs)} ms /tmp unpack${s.freeTier ? ", Free Tier" : ""}`,
     usd: sp.usd,
     detail: { ...sp, memMb: 2048, arch: "x86_64", warmMs: w.chromium.warmP50Ms, coldMs: spColdMs },
   });
@@ -254,7 +313,7 @@ function calcScenario(report, s) {
     id: "playwright",
     kind: "self",
     name: "Playwright (playwright.dev)",
-    sub: `1769 MB x86_64, Puppeteer timings × ${fmtNum(pwWarmRatio, 3)} warm / × ${fmtNum(pwColdRatio, 3)} cold`,
+    sub: `1769 MB x86_64, Puppeteer × ${fmtNum(pwWarmRatio, 3)} warm${s.freeTier ? ", Free Tier" : ""}`,
     usd: pw.usd,
     detail: { ...pw, memMb: 1769, arch: "x86_64", warmMs: pwWarmMs, coldMs: pwColdMs },
   });
@@ -297,6 +356,7 @@ function buildFacts(r) {
     f["pct.cost"] = (1 - lp.usdPer1MPdfs / pp.usdPer1MPdfs) * 100;
     f["ratio.cold"] = pp.coldStartMs / lp.coldStartMs;
     f["ratio.pss"] = lp.peakPssMb / pp.peakPssMb;
+    f["diff.pssVsPptr"] = pp.peakPssMb - lp.peakPssMb;
   }
   if (lp && sp) {
     f["ratio.sizeSparticuz"] = sp.deploymentSizeMb / lp.deploymentSizeMb;
@@ -312,6 +372,7 @@ function buildFacts(r) {
   f["price.coldPct"] = r.pricingAssumptions.defaultColdStartRatio * 100;
   for (const c of r.coldStarts) {
     f[`cold.${c.engine}.p50`] = c.stats.p50Ms;
+    f[`cold.${c.engine}.import`] = c.avgImportMs;
     f[`cold.${c.engine}.init`] = c.avgInitMs;
     f[`cold.${c.engine}.pss`] = c.peakPssMb;
   }
@@ -375,6 +436,7 @@ function buildFacts(r) {
   const t128 = r.lambdaTiers.find((t) => t.memoryMb === 128);
   if (t128) {
     f["tier128.lp.pss"] = t128.lambdaPdf.peakPssMb;
+    f["tier128.lp.headroomMb"] = Math.max(0, 128 - t128.lambdaPdf.peakPssMb);
     f["tier128.cr.pss"] = t128.chromium.peakPssMb;
   }
   if (r.cloudflareWorkers) {
@@ -1014,34 +1076,79 @@ function cellOrDash(v, fmt) {
   return v === null || v === undefined ? `<span class="cell-muted">—</span>` : fmt(v);
 }
 
-function renderCompetitorTable(report, el, variant) {
+function billingShort(c) {
+  if (c.id === "lambda-pdf") return "256 MB arm64";
+  if (c.id === "puppeteer") return "1769 MB x86_64";
+  if (c.id === "puppeteer-sparticuz") return "2048 MB x86_64";
+  if (c.id === "playwright") return "1769 MB x86_64";
+  return "Hosted API";
+}
+
+function srcBadge(c) {
+  const src = c.measurementSource === "measured"
+    ? "measured"
+    : c.measurementSource === "measured-plus-model"
+    ? "measured + model"
+    : "published price";
+  return `<span class="badge badge-src">${src}</span>`;
+}
+
+/** 4-column Economics table (index.html & benchmarks.html): Option | Billing / Infra | Cost / 1M | vs lambda-pdf */
+function renderEconomicsTable(report, el) {
   if (!el) return;
   const lp = findCompetitor(report, "lambda-pdf");
   const money = (usd) => `<span data-usd="${usd}">${escHtml(fmtMoney(usd))}</span>`;
-  const rows = report.competitors.map((c) => {
+  el.innerHTML = report.competitors.map((c) => {
     const isLp = c.id === "lambda-pdf";
     const savePct = (1 - lp.usdPer1MPdfs / c.usdPer1MPdfs) * 100;
-    const src = c.measurementSource === "measured" ? "measured" : c.measurementSource === "measured-plus-model" ? "measured + model" : "published price";
-    const name = `<td class="cell-name"><a href="${escHtml(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${escHtml(c.name)}</a><span class="cell-sub">${escHtml(c.engine)}</span></td>`;
-    const savings = isLp ? `<td class="num cell-muted">baseline</td>` : `<td class="num cell-win">${fmtPct(savePct)}</td>`;
-    const mult = isLp ? `<td class="num cell-muted">1×</td>` : `<td class="num">${fmtX(c.usdPer1MPdfs / lp.usdPer1MPdfs)}</td>`;
-    if (variant === "economics") {
-      return `<tr class="${isLp ? "row-lp" : ""}">${name}<td><span class="badge badge-src">${src}</span></td><td class="num">${money(c.usdPer1kPdfs)}</td><td class="num">${money(c.usdPer1MPdfs)}</td>${mult}${savings}</tr>`;
-    }
-    return `<tr class="${isLp ? "row-lp" : ""}">${name}
-      <td class="num">${cellOrDash(c.deploymentSizeMb, fmtMb)}</td>
-      <td class="num">${cellOrDash(c.coldStartMs, fmtMs)}</td>
-      <td class="num">${cellOrDash(c.warmP50Ms, fmtMs)}</td>
-      <td class="num">${cellOrDash(c.warmP95Ms, fmtMs)}</td>
-      <td class="num">${cellOrDash(c.pdfsPerSec, (v) => fmtNum(v, 2))}</td>
-      <td class="num">${cellOrDash(c.peakPssMb, fmtMb)}</td>
-      <td class="num">${cellOrDash(c.minLambdaMemoryMb, (v) => `${fmtInt(v)} MB`)}</td>
-      <td class="num">${money(c.usdPer1kPdfs)}</td>
-      <td class="num">${money(c.usdPer1MPdfs)}</td>
-      ${savings}
-      <td><span class="badge badge-src">${src}</span></td></tr>`;
-  });
-  el.innerHTML = rows.join("");
+    const vsCell = isLp
+      ? `<td class="num cell-muted">1×<span class="cell-sub">baseline</span></td>`
+      : `<td class="num cell-win">${fmtPct(savePct)} less<span class="cell-sub">${fmtX(c.usdPer1MPdfs / lp.usdPer1MPdfs)} cost</span></td>`;
+    return `<tr class="${isLp ? "row-lp" : ""}">
+      <td class="cell-name"><a href="${escHtml(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${escHtml(c.name)}</a><span class="cell-sub">${escHtml(c.engine)}</span></td>
+      <td>${srcBadge(c)}<span class="cell-sub">${escHtml(billingShort(c))}</span></td>
+      <td class="num"><strong>${money(c.usdPer1MPdfs)}</strong><span class="cell-sub">${money(c.usdPer1kPdfs)} / 1k</span></td>
+      ${vsCell}
+    </tr>`;
+  }).join("");
+}
+
+/** Table 1a (4 cols): Engine | Warm p50 | Cold Start | Size & Tput */
+function renderCompetitorPerfTable(report, el) {
+  if (!el) return;
+  const measured = report.competitors.filter((c) => c.warmP50Ms !== null && c.warmP50Ms !== undefined);
+  el.innerHTML = measured.map((c) => {
+    const isLp = c.id === "lambda-pdf";
+    return `<tr class="${isLp ? "row-lp" : ""}">
+      <td class="cell-name"><a href="${escHtml(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${escHtml(c.name)}</a><span class="cell-sub">${escHtml(c.engine)}</span></td>
+      <td class="num ${isLp ? "cell-win" : ""}"><strong>${fmtMs(c.warmP50Ms)}</strong><span class="cell-sub">p95 ${fmtMs(c.warmP95Ms)}</span></td>
+      <td class="num ${isLp ? "cell-win" : ""}">${fmtMs(c.coldStartMs)}</td>
+      <td class="num">${fmtMb(c.deploymentSizeMb)}<span class="cell-sub">${fmtNum(c.pdfsPerSec, 2)} /s</span></td>
+    </tr>`;
+  }).join("");
+}
+
+/** Table 1b (4 cols): Engine | PSS & Min RAM | Cost / 1M | vs lambda-pdf */
+function renderCompetitorEconTable(report, el) {
+  if (!el) return;
+  const lp = findCompetitor(report, "lambda-pdf");
+  const money = (usd) => `<span data-usd="${usd}">${escHtml(fmtMoney(usd))}</span>`;
+  el.innerHTML = report.competitors.map((c) => {
+    const isLp = c.id === "lambda-pdf";
+    const savePct = (1 - lp.usdPer1MPdfs / c.usdPer1MPdfs) * 100;
+    const memCell = c.peakPssMb !== null && c.peakPssMb !== undefined
+      ? `<td class="num ${isLp ? "cell-win" : ""}">${fmtMb(c.peakPssMb)}<span class="cell-sub">min ${fmtInt(c.minLambdaMemoryMb)} MB</span></td>`
+      : `<td class="num"><span class="cell-muted">—</span><span class="cell-sub">hosted API</span></td>`;
+    const vsCell = isLp
+      ? `<td class="num cell-muted">1×<span class="cell-sub">baseline</span></td>`
+      : `<td class="num cell-win">${fmtPct(savePct)} less<span class="cell-sub">${fmtX(c.usdPer1MPdfs / lp.usdPer1MPdfs)}</span></td>`;
+    return `<tr class="${isLp ? "row-lp" : ""}">
+      <td class="cell-name"><a href="${escHtml(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${escHtml(c.name)}</a><span class="cell-sub">${srcBadge(c)}</span></td>
+      ${memCell}
+      <td class="num"><strong>${money(c.usdPer1MPdfs)}</strong><span class="cell-sub">${money(c.usdPer1kPdfs)} / 1k</span></td>
+      ${vsCell}
+    </tr>`;
+  }).join("");
 }
 
 function renderEnv(report) {
@@ -1063,40 +1170,43 @@ function renderEnv(report) {
   el.innerHTML = items.map(([k, v]) => `<div class="env-item"><div class="k">${escHtml(k)}</div><div class="v">${escHtml(v)}</div></div>`).join("");
 }
 
+/** §4 Cold-start breakdown (4 cols): Runtime | Import + Init | 1st Render | Cold p50 */
 function renderColdTable(report) {
   const el = document.getElementById("tbl-cold");
   if (!el) return;
   el.innerHTML = coldRows(report).map((r) => {
     const ph = Object.fromEntries(r.phases.map((p) => [p.key, p.ms]));
     const cls = r.isLp ? "row-lp" : "";
-    return `<tr class="${cls}"><td class="cell-name">${escHtml(r.label)}${r.modeled ? '<span class="cell-sub">measured Puppeteer + modeled unpack</span>' : ""}</td>
-      <td class="num">${r.src ? r.src.stats.samples : "—"}</td>
-      <td class="num">${ph.unpack ? fmtNum(ph.unpack, 0) : "—"}</td>
-      <td class="num">${fmtNum(ph.import ?? 0, 1)}</td>
-      <td class="num">${ph.launch ? fmtNum(ph.launch, 1) : "—"}</td>
-      <td class="num">${fmtNum(ph.init ?? 0, 1)}</td>
-      <td class="num">${fmtNum(ph.render ?? 0, 1)}</td>
-      <td class="num">${ph.other ? fmtNum(ph.other, 1) : "—"}</td>
-      <td class="num"><strong>${fmtNum(r.p50, 1)}</strong></td>
-      <td class="num">${fmtNum(r.p95, 1)}</td>
-      <td class="num">${r.src ? fmtNum(r.src.peakPssMb, 1) : "—"}</td></tr>`;
+    const sub = r.modeled
+      ? "measured + 1,400 ms unpack"
+      : `Peak PSS ${fmtNum(r.src.peakPssMb, 1)} MB · n=${r.src.stats.samples}`;
+    const setupMs = (ph.unpack ?? 0) + (ph.import ?? 0) + (ph.launch ?? 0) + (ph.init ?? 0);
+    const setupSub = ph.unpack
+      ? `1,400 unpack + ${fmtNum((ph.import ?? 0) + (ph.launch ?? 0) + (ph.init ?? 0), 0)} boot`
+      : ph.launch
+      ? `${fmtNum(ph.import ?? 0, 1)} imp · ${fmtNum(ph.launch, 1)} launch`
+      : `${fmtNum(ph.import ?? 0, 1)} imp · ${fmtNum(ph.init ?? 0, 1)} init`;
+    return `<tr class="${cls}">
+      <td class="cell-name">${escHtml(r.label)}<span class="cell-sub">${escHtml(sub)}</span></td>
+      <td class="num">${fmtMs(setupMs)}<span class="cell-sub">${escHtml(setupSub)}</span></td>
+      <td class="num">${fmtMs(ph.render ?? 0)}</td>
+      <td class="num ${r.isLp ? "cell-win" : ""}"><strong>${fmtMs(r.p50)}</strong><span class="cell-sub">p95 ${fmtMs(r.p95)}</span></td>
+    </tr>`;
   }).join("");
 }
 
+/** §5 Warm steady state (4 cols): Engine | p50 / p95 / p99 | Throughput | Peak PSS */
 function renderWarmTable(report) {
   const el = document.getElementById("tbl-warm");
   if (!el) return;
   el.innerHTML = ["lambda-pdf", "chromium", "playwright"].map((e) => report.warmSteadyState.find((w) => w.engine === e)).filter(Boolean).map((w) => {
     const isLp = w.engine === "lambda-pdf";
-    return `<tr class="${isLp ? "row-lp" : ""}"><td class="cell-name">${escHtml(w.competitorLabel || "@pdfs/lambda-pdf")}</td>
-      <td class="num">${w.iterations}</td>
-      <td class="num">${fmtNum(w.stats.p50Ms, 2)}</td>
-      <td class="num">${fmtNum(w.stats.p95Ms, 2)}</td>
-      <td class="num">${fmtNum(w.stats.p99Ms, 2)}</td>
-      <td class="num">${fmtNum(w.stats.stddevMs, 2)}</td>
-      <td class="num">${fmtNum(w.pdfsPerSec, 2)}</td>
-      <td class="num">${fmtNum(w.peakPssMb, 1)}</td>
-      <td class="num">${fmtNum(w.rssSlopeKbPerIter, 1)}</td></tr>`;
+    return `<tr class="${isLp ? "row-lp" : ""}">
+      <td class="cell-name">${escHtml(w.competitorLabel || "@pdfs/lambda-pdf")}<span class="cell-sub">${w.iterations} warm renders</span></td>
+      <td class="num ${isLp ? "cell-win" : ""}"><strong>${fmtMs(w.stats.p50Ms)}</strong><span class="cell-sub">p95 ${fmtNum(w.stats.p95Ms, 1)} · p99 ${fmtNum(w.stats.p99Ms, 1)}</span></td>
+      <td class="num ${isLp ? "cell-win" : ""}"><strong>${fmtNum(w.pdfsPerSec, 2)} /s</strong><span class="cell-sub">σ ${fmtNum(w.stats.stddevMs, 2)} ms</span></td>
+      <td class="num">${fmtMb(w.peakPssMb)}<span class="cell-sub">+${fmtNum(w.rssSlopeKbPerIter, 0)} KB/iter</span></td>
+    </tr>`;
   }).join("");
 }
 
@@ -1116,24 +1226,31 @@ function renderTierMatrix(report) {
     report.lambdaTiers.map((t) => `<div class="tier-row"><div class="tier-mem">${t.memoryMb} MB<small>${fmtNum(t.vcpuEquivalent, 2)} vCPU</small></div><div>${cell(t.lambdaPdf, t.memoryMb, true)}</div><div>${cell(t.chromium, t.memoryMb, false)}</div></div>`).join("");
 }
 
-function renderWorkloadTable(list, el) {
+/** Table 7a (4 cols): Workload | lambda-pdf | Puppeteer | Speedup */
+function renderTierSpeedTable(list, el) {
   if (!el) return;
   el.innerHTML = list.map((w) => {
-    const name = w.repo ? `<a href="${escHtml(safeUrl(w.repo.repoUrl))}" target="_blank" rel="noopener noreferrer">${escHtml(w.repo.repoName)}</a>` : `Tier ${w.tier}: ${escHtml(w.name)}`;
     const warmWin = w.speedupWarm >= 1;
     const coldWin = w.speedupCold >= 1;
-    return `<tr><td class="cell-name">${name}<span class="cell-sub">${escHtml(w.category)}</span></td>
-      <td class="num">${w.lambdaPdf.pdf.pages} / ${w.chromium.pdf.pages}</td>
-      <td class="num">${fmtNum(w.lambdaPdf.warmP50Ms, 1)}</td>
-      <td class="num">${fmtNum(w.chromium.warmP50Ms, 1)}</td>
-      <td class="num ${warmWin ? "cell-win" : "cell-loss"}">${warmWin ? fmtX(w.speedupWarm) : `${fmtX(1 / w.speedupWarm)} slower`}</td>
-      <td class="num">${fmtNum(w.lambdaPdf.coldStartMs, 0)}</td>
-      <td class="num">${fmtNum(w.chromium.coldStartMs, 0)}</td>
-      <td class="num ${coldWin ? "cell-win" : "cell-loss"}">${coldWin ? fmtX(w.speedupCold) : `${fmtX(1 / w.speedupCold)} slower`}</td>
-      <td class="num">${fmtNum(w.lambdaPdf.peakPssMb, 0)} / ${fmtNum(w.chromium.peakPssMb, 0)}</td>
-      <td class="num">${fmtNum(w.lambdaPdf.pdf.sizeKb, 0)} / ${fmtNum(w.chromium.pdf.sizeKb, 0)}</td>
-      <td class="num">${fmtNum(w.comparison.textJaccard, 3)}</td>
-      <td class="num">${fmtNum(w.comparison.visualSsim, 3)}</td></tr>`;
+    return `<tr>
+      <td class="cell-name">Tier ${w.tier}: ${escHtml(w.name)}<span class="cell-sub">${escHtml(w.category)}</span></td>
+      <td class="num cell-win"><strong>${fmtMs(w.lambdaPdf.warmP50Ms)}</strong><span class="cell-sub">${fmtInt(w.lambdaPdf.coldStartMs)} ms cold</span></td>
+      <td class="num">${fmtMs(w.chromium.warmP50Ms)}<span class="cell-sub">${fmtInt(w.chromium.coldStartMs)} ms cold</span></td>
+      <td class="num ${warmWin ? "cell-win" : "cell-loss"}"><strong>${warmWin ? fmtX(w.speedupWarm) : `${fmtX(1 / w.speedupWarm)} slower`}</strong><span class="cell-sub">${coldWin ? `${fmtX(w.speedupCold)} cold` : `${fmtX(1 / w.speedupCold)} slower`}</span></td>
+    </tr>`;
+  }).join("");
+}
+
+/** Table 7b (4 cols): Workload | Pages | Jaccard / SSIM | PDF Size (λ / P) */
+function renderTierFidelityTable(list, el) {
+  if (!el) return;
+  el.innerHTML = list.map((w) => {
+    return `<tr>
+      <td class="cell-name">Tier ${w.tier}: ${escHtml(w.name)}<span class="cell-sub">PSS ${fmtInt(w.lambdaPdf.peakPssMb)} vs ${fmtInt(w.chromium.peakPssMb)} MB</span></td>
+      <td class="num">${w.lambdaPdf.pdf.pages} / ${w.chromium.pdf.pages}${w.comparison.pageCountMatch ? " ✓" : ""}</td>
+      <td class="num"><strong>${fmtNum(w.comparison.textJaccard, 3)}</strong><span class="cell-sub">SSIM ${fmtNum(w.comparison.visualSsim, 3)}</span></td>
+      <td class="num">${fmtInt(w.lambdaPdf.pdf.sizeKb)} / ${fmtInt(w.chromium.pdf.sizeKb)} KB</td>
+    </tr>`;
   }).join("");
 }
 
@@ -1181,6 +1298,8 @@ function setupCalculator(root, report) {
     arch: "arm64",
     memMb: 256,
     mode: "container",
+    freeTier: false,
+    workersBaseFee: false,
   };
 
   const sel = q('[data-c="workload"]');
@@ -1209,6 +1328,16 @@ function setupCalculator(root, report) {
   if (init) {
     init.checked = s.initBilling;
     init.addEventListener("change", () => { s.initBilling = init.checked; update(); });
+  }
+  const freeTierEl = q('[data-c="free-tier"]');
+  if (freeTierEl) {
+    freeTierEl.checked = s.freeTier;
+    freeTierEl.addEventListener("change", () => { s.freeTier = freeTierEl.checked; update(); });
+  }
+  const cfBaseEl = q('[data-c="cf-base"]');
+  if (cfBaseEl) {
+    cfBaseEl.checked = s.workersBaseFee;
+    cfBaseEl.addEventListener("change", () => { s.workersBaseFee = cfBaseEl.checked; update(); });
   }
   const pillGroup = (attr, key, cast) => {
     qa(`[${attr}]`).forEach((b) => b.addEventListener("click", () => {
@@ -1259,30 +1388,50 @@ function setupCalculator(root, report) {
     const set = (key, text) => { const el = q(`[data-o="${key}"]`); if (el) el.textContent = text; };
     set("volume", `${fmtInt(s.volume)} PDFs / month`);
     set("cold", `${fmtNum(s.coldRatio * 100, 1)}%`);
-    set("init", s.initBilling ? "INIT duration billed" : "INIT not billed: every request billed at warm p50");
+    set("init", s.initBilling ? "INIT duration billed (Aug 2025 AWS rule)" : "INIT not billed: warm duration only");
     set("monthly", m(lp.usd));
     set("annual", m(lp.usd * 12));
     set("per1k", m((lp.usd / s.volume) * 1000));
     set("per1m", m((lp.usd / s.volume) * 1_000_000));
-    const saveAnnual = (base.usd - lp.usd) * 12;
-    const savePct = base.usd > 0 ? (1 - lp.usd / base.usd) * 100 : 0;
+    const saveAnnual = Math.max(0, (base.usd - lp.usd) * 12);
     set("headline", m(saveAnnual));
     set("headline-k", `Annual savings vs ${base.name}`);
-    set("headline-d", `${fmtPct(savePct)} lower bill: ${m(lp.usd)} vs ${m(base.usd)} per month at ${fmtVolume(s.volume)} PDFs.`);
+    if (base.usd === 0 && lp.usd === 0) {
+      set("headline-d", `Both fit inside the AWS Lambda Free Tier (${m(0)} / mo) at ${fmtVolume(s.volume)} PDFs. Slide to 5M+ PDFs/mo or compare against hosted APIs.`);
+    } else {
+      const savePct = base.usd > 0 ? Math.max(0, (1 - lp.usd / base.usd) * 100) : 0;
+      const lpTag = lp.usd === 0 ? `${m(0)} (Free Tier)` : m(lp.usd);
+      set("headline-d", `${fmtPct(savePct)} lower bill: ${lpTag} vs ${m(base.usd)} per month at ${fmtVolume(s.volume)} PDFs.`);
+    }
 
     const rowsEl = q('[data-o="rows"]');
     if (rowsEl) {
       const vals = res.lines.map((l) => l.usd).filter((v) => v > 0);
-      const lo = Math.log10(Math.min(...vals) / 2);
-      const hi = Math.log10(Math.max(...vals));
-      const pct = (v) => Math.max(2, Math.min(100, ((Math.log10(Math.max(v, 1e-9)) - lo) / (hi - lo)) * 100));
+      const minPos = vals.length ? Math.min(...vals) : 0.01;
+      const maxPos = vals.length ? Math.max(...vals) : 1;
+      const lo = Math.log10(minPos / 2);
+      const hi = Math.log10(Math.max(maxPos, minPos * 2));
+      const pct = (v) => v <= 0 ? 2 : Math.max(2, Math.min(100, ((Math.log10(Math.max(v, 1e-9)) - lo) / (hi - lo)) * 100));
       rowsEl.innerHTML = res.lines.map((l) => {
         const isLp = l.kind === "lp";
-        const save = (l.usd - lp.usd) * 12;
-        const savePctRow = (1 - lp.usd / l.usd) * 100;
-        return `<div class="calc-row ${isLp ? "is-lp" : ""} ${l.kind === "saas" ? "is-saas" : ""}">
+        const isWorkers = l.kind === "workers";
+        const deltaYr = (l.usd - lp.usd) * 12;
+        let subVal;
+        if (isLp) {
+          subVal = l.usd === 0 ? "your bill (Free Tier)" : "your Lambda bill";
+        } else if (l.usd === 0 && lp.usd === 0) {
+          subVal = `<span class="save-neutral">Free Tier ($0)</span>`;
+        } else if (deltaYr >= 0) {
+          const pctSave = l.usd > 0 ? (1 - lp.usd / l.usd) * 100 : 0;
+          subVal = isWorkers
+            ? `<span class="save-neutral">+${escHtml(m(deltaYr))} / yr vs Lambda</span>`
+            : `save ${escHtml(m(deltaYr))} / yr (${fmtPct(pctSave)})`;
+        } else {
+          subVal = `${escHtml(m(Math.abs(deltaYr)))} / yr cheaper than Lambda`;
+        }
+        return `<div class="calc-row ${isLp ? "is-lp" : ""} ${isWorkers ? "is-workers" : ""} ${l.kind === "saas" ? "is-saas" : ""}">
           <div class="calc-row-name">${escHtml(l.name)}<small>${escHtml(l.sub)}</small></div>
-          <div class="calc-row-vals">${escHtml(m(l.usd))} / mo<span class="save">${isLp ? "your bill" : `save ${escHtml(m(save))} / yr (${fmtPct(savePctRow)})`}</span></div>
+          <div class="calc-row-vals">${escHtml(m(l.usd))} / mo<span class="save">${subVal}</span></div>
           <div class="calc-row-bar" aria-hidden="true"><i style="--w:${pct(l.usd).toFixed(1)}%"></i></div>
         </div>`;
       }).join("");
@@ -1325,16 +1474,33 @@ function auditText(report, res, s, base, rate, code) {
         ? `  blended       = (1 − ${fmtNum(d.r, 3)}) × ${fmtNum(d.warmBilledMs / 1000, 3)} s + ${fmtNum(d.r, 3)} × ${fmtNum(d.coldBilledMs / 1000, 3)} s = ${fmtNum(d.blendedSec, 5)} s`
         : `  blended       = ${fmtNum(d.blendedSec, 5)} s (INIT not billed: warm duration only)`,
       `  GB-seconds    = (${d.memMb} / 1024) × ${fmtNum(d.blendedSec, 5)} s × ${fmtInt(s.volume)} = ${fmtNum(d.gbSeconds, 1)} GB-s`,
-      `  compute       = ${fmtNum(d.gbSeconds, 1)} GB-s × ${usd(d.rate, 10)} = ${usd(d.computeUsd, 4)}`,
-      `  requests      = ${fmtInt(s.volume)} / 1,000,000 × ${usd(P.awsRequestsPer1MUsd, 2, 2)} = ${usd(d.requestUsd, 4, 2)}`,
-      `  monthly       = <span class="hl">${usd(line.usd, 4)}</span>${code !== "USD" ? ` × ${rate} = ${escHtml(fmtCurrencyValue(line.usd * rate, code))}` : ""}`,
     ];
+    if (d.freeTier) {
+      lines.push(`  billable GB-s = max(0, ${fmtNum(d.gbSeconds, 1)} − 400,000) = ${fmtNum(d.billableGbSeconds, 1)} GB-s`);
+      lines.push(`  billable req  = max(0, ${fmtInt(s.volume)} − 1,000,000) = ${fmtInt(d.billableRequests)}`);
+    }
+    lines.push(
+      `  compute       = ${fmtNum(d.billableGbSeconds, 1)} GB-s × ${usd(d.rate, 10)} = ${usd(d.computeUsd, 4)}`,
+      `  requests      = ${fmtInt(d.billableRequests)} / 1,000,000 × ${usd(P.awsRequestsPer1MUsd, 2, 2)} = ${usd(d.requestUsd, 4, 2)}`,
+      `  monthly       = <span class="hl">${usd(line.usd, 4)}</span>${code !== "USD" ? ` × ${rate} = ${escHtml(fmtCurrencyValue(line.usd * rate, code))}` : ""}`,
+    );
     return lines.join("\n");
   };
-  const header = `Workload: ${escHtml(w.repo ? w.repo.repoName : `Tier ${w.tier}: ${w.name}`)}\nVolume: ${fmtInt(s.volume)} PDFs / month, cold-start ratio r = ${fmtNum(s.coldRatio * 100, 1)}%\nRates: x86_64 ${usd(P.awsX86PerGbSecUsd, 10)} / GB-s, arm64 ${usd(P.awsArm64PerGbSecUsd, 10)} / GB-s, ${usd(P.awsRequestsPer1MUsd, 2, 2)} per 1M requests\n`;
+  const cfLine = res.lines.find((l) => l.id === "cloudflare-workers");
+  const cfBlock = cfLine
+    ? [
+      `<span class="hl">${escHtml(cfLine.name)}</span>`,
+      `  CPU time      = ${fmtNum(cfLine.detail.cpuMs, 2)} ms${cfLine.detail.modeled ? " (modeled from workerd)" : " (measured in workerd)"} × ${fmtInt(s.volume)} = ${fmtNum(cfLine.detail.totalCpuMs / 1_000_000, 2)}M CPU-ms`,
+      `  CPU charge    = ${fmtNum(cfLine.detail.totalCpuMs / 1_000_000, 2)}M × $0.02 = ${usd(cfLine.detail.cpuUsd, 4)}`,
+      `  requests      = ${fmtInt(s.volume)} / 1,000,000 × $0.30 = ${usd(cfLine.detail.requestUsd, 4, 2)}`,
+      `  base fee      = ${s.workersBaseFee ? "$5.00 (Workers Paid monthly base included)" : "$0.00 (incremental usage only; toggle to include $5/mo base)"}`,
+      `  monthly       = <span class="hl">${usd(cfLine.usd, 4)}</span>${code !== "USD" ? ` × ${rate} = ${escHtml(fmtCurrencyValue(cfLine.usd * rate, code))}` : ""}`,
+    ].join("\n")
+    : "";
+  const header = `Workload: ${escHtml(w.repo ? w.repo.repoName : `Tier ${w.tier}: ${w.name}`)}\nVolume: ${fmtInt(s.volume)} PDFs / month, cold-start ratio r = ${fmtNum(s.coldRatio * 100, 1)}%, Free Tier: ${s.freeTier ? "ON (1M req + 400k GB-s/mo)" : "OFF"}\nRates: x86_64 ${usd(P.awsX86PerGbSecUsd, 10)} / GB-s, arm64 ${usd(P.awsArm64PerGbSecUsd, 10)} / GB-s, ${usd(P.awsRequestsPer1MUsd, 2, 2)} per 1M requests\n`;
   const saas = res.lines.filter((l) => l.kind === "saas").map((l) => `  ${escHtml(l.name.padEnd(12))} = ${fmtInt(s.volume)} / 1,000,000 × ${usd(findCompetitor(report, l.id).usdPer1MPdfs, 2, 2)} = ${usd(l.usd, 2, 2)}`).join("\n");
   const pwNote = `Playwright per-workload timings = Puppeteer timings × ${fmtNum(res.pwWarmRatio, 3)} (warm) and × ${fmtNum(res.pwColdRatio, 3)} (cold), the measured Playwright/Puppeteer p50 ratios.`;
-  return `${header}\n${block(res.lines[0])}\n\n${block(base)}\n\nManaged SaaS (published per-PDF price):\n${saas}\n\n${pwNote}`;
+  return `${header}\n${block(res.lines[0])}\n\n${cfBlock ? `${cfBlock}\n\n` : ""}${block(base)}\n\nManaged SaaS (published per-PDF price):\n${saas}\n\n${pwNote}`;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1547,6 +1713,110 @@ function setupTooltip() {
   document.addEventListener("scroll", () => { tip.hidden = true; current = null; }, { passive: true });
 }
 
+function setupHelpTooltips() {
+  const pop = document.createElement("div");
+  pop.className = "help-popover";
+  pop.id = "help-popover";
+  pop.setAttribute("role", "tooltip");
+  pop.hidden = true;
+  document.body.appendChild(pop);
+
+  let activeBtn = null;
+  let pinned = false;
+  let suppressFocusFor = null;
+
+  const place = (btn) => {
+    const br = btn.getBoundingClientRect();
+    const pr = pop.getBoundingClientRect();
+    const pad = 10;
+    let left = br.left + br.width / 2 - pr.width / 2;
+    left = Math.max(pad, Math.min(window.innerWidth - pr.width - pad, left));
+    let top = br.bottom + 8;
+    if (top + pr.height > window.innerHeight - pad) {
+      top = br.top - pr.height - 8;
+    }
+    top = Math.max(pad, Math.min(window.innerHeight - pr.height - pad, top));
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  };
+
+  const show = (btn, pin = false) => {
+    const text = btn.getAttribute("data-tip-help");
+    if (!text) return;
+    if (activeBtn && activeBtn !== btn) {
+      activeBtn.setAttribute("aria-expanded", "false");
+      activeBtn.removeAttribute("aria-describedby");
+    }
+    activeBtn = btn;
+    pinned = pin;
+    suppressFocusFor = null;
+    pop.textContent = text;
+    pop.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    btn.setAttribute("aria-describedby", pop.id);
+    place(btn);
+  };
+
+  const hide = () => {
+    if (activeBtn) {
+      activeBtn.setAttribute("aria-expanded", "false");
+      activeBtn.removeAttribute("aria-describedby");
+    }
+    activeBtn = null;
+    pinned = false;
+    pop.hidden = true;
+  };
+
+  document.addEventListener("pointerover", (e) => {
+    if (e.pointerType !== "mouse") return;
+    const btn = e.target.closest && e.target.closest(".tip-btn[data-tip-help]");
+    if (btn && !pinned) show(btn, false);
+  });
+
+  document.addEventListener("pointerout", (e) => {
+    if (e.pointerType !== "mouse" || pinned) return;
+    const btn = e.target.closest && e.target.closest(".tip-btn[data-tip-help]");
+    if (btn && btn === activeBtn) hide();
+  });
+
+  document.addEventListener("focusin", (e) => {
+    const btn = e.target.closest && e.target.closest(".tip-btn[data-tip-help]");
+    if (!btn) return;
+    if (btn === suppressFocusFor) { suppressFocusFor = null; return; }
+    if (!pinned) show(btn, false);
+  });
+
+  document.addEventListener("focusout", (e) => {
+    const btn = e.target.closest && e.target.closest(".tip-btn[data-tip-help]");
+    if (btn && btn === suppressFocusFor) suppressFocusFor = null;
+    if (btn && btn === activeBtn && !pinned) hide();
+  });
+
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest && e.target.closest(".tip-btn[data-tip-help]");
+    if (btn) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (activeBtn === btn && pinned) hide();
+      else show(btn, true);
+      return;
+    }
+    if (activeBtn && !pop.contains(e.target)) hide();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && activeBtn) {
+      const ref = activeBtn;
+      hide();
+      suppressFocusFor = ref;
+      ref.focus();
+    }
+  });
+
+  document.addEventListener("scroll", () => { if (activeBtn) hide(); }, { passive: true });
+  window.addEventListener("resize", () => { if (activeBtn && !pop.hidden) place(activeBtn); }, { passive: true });
+}
+
 function setupDocsToc() {
   const links = Array.from(document.querySelectorAll(".docs-toc a[href^='#']"));
   if (!links.length || typeof IntersectionObserver !== "function") return;
@@ -1580,11 +1850,10 @@ function renderCloudflareWorkers(report) {
   el.innerHTML = report.cloudflareWorkers.tierLatencies.map((t) => {
     const planFit = t.warmMs <= 10.5 ? "Free (10 ms) & Paid" : "Paid (30 s CPU cap)";
     return `<tr>
-      <td class="cell-name">Tier ${t.tier}: ${escHtml(t.name)}</td>
+      <td class="cell-name">Tier ${t.tier}: ${escHtml(t.name)}<span class="cell-sub">${escHtml(planFit)}</span></td>
       <td class="num">${fmtInt(t.pages)}</td>
-      <td class="num cell-win">${fmtNum(t.warmMs, 1)} ms</td>
+      <td class="num cell-win"><strong>${fmtNum(t.warmMs, 1)} ms</strong></td>
       <td class="num">${fmtNum(t.sizeKb, 1)} KB</td>
-      <td>${escHtml(planFit)}</td>
     </tr>`;
   }).join("");
 }
@@ -1606,13 +1875,15 @@ function hydrate(report) {
   registerChart(tierChart, (w) => chartWorkloads(tiers, tierChart.dataset.metric || "warm", w));
   setupMetricToggles(report);
 
-  renderCompetitorTable(report, document.getElementById("tbl-economics"), "economics");
-  renderCompetitorTable(report, document.getElementById("tbl-competitors"), "full");
+  renderEconomicsTable(report, document.getElementById("tbl-economics"));
+  renderCompetitorPerfTable(report, document.getElementById("tbl-competitors-perf"));
+  renderCompetitorEconTable(report, document.getElementById("tbl-competitors-econ"));
   renderEnv(report);
   renderColdTable(report);
   renderWarmTable(report);
   renderTierMatrix(report);
-  renderWorkloadTable(tiers, document.getElementById("tbl-tiers"));
+  renderTierSpeedTable(tiers, document.getElementById("tbl-tiers-speed"));
+  renderTierFidelityTable(tiers, document.getElementById("tbl-tiers-fidelity"));
   renderCloudflareWorkers(report);
 
   document.querySelectorAll("[data-calc]").forEach((root) => setupCalculator(root, report));
@@ -1629,6 +1900,7 @@ function init() {
   setupTabs();
   setupLightbox();
   setupTooltip();
+  setupHelpTooltips();
   setupDocsToc();
 
   fetch(DATA_URL, { cache: "no-cache" })
@@ -1648,5 +1920,5 @@ if (typeof document !== "undefined") {
   else init();
 } else if (typeof globalThis !== "undefined") {
   // Exposed for the offline verification script (node), never used in the browser.
-  globalThis.__lambdaPdfSite = { lambdaCost, calcScenario, buildFacts, fmtCurrencyValue, fmtX, fmtPct, coldPhases, state };
+  globalThis.__lambdaPdfSite = { lambdaCost, workersPaidCost, calcScenario, buildFacts, fmtCurrencyValue, fmtX, fmtPct, coldPhases, state };
 }

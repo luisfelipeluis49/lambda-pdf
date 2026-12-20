@@ -401,11 +401,15 @@ export async function runCloudBench(
     // 6. 5-tier AWS Lambda memory simulation (128, 256, 512, 1024, 2048 MB)
     const lambdaTiers: LambdaTierSimulation[] = [];
     for (const tier of LAMBDA_TIERS) {
+      // Cap V8's background Wasm compilation threads to match the tier's real
+      // Lambda vCPU allocation instead of spawning 16 desktop-host compiler threads.
+      const v8CompileTasks = Math.max(1, Math.ceil(tier.vcpuEquivalent));
       const lpTierRun = await runMonitoredSubprocess(
         [
           Deno.execPath(),
           "run",
           "-A",
+          `--v8-flags=--wasm-num-compilation-tasks=${v8CompileTasks}`,
           denoColdWorker,
           "--html-file",
           htmlPath,

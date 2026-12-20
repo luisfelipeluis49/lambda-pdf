@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-20T00:03:05.262Z",
-  "version": "0.8.0",
+  "generatedAt": "2026-12-20T00:42:24.037Z",
+  "version": "0.8.1",
   "environment": {
     "os": "linux",
     "arch": "x86_64",
@@ -57,12 +57,12 @@
       "engine": "Rust + Skia Wasm",
       "measurementSource": "measured",
       "deploymentSizeMb": 3.89,
-      "coldStartMs": 208.04,
-      "warmP50Ms": 26.55,
-      "warmP95Ms": 31.98,
-      "pdfsPerSec": 36.53,
-      "peakPssMb": 207.65,
-      "minLambdaMemoryMb": 256,
+      "coldStartMs": 185.5,
+      "warmP50Ms": 26.24,
+      "warmP95Ms": 31.74,
+      "pdfsPerSec": 36.83,
+      "peakPssMb": 165.15,
+      "minLambdaMemoryMb": 128,
       "usdPer1kPdfs": 0.0003,
       "usdPer1MPdfs": 0.3,
       "pricingNotes": "AWS Lambda 256 MB arm64, 98% warm + 2% cold (INIT billed), + $0.20/1M requests.",
@@ -76,14 +76,14 @@
       "engine": "puppeteer-core@24.43.1 + Chromium (Container Image)",
       "measurementSource": "measured",
       "deploymentSizeMb": 280.23,
-      "coldStartMs": 304.59,
-      "warmP50Ms": 102.07,
-      "warmP95Ms": 111.2,
-      "pdfsPerSec": 9.74,
-      "peakPssMb": 241.57,
+      "coldStartMs": 288.37,
+      "warmP50Ms": 98.55,
+      "warmP95Ms": 101.93,
+      "pdfsPerSec": 10.26,
+      "peakPssMb": 241.99,
       "minLambdaMemoryMb": 256,
-      "usdPer1kPdfs": 0.00328,
-      "usdPer1MPdfs": 3.28,
+      "usdPer1kPdfs": 0.00316,
+      "usdPer1MPdfs": 3.16,
       "pricingNotes": "AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed).",
       "pricingAsOf": "2026-12-19"
     },
@@ -95,14 +95,14 @@
       "engine": "puppeteer-core@24.43.1 + @sparticuz/chromium (ZIP/Layer)",
       "measurementSource": "measured-plus-model",
       "deploymentSizeMb": 62.5,
-      "coldStartMs": 1704.59,
-      "warmP50Ms": 102.07,
-      "warmP95Ms": 111.2,
-      "pdfsPerSec": 9.74,
-      "peakPssMb": 241.57,
+      "coldStartMs": 1688.37,
+      "warmP50Ms": 98.55,
+      "warmP95Ms": 101.93,
+      "pdfsPerSec": 10.26,
+      "peakPssMb": 241.99,
       "minLambdaMemoryMb": 1024,
-      "usdPer1kPdfs": 0.0047,
-      "usdPer1MPdfs": 4.7,
+      "usdPer1kPdfs": 0.00456,
+      "usdPer1MPdfs": 4.56,
       "pricingNotes": "AWS Lambda 2048 MB x86_64, 98% warm + 2% cold including +1400 ms brotli /tmp unpack.",
       "pricingAsOf": "2026-12-19"
     },
@@ -114,14 +114,14 @@
       "engine": "playwright-core@1.66.1 + Chromium",
       "measurementSource": "measured",
       "deploymentSizeMb": 280.23,
-      "coldStartMs": 443.26,
-      "warmP50Ms": 101.96,
-      "warmP95Ms": 113.44,
-      "pdfsPerSec": 9.63,
-      "peakPssMb": 317.16,
+      "coldStartMs": 417.88,
+      "warmP50Ms": 100.8,
+      "warmP95Ms": 110.76,
+      "pdfsPerSec": 9.77,
+      "peakPssMb": 317.34,
       "minLambdaMemoryMb": 256,
-      "usdPer1kPdfs": 0.00333,
-      "usdPer1MPdfs": 3.33,
+      "usdPer1kPdfs": 0.00329,
+      "usdPer1MPdfs": 3.29,
       "pricingNotes": "AWS Lambda 1769 MB x86_64 (1 full vCPU), 98% warm + 2% cold (INIT billed).",
       "pricingAsOf": "2026-12-19"
     },
@@ -184,10 +184,10 @@
     }
   ],
   "packageSize": {
-    "lambdaPdfRawWasmMb": 6.8,
-    "lambdaPdfGzipWasmMb": 2.54,
+    "lambdaPdfRawWasmMb": 7.22,
+    "lambdaPdfGzipWasmMb": 2.95,
     "lambdaPdfInlineEsmMb": 3.89,
-    "lambdaPdfJsrTotalMb": 3.98,
+    "lambdaPdfJsrTotalMb": 3.99,
     "chromiumBinaryDirMb": 280.23,
     "sparticuzZipReferenceMb": 62.5,
     "sparticuzUnpackedReferenceMb": 286,
@@ -200,80 +200,80 @@
       "competitorLabel": "@pdfs/lambda-pdf (Deno)",
       "stats": {
         "samples": 5,
-        "minMs": 207.89,
-        "meanMs": 210.65,
-        "stddevMs": 3.45,
-        "p50Ms": 208.04,
-        "p95Ms": 215.71,
-        "p99Ms": 216.28,
-        "maxMs": 216.42
+        "minMs": 174.25,
+        "meanMs": 188.13,
+        "stddevMs": 9.96,
+        "p50Ms": 185.5,
+        "p95Ms": 201.69,
+        "p99Ms": 203.25,
+        "maxMs": 203.64
       },
-      "avgImportMs": 17.44,
-      "avgSpawnMs": 17.44,
-      "avgInitMs": 28.8,
-      "avgFirstRenderMs": 164.41,
-      "peakPssMb": 157.17,
-      "peakVmHwmMb": 190.83
+      "avgImportMs": 1.07,
+      "avgSpawnMs": 1.07,
+      "avgInitMs": 19.56,
+      "avgFirstRenderMs": 167.49,
+      "peakPssMb": 131.6,
+      "peakVmHwmMb": 164.16
     },
     {
       "engine": "lambda-pdf-node",
       "competitorLabel": "@pdfs/lambda-pdf (Node.js)",
       "stats": {
         "samples": 5,
-        "minMs": 282.47,
-        "meanMs": 292.14,
-        "stddevMs": 9.76,
-        "p50Ms": 288.95,
-        "p95Ms": 306.87,
-        "p99Ms": 309.49,
-        "maxMs": 310.14
+        "minMs": 211.16,
+        "meanMs": 215.82,
+        "stddevMs": 3.84,
+        "p50Ms": 214.65,
+        "p95Ms": 221.39,
+        "p99Ms": 222.2,
+        "maxMs": 222.4
       },
-      "avgImportMs": 39.51,
-      "avgSpawnMs": 39.51,
-      "avgInitMs": 129.42,
-      "avgFirstRenderMs": 123.1,
-      "peakPssMb": 211.24,
-      "peakVmHwmMb": 184.2
+      "avgImportMs": 2.22,
+      "avgSpawnMs": 2.22,
+      "avgInitMs": 96.41,
+      "avgFirstRenderMs": 117.17,
+      "peakPssMb": 196.46,
+      "peakVmHwmMb": 157.2
     },
     {
       "engine": "chromium",
       "competitorLabel": "Puppeteer (pptr.dev)",
       "stats": {
         "samples": 5,
-        "minMs": 292.51,
-        "meanMs": 414.99,
-        "stddevMs": 224.04,
-        "p50Ms": 304.59,
-        "p95Ms": 752.66,
-        "p99Ms": 840.85,
-        "maxMs": 862.9
+        "minMs": 283.79,
+        "meanMs": 288.26,
+        "stddevMs": 3.43,
+        "p50Ms": 288.37,
+        "p95Ms": 293,
+        "p99Ms": 293.74,
+        "maxMs": 293.92
       },
-      "avgImportMs": 53.81,
-      "avgSpawnMs": 194.5,
-      "avgInitMs": 67.83,
-      "avgFirstRenderMs": 88.23,
-      "peakPssMb": 241.57,
-      "peakVmHwmMb": 241.57
+      "avgImportMs": 53.12,
+      "avgSpawnMs": 121.88,
+      "avgInitMs": 48.96,
+      "avgFirstRenderMs": 67.71,
+      "peakPssMb": 241.99,
+      "peakVmHwmMb": 241.99
     },
     {
       "engine": "playwright",
       "competitorLabel": "Playwright (playwright.dev)",
       "stats": {
         "samples": 5,
-        "minMs": 414.41,
-        "meanMs": 443.26,
-        "stddevMs": 17.53,
-        "p50Ms": 443.26,
-        "p95Ms": 461.88,
-        "p99Ms": 462.18,
-        "maxMs": 462.26
+        "minMs": 412.57,
+        "meanMs": 418.8,
+        "stddevMs": 6.35,
+        "p50Ms": 417.88,
+        "p95Ms": 428.11,
+        "p99Ms": 429.62,
+        "maxMs": 430
       },
-      "avgImportMs": 195.14,
-      "avgSpawnMs": 258.41,
-      "avgInitMs": 61.55,
-      "avgFirstRenderMs": 74.32,
-      "peakPssMb": 317.16,
-      "peakVmHwmMb": 317.16
+      "avgImportMs": 189.51,
+      "avgSpawnMs": 249.71,
+      "avgInitMs": 56.94,
+      "avgFirstRenderMs": 68.79,
+      "peakPssMb": 317.34,
+      "peakVmHwmMb": 317.34
     }
   ],
   "warmSteadyState": [
@@ -282,169 +282,169 @@
       "iterations": 30,
       "stats": {
         "samples": 30,
-        "minMs": 25.12,
-        "meanMs": 27.37,
-        "stddevMs": 2.35,
-        "p50Ms": 26.55,
-        "p95Ms": 31.98,
-        "p99Ms": 34.39,
-        "maxMs": 35.22
+        "minMs": 24.67,
+        "meanMs": 27.15,
+        "stddevMs": 2.34,
+        "p50Ms": 26.24,
+        "p95Ms": 31.74,
+        "p99Ms": 33.8,
+        "maxMs": 34.53
       },
-      "pdfsPerSec": 36.53,
-      "pagesPerSec": 36.53,
-      "peakPssMb": 207.65,
-      "rssSlopeKbPerIter": 680.36,
-      "heapSlopeKbPerIter": 448.19,
+      "pdfsPerSec": 36.83,
+      "pagesPerSec": 36.83,
+      "peakPssMb": 165.15,
+      "rssSlopeKbPerIter": 379.67,
+      "heapSlopeKbPerIter": 261.17,
       "memorySeriesMb": [
         {
           "iter": 1,
-          "rssMb": 185.49,
-          "heapUsedMb": 19.4
+          "rssMb": 156.93,
+          "heapUsedMb": 7.75
         },
         {
           "iter": 2,
-          "rssMb": 190.39,
-          "heapUsedMb": 20.69
+          "rssMb": 160.68,
+          "heapUsedMb": 8.54
         },
         {
           "iter": 3,
-          "rssMb": 169.81,
-          "heapUsedMb": 20.62
+          "rssMb": 131.97,
+          "heapUsedMb": 10.53
         },
         {
           "iter": 4,
-          "rssMb": 170.55,
-          "heapUsedMb": 23.24
+          "rssMb": 126.73,
+          "heapUsedMb": 10.76
         },
         {
           "iter": 5,
-          "rssMb": 171.71,
-          "heapUsedMb": 23.4
+          "rssMb": 126.86,
+          "heapUsedMb": 9.4
         },
         {
           "iter": 6,
-          "rssMb": 171.91,
-          "heapUsedMb": 21.73
+          "rssMb": 126.41,
+          "heapUsedMb": 9.88
         },
         {
           "iter": 7,
-          "rssMb": 173.42,
-          "heapUsedMb": 21.91
+          "rssMb": 128.89,
+          "heapUsedMb": 12.14
         },
         {
           "iter": 8,
-          "rssMb": 176.04,
-          "heapUsedMb": 24.51
+          "rssMb": 130.71,
+          "heapUsedMb": 14.61
         },
         {
           "iter": 9,
-          "rssMb": 175.59,
-          "heapUsedMb": 27.12
+          "rssMb": 131.99,
+          "heapUsedMb": 12.09
         },
         {
           "iter": 10,
-          "rssMb": 177.24,
-          "heapUsedMb": 24.72
+          "rssMb": 134.22,
+          "heapUsedMb": 14.55
         },
         {
           "iter": 11,
-          "rssMb": 179.19,
-          "heapUsedMb": 27.34
+          "rssMb": 134.29,
+          "heapUsedMb": 12.51
         },
         {
           "iter": 12,
-          "rssMb": 192.26,
-          "heapUsedMb": 24.76
+          "rssMb": 150.11,
+          "heapUsedMb": 14.96
         },
         {
           "iter": 13,
-          "rssMb": 199.44,
-          "heapUsedMb": 27.36
+          "rssMb": 155.07,
+          "heapUsedMb": 12.3
         },
         {
           "iter": 14,
-          "rssMb": 203.98,
-          "heapUsedMb": 25.24
+          "rssMb": 160.19,
+          "heapUsedMb": 14.76
         },
         {
           "iter": 15,
-          "rssMb": 207.65,
-          "heapUsedMb": 27.84
+          "rssMb": 165.15,
+          "heapUsedMb": 17.22
         },
         {
           "iter": 16,
-          "rssMb": 179.1,
-          "heapUsedMb": 25.71
+          "rssMb": 135.5,
+          "heapUsedMb": 13.7
         },
         {
           "iter": 17,
-          "rssMb": 179.7,
-          "heapUsedMb": 28.31
+          "rssMb": 135.38,
+          "heapUsedMb": 16.16
         },
         {
           "iter": 18,
-          "rssMb": 179.8,
-          "heapUsedMb": 26.19
+          "rssMb": 135.54,
+          "heapUsedMb": 9.45
         },
         {
           "iter": 19,
-          "rssMb": 180.01,
-          "heapUsedMb": 28.79
+          "rssMb": 135.69,
+          "heapUsedMb": 11.94
         },
         {
           "iter": 20,
-          "rssMb": 182.65,
-          "heapUsedMb": 31.43
+          "rssMb": 136.36,
+          "heapUsedMb": 14.4
         },
         {
           "iter": 21,
-          "rssMb": 185.27,
-          "heapUsedMb": 34.03
+          "rssMb": 138.32,
+          "heapUsedMb": 16.85
         },
         {
           "iter": 22,
-          "rssMb": 187.43,
-          "heapUsedMb": 36.63
+          "rssMb": 140.81,
+          "heapUsedMb": 19.33
         },
         {
           "iter": 23,
-          "rssMb": 187.5,
-          "heapUsedMb": 27.33
+          "rssMb": 140.85,
+          "heapUsedMb": 10.62
         },
         {
           "iter": 24,
-          "rssMb": 188.7,
-          "heapUsedMb": 29.93
+          "rssMb": 140.87,
+          "heapUsedMb": 13.08
         },
         {
           "iter": 25,
-          "rssMb": 191.34,
-          "heapUsedMb": 32.54
+          "rssMb": 142.68,
+          "heapUsedMb": 15.53
         },
         {
           "iter": 26,
-          "rssMb": 194.8,
-          "heapUsedMb": 35.13
+          "rssMb": 145.11,
+          "heapUsedMb": 17.99
         },
         {
           "iter": 27,
-          "rssMb": 195.42,
-          "heapUsedMb": 26.77
+          "rssMb": 152.24,
+          "heapUsedMb": 20.45
         },
         {
           "iter": 28,
-          "rssMb": 195.63,
-          "heapUsedMb": 29.39
+          "rssMb": 152.4,
+          "heapUsedMb": 13.43
         },
         {
           "iter": 29,
-          "rssMb": 196.67,
-          "heapUsedMb": 31.98
+          "rssMb": 152.41,
+          "heapUsedMb": 15.89
         },
         {
           "iter": 30,
-          "rssMb": 196.72,
-          "heapUsedMb": 34.57
+          "rssMb": 152.41,
+          "heapUsedMb": 18.34
         }
       ]
     },
@@ -454,94 +454,94 @@
       "iterations": 15,
       "stats": {
         "samples": 15,
-        "minMs": 94.51,
-        "meanMs": 102.69,
-        "stddevMs": 6.18,
-        "p50Ms": 102.07,
-        "p95Ms": 111.2,
-        "p99Ms": 119.24,
-        "maxMs": 121.25
+        "minMs": 91.49,
+        "meanMs": 97.48,
+        "stddevMs": 3.18,
+        "p50Ms": 98.55,
+        "p95Ms": 101.93,
+        "p99Ms": 102.3,
+        "maxMs": 102.4
       },
-      "pdfsPerSec": 9.74,
-      "pagesPerSec": 9.74,
-      "peakPssMb": 222.26,
-      "rssSlopeKbPerIter": 1369.79,
+      "pdfsPerSec": 10.26,
+      "pagesPerSec": 10.26,
+      "peakPssMb": 223,
+      "rssSlopeKbPerIter": 1411.96,
       "heapSlopeKbPerIter": 0,
       "memorySeriesMb": [
         {
           "iter": 1,
-          "rssMb": 201.26,
-          "heapUsedMb": 201.26
+          "rssMb": 201.08,
+          "heapUsedMb": 201.08
         },
         {
           "iter": 2,
-          "rssMb": 203.55,
-          "heapUsedMb": 203.55
+          "rssMb": 204.96,
+          "heapUsedMb": 204.96
         },
         {
           "iter": 3,
-          "rssMb": 208.85,
-          "heapUsedMb": 208.85
+          "rssMb": 203.91,
+          "heapUsedMb": 203.91
         },
         {
           "iter": 4,
-          "rssMb": 208.45,
-          "heapUsedMb": 208.45
+          "rssMb": 206.76,
+          "heapUsedMb": 206.76
         },
         {
           "iter": 5,
-          "rssMb": 213.42,
-          "heapUsedMb": 213.42
+          "rssMb": 207.78,
+          "heapUsedMb": 207.78
         },
         {
           "iter": 6,
-          "rssMb": 208.99,
-          "heapUsedMb": 208.99
+          "rssMb": 209.69,
+          "heapUsedMb": 209.69
         },
         {
           "iter": 7,
-          "rssMb": 211.82,
-          "heapUsedMb": 211.82
+          "rssMb": 214.25,
+          "heapUsedMb": 214.25
         },
         {
           "iter": 8,
-          "rssMb": 214.76,
-          "heapUsedMb": 214.76
+          "rssMb": 212.85,
+          "heapUsedMb": 212.85
         },
         {
           "iter": 9,
-          "rssMb": 214.75,
-          "heapUsedMb": 214.75
+          "rssMb": 213.45,
+          "heapUsedMb": 213.45
         },
         {
           "iter": 10,
-          "rssMb": 215.77,
-          "heapUsedMb": 215.77
+          "rssMb": 218.47,
+          "heapUsedMb": 218.47
         },
         {
           "iter": 11,
-          "rssMb": 216.39,
-          "heapUsedMb": 216.39
+          "rssMb": 214.97,
+          "heapUsedMb": 214.97
         },
         {
           "iter": 12,
-          "rssMb": 216.81,
-          "heapUsedMb": 216.81
+          "rssMb": 220.42,
+          "heapUsedMb": 220.42
         },
         {
           "iter": 13,
-          "rssMb": 221.61,
-          "heapUsedMb": 221.61
+          "rssMb": 216.98,
+          "heapUsedMb": 216.98
         },
         {
           "iter": 14,
-          "rssMb": 221.03,
-          "heapUsedMb": 221.03
+          "rssMb": 217.36,
+          "heapUsedMb": 217.36
         },
         {
           "iter": 15,
-          "rssMb": 222.26,
-          "heapUsedMb": 222.26
+          "rssMb": 223,
+          "heapUsedMb": 223
         }
       ]
     },
@@ -551,94 +551,94 @@
       "iterations": 15,
       "stats": {
         "samples": 15,
-        "minMs": 95.94,
-        "meanMs": 103.88,
-        "stddevMs": 6.09,
-        "p50Ms": 101.96,
-        "p95Ms": 113.44,
-        "p99Ms": 114.4,
-        "maxMs": 114.64
+        "minMs": 98.48,
+        "meanMs": 102.36,
+        "stddevMs": 4.16,
+        "p50Ms": 100.8,
+        "p95Ms": 110.76,
+        "p99Ms": 112.99,
+        "maxMs": 113.54
       },
-      "pdfsPerSec": 9.63,
-      "pagesPerSec": 9.63,
-      "peakPssMb": 291.24,
-      "rssSlopeKbPerIter": 1312.26,
+      "pdfsPerSec": 9.77,
+      "pagesPerSec": 9.77,
+      "peakPssMb": 293.96,
+      "rssSlopeKbPerIter": 1368.09,
       "heapSlopeKbPerIter": 0,
       "memorySeriesMb": [
         {
           "iter": 1,
-          "rssMb": 265.42,
-          "heapUsedMb": 265.42
+          "rssMb": 264,
+          "heapUsedMb": 264
         },
         {
           "iter": 2,
-          "rssMb": 271.13,
-          "heapUsedMb": 271.13
+          "rssMb": 273.69,
+          "heapUsedMb": 273.69
         },
         {
           "iter": 3,
-          "rssMb": 272.8,
-          "heapUsedMb": 272.8
+          "rssMb": 278.82,
+          "heapUsedMb": 278.82
         },
         {
           "iter": 4,
-          "rssMb": 273.62,
-          "heapUsedMb": 273.62
+          "rssMb": 280.58,
+          "heapUsedMb": 280.58
         },
         {
           "iter": 5,
-          "rssMb": 273.75,
-          "heapUsedMb": 273.75
+          "rssMb": 271.94,
+          "heapUsedMb": 271.94
         },
         {
           "iter": 6,
-          "rssMb": 274.42,
-          "heapUsedMb": 274.42
+          "rssMb": 272.61,
+          "heapUsedMb": 272.61
         },
         {
           "iter": 7,
-          "rssMb": 281.51,
-          "heapUsedMb": 281.51
+          "rssMb": 274.41,
+          "heapUsedMb": 274.41
         },
         {
           "iter": 8,
-          "rssMb": 279.84,
-          "heapUsedMb": 279.84
+          "rssMb": 278.32,
+          "heapUsedMb": 278.32
         },
         {
           "iter": 9,
-          "rssMb": 280.63,
-          "heapUsedMb": 280.63
+          "rssMb": 287.67,
+          "heapUsedMb": 287.67
         },
         {
           "iter": 10,
-          "rssMb": 281.14,
-          "heapUsedMb": 281.14
+          "rssMb": 284.25,
+          "heapUsedMb": 284.25
         },
         {
           "iter": 11,
-          "rssMb": 281.66,
-          "heapUsedMb": 281.66
+          "rssMb": 286.72,
+          "heapUsedMb": 286.72
         },
         {
           "iter": 12,
-          "rssMb": 285.88,
-          "heapUsedMb": 285.88
+          "rssMb": 283.34,
+          "heapUsedMb": 283.34
         },
         {
           "iter": 13,
-          "rssMb": 291.24,
-          "heapUsedMb": 291.24
+          "rssMb": 288.63,
+          "heapUsedMb": 288.63
         },
         {
           "iter": 14,
-          "rssMb": 281.78,
-          "heapUsedMb": 281.78
+          "rssMb": 293.96,
+          "heapUsedMb": 293.96
         },
         {
           "iter": 15,
-          "rssMb": 282.18,
-          "heapUsedMb": 282.18
+          "rssMb": 279.93,
+          "heapUsedMb": 279.93
         }
       ]
     }
@@ -648,16 +648,15 @@
       "memoryMb": 128,
       "vcpuEquivalent": 0.07,
       "lambdaPdf": {
-        "survived": false,
-        "peakPssMb": 138.86,
-        "totalMs": 214.12,
-        "failureReason": "OOM killed: peak PSS 138.86 MB > 128 MB limit"
+        "survived": true,
+        "peakPssMb": 94.56,
+        "totalMs": 286.44
       },
       "chromium": {
         "survived": false,
-        "peakPssMb": 178.15,
-        "totalMs": 175.28,
-        "failureReason": "OOM killed: peak PSS 178.15 MB > 128 MB limit"
+        "peakPssMb": 179.4,
+        "totalMs": 186.42,
+        "failureReason": "OOM killed: peak PSS 179.4 MB > 128 MB limit"
       }
     },
     {
@@ -665,13 +664,13 @@
       "vcpuEquivalent": 0.14,
       "lambdaPdf": {
         "survived": true,
-        "peakPssMb": 156.16,
-        "totalMs": 294.22
+        "peakPssMb": 92.5,
+        "totalMs": 310.74
       },
       "chromium": {
         "survived": true,
-        "peakPssMb": 243.02,
-        "totalMs": 412.39
+        "peakPssMb": 238.23,
+        "totalMs": 415.59
       }
     },
     {
@@ -679,13 +678,13 @@
       "vcpuEquivalent": 0.29,
       "lambdaPdf": {
         "survived": true,
-        "peakPssMb": 153.59,
-        "totalMs": 280.12
+        "peakPssMb": 91.19,
+        "totalMs": 293.45
       },
       "chromium": {
         "survived": true,
-        "peakPssMb": 241.9,
-        "totalMs": 405.3
+        "peakPssMb": 239.01,
+        "totalMs": 422.54
       }
     },
     {
@@ -693,13 +692,13 @@
       "vcpuEquivalent": 0.58,
       "lambdaPdf": {
         "survived": true,
-        "peakPssMb": 156.8,
-        "totalMs": 284.24
+        "peakPssMb": 94.69,
+        "totalMs": 302.03
       },
       "chromium": {
         "survived": true,
-        "peakPssMb": 241.05,
-        "totalMs": 445.73
+        "peakPssMb": 238.3,
+        "totalMs": 423.75
       }
     },
     {
@@ -707,13 +706,13 @@
       "vcpuEquivalent": 1.16,
       "lambdaPdf": {
         "survived": true,
-        "peakPssMb": 164.73,
-        "totalMs": 297.56
+        "peakPssMb": 105.47,
+        "totalMs": 263.74
       },
       "chromium": {
         "survived": true,
-        "peakPssMb": 240.82,
-        "totalMs": 452.07
+        "peakPssMb": 238.42,
+        "totalMs": 426.07
       }
     }
   ],
@@ -725,10 +724,10 @@
       "category": "Transactional / Logistics",
       "description": "100mm x 150mm single-page thermal parcel shipping label with routing banner, origin/destination flex boxes, monospace tracking ID, and embedded procedural barcode PNG.",
       "lambdaPdf": {
-        "coldStartMs": 150.05,
-        "warmP50Ms": 12.74,
-        "warmP95Ms": 16.76,
-        "peakPssMb": 131.37,
+        "coldStartMs": 151.05,
+        "warmP50Ms": 16.12,
+        "warmP95Ms": 16.77,
+        "peakPssMb": 98.18,
         "pdf": {
           "bytes": 74469,
           "sizeKb": 72.72,
@@ -743,10 +742,10 @@
         }
       },
       "chromium": {
-        "coldStartMs": 268.49,
-        "warmP50Ms": 44.46,
-        "warmP95Ms": 46.34,
-        "peakPssMb": 230.04,
+        "coldStartMs": 259.1,
+        "warmP50Ms": 42.15,
+        "warmP95Ms": 47.3,
+        "peakPssMb": 228.86,
         "pdf": {
           "bytes": 45800,
           "sizeKb": 44.73,
@@ -760,9 +759,9 @@
           "wordCount": 62
         }
       },
-      "speedupCold": 1.79,
-      "speedupWarm": 3.49,
-      "memoryReductionRatio": 1.75,
+      "speedupCold": 1.72,
+      "speedupWarm": 2.61,
+      "memoryReductionRatio": 2.33,
       "comparison": {
         "textJaccard": 0.8462,
         "textLevenshtein": 0.7821,
@@ -781,13 +780,13 @@
       "category": "Billing / Finance",
       "description": "A4 styled business invoice with CSS custom properties, Flexbox gradient header, procedural logo PNG, 3-column CSS Grid summary cards, 14-row itemized table with colspan totals, clickable URI link, and running header/footer.",
       "lambdaPdf": {
-        "coldStartMs": 202.77,
-        "warmP50Ms": 25.93,
-        "warmP95Ms": 26.71,
-        "peakPssMb": 149.89,
+        "coldStartMs": 194.13,
+        "warmP50Ms": 26.68,
+        "warmP95Ms": 27.77,
+        "peakPssMb": 111.32,
         "pdf": {
-          "bytes": 177669,
-          "sizeKb": 173.5,
+          "bytes": 177700,
+          "sizeKb": 173.54,
           "pages": 1,
           "widthPt": 595.2,
           "heightPt": 841.92,
@@ -799,10 +798,10 @@
         }
       },
       "chromium": {
-        "coldStartMs": 313.71,
-        "warmP50Ms": 80.28,
-        "warmP95Ms": 82.01,
-        "peakPssMb": 240.53,
+        "coldStartMs": 301.47,
+        "warmP50Ms": 84.06,
+        "warmP95Ms": 88.64,
+        "peakPssMb": 239.38,
         "pdf": {
           "bytes": 126436,
           "sizeKb": 123.47,
@@ -817,8 +816,8 @@
         }
       },
       "speedupCold": 1.55,
-      "speedupWarm": 3.1,
-      "memoryReductionRatio": 1.6,
+      "speedupWarm": 3.15,
+      "memoryReductionRatio": 2.15,
       "comparison": {
         "textJaccard": 0.9769,
         "textLevenshtein": 0.9849,
@@ -837,13 +836,13 @@
       "category": "Editorial / Typography",
       "description": "US Letter 2-column CSS Grid resume combining sans, serif, and monospace typography, uppercase letter-spacing, Flexbox skill pills, inline code, nested lists, and @media print vs screen visibility.",
       "lambdaPdf": {
-        "coldStartMs": 154.65,
-        "warmP50Ms": 11.92,
-        "warmP95Ms": 12.28,
-        "peakPssMb": 159.69,
+        "coldStartMs": 148.97,
+        "warmP50Ms": 11.95,
+        "warmP95Ms": 12.2,
+        "peakPssMb": 106.31,
         "pdf": {
-          "bytes": 119714,
-          "sizeKb": 116.91,
+          "bytes": 119730,
+          "sizeKb": 116.92,
           "pages": 1,
           "widthPt": 612,
           "heightPt": 792,
@@ -855,10 +854,10 @@
         }
       },
       "chromium": {
-        "coldStartMs": 288.31,
-        "warmP50Ms": 42.85,
-        "warmP95Ms": 44.74,
-        "peakPssMb": 227.58,
+        "coldStartMs": 259.32,
+        "warmP50Ms": 43.16,
+        "warmP95Ms": 44.39,
+        "peakPssMb": 227.44,
         "pdf": {
           "bytes": 85788,
           "sizeKb": 83.78,
@@ -872,9 +871,9 @@
           "wordCount": 296
         }
       },
-      "speedupCold": 1.86,
-      "speedupWarm": 3.59,
-      "memoryReductionRatio": 1.43,
+      "speedupCold": 1.74,
+      "speedupWarm": 3.61,
+      "memoryReductionRatio": 2.14,
       "comparison": {
         "textJaccard": 0.872,
         "textLevenshtein": 0.5426,
@@ -893,13 +892,13 @@
       "category": "Tabular / Multi-Page Pagination",
       "description": "A4 landscape multi-page financial ledger with 180 transaction rows, repeating thead across every page, quarterly colspan subtotals, zebra striping, monospace numeric alignment, and running header/footer.",
       "lambdaPdf": {
-        "coldStartMs": 236.03,
-        "warmP50Ms": 36.77,
-        "warmP95Ms": 38.51,
-        "peakPssMb": 148.78,
+        "coldStartMs": 188.6,
+        "warmP50Ms": 34.98,
+        "warmP95Ms": 36.89,
+        "peakPssMb": 117.11,
         "pdf": {
-          "bytes": 373266,
-          "sizeKb": 364.52,
+          "bytes": 373319,
+          "sizeKb": 364.57,
           "pages": 8,
           "widthPt": 841.92,
           "heightPt": 595.2,
@@ -911,10 +910,10 @@
         }
       },
       "chromium": {
-        "coldStartMs": 403.31,
-        "warmP50Ms": 145.28,
-        "warmP95Ms": 155.83,
-        "peakPssMb": 264.98,
+        "coldStartMs": 372.46,
+        "warmP50Ms": 141.64,
+        "warmP95Ms": 143.58,
+        "peakPssMb": 265.58,
         "pdf": {
           "bytes": 521199,
           "sizeKb": 508.98,
@@ -928,9 +927,9 @@
           "wordCount": 1826
         }
       },
-      "speedupCold": 1.71,
-      "speedupWarm": 3.95,
-      "memoryReductionRatio": 1.78,
+      "speedupCold": 1.97,
+      "speedupWarm": 4.05,
+      "memoryReductionRatio": 2.27,
       "comparison": {
         "textJaccard": 0.9756,
         "textLevenshtein": 0.8875,
@@ -949,28 +948,28 @@
       "category": "Long-Form / Publishing",
       "description": "Multi-chapter executive report using @page A4 + preferCSSPageSize (overriding Letter), PDF bookmarks/outline, PDF/UA tagging, TOC with internal #ch-1..#ch-6 links, page breaks, break-inside: avoid callouts, and 3 procedural PNG bar charts.",
       "lambdaPdf": {
-        "coldStartMs": 223.75,
-        "warmP50Ms": 44.88,
-        "warmP95Ms": 45.02,
-        "peakPssMb": 161.87,
+        "coldStartMs": 213.3,
+        "warmP50Ms": 43.59,
+        "warmP95Ms": 45.07,
+        "peakPssMb": 156.22,
         "pdf": {
-          "bytes": 324829,
-          "sizeKb": 317.22,
+          "bytes": 312082,
+          "sizeKb": 304.77,
           "pages": 7,
           "widthPt": 595.2,
           "heightPt": 841.92,
           "tagged": true,
           "hasOutline": true,
           "uriLinkCount": 0,
-          "internalDestCount": 138,
+          "internalDestCount": 42,
           "wordCount": 1095
         }
       },
       "chromium": {
-        "coldStartMs": 402.68,
-        "warmP50Ms": 152.77,
-        "warmP95Ms": 155.74,
-        "peakPssMb": 252.75,
+        "coldStartMs": 392.22,
+        "warmP50Ms": 151.37,
+        "warmP95Ms": 151.91,
+        "peakPssMb": 252.48,
         "pdf": {
           "bytes": 153124,
           "sizeKb": 149.54,
@@ -984,9 +983,9 @@
           "wordCount": 917
         }
       },
-      "speedupCold": 1.8,
-      "speedupWarm": 3.4,
-      "memoryReductionRatio": 1.56,
+      "speedupCold": 1.84,
+      "speedupWarm": 3.47,
+      "memoryReductionRatio": 1.62,
       "comparison": {
         "textJaccard": 0.8164,
         "textLevenshtein": 0.6575,
@@ -1005,10 +1004,10 @@
       "category": "Stress / High-Volume Throughput",
       "description": "260 structured cards, paragraphs, and mini-tables spanning 50+ pages to benchmark sustained pagination throughput and linear memory stability.",
       "lambdaPdf": {
-        "coldStartMs": 406.97,
-        "warmP50Ms": 133.36,
-        "warmP95Ms": 134.26,
-        "peakPssMb": 163.45,
+        "coldStartMs": 288.74,
+        "warmP50Ms": 128.76,
+        "warmP95Ms": 129.68,
+        "peakPssMb": 159.07,
         "pdf": {
           "bytes": 821517,
           "sizeKb": 802.26,
@@ -1023,10 +1022,10 @@
         }
       },
       "chromium": {
-        "coldStartMs": 592.05,
-        "warmP50Ms": 249.27,
-        "warmP95Ms": 285.81,
-        "peakPssMb": 283.23,
+        "coldStartMs": 493.59,
+        "warmP50Ms": 245.73,
+        "warmP95Ms": 245.89,
+        "peakPssMb": 281.82,
         "pdf": {
           "bytes": 498375,
           "sizeKb": 486.69,
@@ -1040,9 +1039,9 @@
           "wordCount": 15876
         }
       },
-      "speedupCold": 1.45,
-      "speedupWarm": 1.87,
-      "memoryReductionRatio": 1.73,
+      "speedupCold": 1.71,
+      "speedupWarm": 1.91,
+      "memoryReductionRatio": 1.77,
       "comparison": {
         "textJaccard": 1,
         "textLevenshtein": 1,
@@ -1062,21 +1061,21 @@
     "workersJsGzipKb": 11.42,
     "wasmRawMb": 7.22,
     "wasmGzipMiB": 2.903,
-    "totalUploadGzipMiB": 2.914,
+    "totalUploadGzipMiB": 2.915,
     "freePlanCapMiB": 3,
     "paidPlanCapMiB": 10,
     "fitsFreePlan": true,
-    "coldFirstRenderMs": 264,
-    "warmP50Ms": 29.5,
-    "warmP95Ms": 47.2,
-    "workersPaidUsdPer1M": 0.89,
+    "coldFirstRenderMs": 167,
+    "warmP50Ms": 26,
+    "warmP95Ms": 29.45,
+    "workersPaidUsdPer1M": 0.82,
     "tierLatencies": [
       {
         "id": "tier1-shipping-label",
         "tier": 1,
         "name": "Thermal Parcel Shipping Label",
         "pages": 1,
-        "warmMs": 22,
+        "warmMs": 10,
         "sizeKb": 72.72
       },
       {
@@ -1084,23 +1083,23 @@
         "tier": 2,
         "name": "Styled Business Invoice",
         "pages": 1,
-        "warmMs": 48,
-        "sizeKb": 173.5
+        "warmMs": 26,
+        "sizeKb": 173.54
       },
       {
         "id": "tier4-financial-ledger",
         "tier": 4,
         "name": "Landscape Financial Ledger Report",
         "pages": 8,
-        "warmMs": 71,
-        "sizeKb": 364.52
+        "warmMs": 39,
+        "sizeKb": 364.57
       },
       {
         "id": "tier6-stress-megadoc",
         "tier": 6,
         "name": "50+ Page Stress Mega-Document",
         "pages": 52,
-        "warmMs": 215,
+        "warmMs": 132,
         "sizeKb": 802.26
       }
     ]
@@ -1109,16 +1108,16 @@
     {
       "workloadId": "tier1-shipping-label",
       "workloadName": "Thermal Parcel Shipping Label",
-      "lambdaPdf256MbX86UsdPer1M": 0.25,
-      "lambdaPdf256MbArmUsdPer1M": 0.24,
-      "lambdaPdf512MbArmUsdPer1M": 0.29,
-      "chromium1024MbX86UsdPer1M": 0.95,
-      "chromium1769MbX86UsdPer1M": 1.5,
-      "chromium2048MbX86UsdPer1M": 1.7,
-      "savingsPercentVs1769Mb": 84.57,
-      "lambdaPdf256MbArmWithInitUsdPer1M": 0.25,
-      "puppeteer1769MbX86WithInitUsdPer1M": 1.62,
-      "puppeteer2048MbSparticuzWithInitUsdPer1M": 2.78,
+      "lambdaPdf256MbX86UsdPer1M": 0.27,
+      "lambdaPdf256MbArmUsdPer1M": 0.26,
+      "lambdaPdf512MbArmUsdPer1M": 0.31,
+      "chromium1024MbX86UsdPer1M": 0.92,
+      "chromium1769MbX86UsdPer1M": 1.44,
+      "chromium2048MbX86UsdPer1M": 1.63,
+      "savingsPercentVs1769Mb": 82.69,
+      "lambdaPdf256MbArmWithInitUsdPer1M": 0.27,
+      "puppeteer1769MbX86WithInitUsdPer1M": 1.56,
+      "puppeteer2048MbSparticuzWithInitUsdPer1M": 2.71,
       "browserlessStarterUsdPer1M": 780,
       "pdfShift1MUsdPer1M": 999
     },
@@ -1127,14 +1126,14 @@
       "workloadName": "Styled Business Invoice",
       "lambdaPdf256MbX86UsdPer1M": 0.31,
       "lambdaPdf256MbArmUsdPer1M": 0.29,
-      "lambdaPdf512MbArmUsdPer1M": 0.37,
-      "chromium1024MbX86UsdPer1M": 1.55,
-      "chromium1769MbX86UsdPer1M": 2.53,
-      "chromium2048MbX86UsdPer1M": 2.9,
-      "savingsPercentVs1769Mb": 88.76,
+      "lambdaPdf512MbArmUsdPer1M": 0.38,
+      "chromium1024MbX86UsdPer1M": 1.62,
+      "chromium1769MbX86UsdPer1M": 2.65,
+      "chromium2048MbX86UsdPer1M": 3.03,
+      "savingsPercentVs1769Mb": 89.17,
       "lambdaPdf256MbArmWithInitUsdPer1M": 0.3,
-      "puppeteer1769MbX86WithInitUsdPer1M": 2.67,
-      "puppeteer2048MbSparticuzWithInitUsdPer1M": 3.99,
+      "puppeteer1769MbX86WithInitUsdPer1M": 2.77,
+      "puppeteer2048MbSparticuzWithInitUsdPer1M": 4.11,
       "browserlessStarterUsdPer1M": 780,
       "pdfShift1MUsdPer1M": 999
     },
@@ -1144,13 +1143,13 @@
       "lambdaPdf256MbX86UsdPer1M": 0.25,
       "lambdaPdf256MbArmUsdPer1M": 0.24,
       "lambdaPdf512MbArmUsdPer1M": 0.28,
-      "chromium1024MbX86UsdPer1M": 0.92,
-      "chromium1769MbX86UsdPer1M": 1.44,
-      "chromium2048MbX86UsdPer1M": 1.63,
-      "savingsPercentVs1769Mb": 84.18,
+      "chromium1024MbX86UsdPer1M": 0.93,
+      "chromium1769MbX86UsdPer1M": 1.47,
+      "chromium2048MbX86UsdPer1M": 1.67,
+      "savingsPercentVs1769Mb": 84.28,
       "lambdaPdf256MbArmWithInitUsdPer1M": 0.25,
-      "puppeteer1769MbX86WithInitUsdPer1M": 1.58,
-      "puppeteer2048MbSparticuzWithInitUsdPer1M": 2.73,
+      "puppeteer1769MbX86WithInitUsdPer1M": 1.59,
+      "puppeteer2048MbSparticuzWithInitUsdPer1M": 2.74,
       "browserlessStarterUsdPer1M": 780,
       "pdfShift1MUsdPer1M": 999
     },
@@ -1159,46 +1158,46 @@
       "workloadName": "Landscape Financial Ledger Report",
       "lambdaPdf256MbX86UsdPer1M": 0.35,
       "lambdaPdf256MbArmUsdPer1M": 0.32,
-      "lambdaPdf512MbArmUsdPer1M": 0.45,
-      "chromium1024MbX86UsdPer1M": 2.63,
-      "chromium1769MbX86UsdPer1M": 4.4,
-      "chromium2048MbX86UsdPer1M": 5.07,
+      "lambdaPdf512MbArmUsdPer1M": 0.43,
+      "chromium1024MbX86UsdPer1M": 2.57,
+      "chromium1769MbX86UsdPer1M": 4.29,
+      "chromium2048MbX86UsdPer1M": 4.93,
       "savingsPercentVs1769Mb": 92.53,
-      "lambdaPdf256MbArmWithInitUsdPer1M": 0.34,
-      "puppeteer1769MbX86WithInitUsdPer1M": 4.55,
-      "puppeteer2048MbSparticuzWithInitUsdPer1M": 6.17,
+      "lambdaPdf256MbArmWithInitUsdPer1M": 0.33,
+      "puppeteer1769MbX86WithInitUsdPer1M": 4.42,
+      "puppeteer2048MbSparticuzWithInitUsdPer1M": 6.02,
       "browserlessStarterUsdPer1M": 780,
       "pdfShift1MUsdPer1M": 999
     },
     {
       "workloadId": "tier5-executive-report",
       "workloadName": "Multi-Section Executive Report",
-      "lambdaPdf256MbX86UsdPer1M": 0.39,
+      "lambdaPdf256MbX86UsdPer1M": 0.38,
       "lambdaPdf256MbArmUsdPer1M": 0.35,
-      "lambdaPdf512MbArmUsdPer1M": 0.5,
-      "chromium1024MbX86UsdPer1M": 2.75,
-      "chromium1769MbX86UsdPer1M": 4.61,
-      "chromium2048MbX86UsdPer1M": 5.3,
-      "savingsPercentVs1769Mb": 92.42,
+      "lambdaPdf512MbArmUsdPer1M": 0.49,
+      "chromium1024MbX86UsdPer1M": 2.73,
+      "chromium1769MbX86UsdPer1M": 4.58,
+      "chromium2048MbX86UsdPer1M": 5.27,
+      "savingsPercentVs1769Mb": 92.37,
       "lambdaPdf256MbArmWithInitUsdPer1M": 0.36,
-      "puppeteer1769MbX86WithInitUsdPer1M": 4.75,
-      "puppeteer2048MbSparticuzWithInitUsdPer1M": 6.4,
+      "puppeteer1769MbX86WithInitUsdPer1M": 4.72,
+      "puppeteer2048MbSparticuzWithInitUsdPer1M": 6.36,
       "browserlessStarterUsdPer1M": 780,
       "pdfShift1MUsdPer1M": 999
     },
     {
       "workloadId": "tier6-stress-megadoc",
       "workloadName": "50+ Page Stress Mega-Document",
-      "lambdaPdf256MbX86UsdPer1M": 0.76,
-      "lambdaPdf256MbArmUsdPer1M": 0.65,
-      "lambdaPdf512MbArmUsdPer1M": 1.09,
-      "chromium1024MbX86UsdPer1M": 4.37,
-      "chromium1769MbX86UsdPer1M": 7.4,
-      "chromium2048MbX86UsdPer1M": 8.53,
-      "savingsPercentVs1769Mb": 91.32,
-      "lambdaPdf256MbArmWithInitUsdPer1M": 0.66,
-      "puppeteer1769MbX86WithInitUsdPer1M": 7.6,
-      "puppeteer2048MbSparticuzWithInitUsdPer1M": 9.7,
+      "lambdaPdf256MbX86UsdPer1M": 0.74,
+      "lambdaPdf256MbArmUsdPer1M": 0.63,
+      "lambdaPdf512MbArmUsdPer1M": 1.06,
+      "chromium1024MbX86UsdPer1M": 4.3,
+      "chromium1769MbX86UsdPer1M": 7.28,
+      "chromium2048MbX86UsdPer1M": 8.4,
+      "savingsPercentVs1769Mb": 91.39,
+      "lambdaPdf256MbArmWithInitUsdPer1M": 0.64,
+      "puppeteer1769MbX86WithInitUsdPer1M": 7.43,
+      "puppeteer2048MbSparticuzWithInitUsdPer1M": 9.5,
       "browserlessStarterUsdPer1M": 780,
       "pdfShift1MUsdPer1M": 999
     }

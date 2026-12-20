@@ -6,9 +6,17 @@
  *     --html-file <path> --opts-json <json> [--media-type print|screen]
  */
 
+import { webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import process from "node:process";
+
+if (typeof globalThis.crypto === "undefined") {
+  Object.defineProperty(globalThis, "crypto", {
+    value: webcrypto,
+    configurable: true,
+  });
+}
 
 const CSS_DPI = 96;
 const UNIT_TO_PX = {
@@ -134,11 +142,17 @@ async function main() {
   const tTotal0 = performance.now();
 
   const tImport0 = performance.now();
-  const { instantiate } = await import("../../_wasm/lambda_pdf_wasm.mjs");
+  const { instantiateFromModule } = await import(
+    "../../_wasm/lambda_pdf_wasm_runtime.mjs"
+  );
   const moduleImportMs = performance.now() - tImport0;
 
   const tInit0 = performance.now();
-  const mod = await instantiate();
+  const wasmBytes = readFileSync(
+    new URL("../../_wasm/lambda_pdf_wasm.wasm", import.meta.url),
+  );
+  const compiledModule = new WebAssembly.Module(wasmBytes);
+  const mod = await instantiateFromModule(compiledModule);
   const wasmInitMs = performance.now() - tInit0;
 
   const tRender0 = performance.now();

@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use skia_safe::{
     pdf, BlurStyle, Canvas, ClipOp, Color, Data, MaskFilter, Matrix, Paint, PaintStyle, PathEffect,
@@ -27,8 +28,14 @@ const CSS_TO_PDF_SCALE: f32 = 72.0 / 96.0; // 0.75
 const DEFAULT_HEADER_TEMPLATE: &str = r#"<div style="font-size:8px;width:100%;display:flex;justify-content:space-between;padding:4px 16px;color:#555555;"><span class="date"></span><span class="title"></span></div>"#;
 const DEFAULT_FOOTER_TEMPLATE: &str = r#"<div style="font-size:8px;width:100%;display:flex;justify-content:space-between;padding:4px 16px;color:#555555;"><span class="url"></span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>"#;
 
+static INIT_SKIA_CACHES: OnceLock<()> = OnceLock::new();
+
 /// Renders an HTML document with Puppeteer-compatible options into a valid PDF byte buffer.
 pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
+    INIT_SKIA_CACHES.get_or_init(|| {
+        skia_safe::graphics::set_resource_cache_total_bytes_limit(4 * 1024 * 1024);
+        skia_safe::graphics::set_font_cache_limit(1024 * 1024);
+    });
     if !req.scale.is_finite() || req.scale < 0.1 || req.scale > 2.0 {
         return Err(format!(
             "Invalid scale {}: must be between 0.1 and 2.0",
@@ -155,7 +162,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         metadata.structure_element_tree_root = Some(root_struct);
     }
     if req.outline {
-        metadata.outline = pdf::Outline::StructureElements;
+        metadata.outline = pdf::Outline::StructureElementHeaders;
     }
 
     let multi_page = selected_indices.len() > 1;
@@ -1914,5 +1921,31 @@ mod tests {
         let raw = String::from_utf8_lossy(&bytes);
         let page_count = raw.matches("/Type /Page\n").count() + raw.matches("/Type /Page ").count();
         assert!(page_count >= 2, "expected >= 2 pages, got {page_count}");
+    }
+
+    #[test]
+    fn outline_structure_element_headers_emits_heading_titles() {
+        let req = RenderRequest {
+            html: r#"<div><h1>Chapter 1</h1><h2>Section 1.1</h2><p>Body paragraph</p></div>"#
+                .to_string(),
+            tagged: true,
+            outline: true,
+            ..RenderRequest::default()
+        };
+        let bytes = render_document(&req).expect("outline render should succeed");
+        let raw = String::from_utf8_lossy(&bytes);
+        assert!(raw.contains("/Outlines"), "missing /Outlines dictionary");
+        assert!(
+            raw.contains("(Chapter 1)"),
+            "expected heading title 'Chapter 1' in PDF outline"
+        );
+        assert!(
+            raw.contains("(Section 1.1)"),
+            "expected heading title 'Section 1.1' in PDF outline"
+        );
+        assert!(
+            !raw.contains("/Title (P)"),
+            "paragraph tag names should not appear as outline titles"
+        );
     }
 }

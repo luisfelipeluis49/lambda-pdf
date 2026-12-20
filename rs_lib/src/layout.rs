@@ -602,6 +602,37 @@ enum TaffyNodePayload<'a> {
     },
 }
 
+fn is_pdf_heading_type(pdf_type: &str) -> bool {
+    matches!(pdf_type, "H1" | "H2" | "H3" | "H4" | "H5" | "H6")
+}
+
+fn extract_heading_title(sn: &StyledNode) -> Option<String> {
+    fn walk(node: &StyledNode, out: &mut String) {
+        match &node.node.kind {
+            DomNodeKind::Text(t) => {
+                for word in t.split_whitespace() {
+                    if !out.is_empty() {
+                        out.push(' ');
+                    }
+                    out.push_str(word);
+                }
+            }
+            DomNodeKind::Element(_) => {
+                for ch in &node.children {
+                    walk(ch, out);
+                }
+            }
+        }
+    }
+    let mut text = String::new();
+    walk(sn, &mut text);
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
 fn map_pdf_struct_type(tag: &str) -> Option<&'static str> {
     match tag {
         "h1" => Some("H1"),
@@ -1337,10 +1368,15 @@ fn build_taffy_tree<'a>(
         });
         if let Some(sid) = my_struct_id {
             if let Some(pdf_type) = map_pdf_struct_type(tag) {
+                let alt = if is_pdf_heading_type(pdf_type) {
+                    extract_heading_title(sn)
+                } else {
+                    None
+                };
                 struct_out.push(StructureEntry {
                     node_id: sid,
                     pdf_type: pdf_type.to_string(),
-                    alt: None,
+                    alt,
                     lang: None,
                     children: my_struct_children,
                 });
@@ -1649,10 +1685,15 @@ fn build_taffy_tree<'a>(
 
     if let Some(sid) = my_struct_id {
         if let Some(pdf_type) = map_pdf_struct_type(tag) {
+            let alt = if is_pdf_heading_type(pdf_type) {
+                extract_heading_title(sn)
+            } else {
+                None
+            };
             struct_out.push(StructureEntry {
                 node_id: sid,
                 pdf_type: pdf_type.to_string(),
-                alt: None,
+                alt,
                 lang: None,
                 children: my_struct_children,
             });

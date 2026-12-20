@@ -48,13 +48,13 @@ async function main(): Promise<void> {
 
   const tImport0 = performance.now();
   const [wasmMod, paperMod] = await Promise.all([
-    import("../../_wasm/lambda_pdf_wasm.mjs"),
+    import("../../src/wasm.ts"),
     import("../../src/paper.ts"),
   ]);
   const moduleImportMs = performance.now() - tImport0;
 
   const tInit0 = performance.now();
-  const mod = await wasmMod.instantiate();
+  const mod = await wasmMod.loadDefaultWasmModule();
   const wasmInitMs = performance.now() - tInit0;
 
   const tRender0 = performance.now();

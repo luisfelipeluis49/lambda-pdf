@@ -71,13 +71,7 @@ export async function auditPackageSizes(
   repoRoot: string,
   chromiumBinaryDirMb: number,
 ): Promise<PackageSizeAudit> {
-  const rawWasmPath = join(
-    repoRoot,
-    "target",
-    "wasm32-unknown-emscripten",
-    "release",
-    "lambda_pdf_wasm.wasm",
-  );
+  const rawWasmPath = join(repoRoot, "_wasm", "lambda_pdf_wasm.wasm");
   const inlineEsmPath = join(repoRoot, "_wasm", "lambda_pdf_wasm.mjs");
 
   const [rawWasmBytes, inlineEsmBytes, srcBytes, ...manifestSizes] =

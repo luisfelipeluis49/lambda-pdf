@@ -201,9 +201,11 @@ async function main(): Promise<void> {
     "-C",
     "link-arg=-sEXPORT_ES6=1",
     "-C",
+    "link-arg=-sINITIAL_MEMORY=8388608",
+    "-C",
     "link-arg=-sALLOW_MEMORY_GROWTH=1",
     "-C",
-    "link-arg=-sSTACK_SIZE=2097152",
+    "link-arg=-sSTACK_SIZE=1048576",
     "-C",
     "link-arg=-sENVIRONMENT=web",
     "-C",
@@ -426,20 +428,24 @@ function __getCompiledModule() {
     __compilePromise = (async () => {
       let wasmBytes = null;
       if (
-        typeof globalThis.process?.versions?.node === "string" &&
         typeof import.meta?.url === "string" &&
         import.meta.url.startsWith("file:")
       ) {
         try {
-          const fsSpec = "node:" + "fs/promises";
-          const fs = await import(fsSpec);
-          wasmBytes = await fs.readFile(
-            new URL("./lambda_pdf_wasm.wasm", import.meta.url),
-          );
-          for (let i = 0; i < __WASM_GZ_B64_CHUNKS.length; i++) {
-            __WASM_GZ_B64_CHUNKS[i] = "";
+          const wasmUrl = new URL("./lambda_pdf_wasm.wasm", import.meta.url);
+          if (typeof globalThis.Deno?.readFile === "function") {
+            wasmBytes = await globalThis.Deno.readFile(wasmUrl);
+          } else if (typeof globalThis.process?.versions?.node === "string") {
+            const fsSpec = "node:" + "fs/promises";
+            const fs = await import(fsSpec);
+            wasmBytes = await fs.readFile(wasmUrl);
           }
-          __WASM_GZ_B64_CHUNKS.length = 0;
+          if (wasmBytes) {
+            for (let i = 0; i < __WASM_GZ_B64_CHUNKS.length; i++) {
+              __WASM_GZ_B64_CHUNKS[i] = "";
+            }
+            __WASM_GZ_B64_CHUNKS.length = 0;
+          }
         } catch {
           // Bundled single-file deployment without adjacent .wasm: fall back to inline chunks.
         }

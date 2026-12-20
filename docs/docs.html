@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Documentation — @pdfs/lambda-pdf API, AWS Lambda, Cloudflare Workers &amp; PDFOptions Reference</title>
-  <meta name="description" content="Complete developer documentation for @pdfs/lambda-pdf v0.8.0: AWS Lambda, Cloudflare Workers (full &amp; 2.51 MiB wasm-lite), Deno, Node.js 18+ and Bun, Puppeteer compatibility, all 18 PDFOptions + PDF/A-2b metadata, WOFF2, WebP, vector SVG, HarfBuzz RTL, CSS print layout and optional native renderer.">
+  <meta name="description" content="Complete developer documentation for @pdfs/lambda-pdf v0.8.1: 128 MB AWS Lambda (94.6 MB PSS), Cloudflare Workers (full &amp; 2.51 MiB wasm-lite), Deno, Node.js 18+ and Bun, Puppeteer compatibility, all 18 PDFOptions + PDF/A-2b metadata, WOFF2, WebP, vector SVG, HarfBuzz RTL, CSS print layout and optional native renderer.">
   <link rel="canonical" href="https://luisfelipeluis49.github.io/lambda-pdf/docs.html">
   <meta name="robots" content="index, follow">
   <meta name="theme-color" content="#faf9f5">
 
-  <meta property="og:title" content="@pdfs/lambda-pdf v0.8.0 Documentation — API, Lambda &amp; Workers Guide">
-  <meta property="og:description" content="Full reference for all 18 PDFOptions + PDF/A-2b metadata, Cloudflare Workers full &amp; wasm-lite (2.51 MiB), WOFF2, WebP, vector SVG, HarfBuzz RTL, optional native renderer and cloud benchmark harnesses.">
+  <meta property="og:title" content="@pdfs/lambda-pdf v0.8.1 Documentation — API, Lambda &amp; Workers Guide">
+  <meta property="og:description" content="Full reference for 128 MB AWS Lambda, all 18 PDFOptions + PDF/A-2b metadata, Cloudflare Workers full &amp; wasm-lite (2.51 MiB), WOFF2, WebP, vector SVG, HarfBuzz RTL, optional native renderer and cloud benchmark harnesses.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://luisfelipeluis49.github.io/lambda-pdf/docs.html">
   <meta property="og:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
@@ -19,8 +19,8 @@
   <meta property="og:site_name" content="@pdfs/lambda-pdf">
 
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="@pdfs/lambda-pdf v0.8.0 Documentation">
-  <meta name="twitter:description" content="Install, deploy on AWS Lambda &amp; Cloudflare Workers (2.51 MiB wasm-lite), and migrate from Puppeteer with full PDFOptions + PDF/A-2b parity.">
+  <meta name="twitter:title" content="@pdfs/lambda-pdf v0.8.1 Documentation">
+  <meta name="twitter:description" content="Install, deploy on 128 MB AWS Lambda &amp; Cloudflare Workers (2.51 MiB wasm-lite), and migrate from Puppeteer with full PDFOptions + PDF/A-2b parity.">
   <meta name="twitter:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
 
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%23c2461f%27/%3E%3Ctext%20x=%2716%27%20y=%2723%27%20font-family=%27Georgia%2Cserif%27%20font-size=%2720%27%20text-anchor=%27middle%27%20fill=%27white%27%3E%CE%BB%3C/text%3E%3C/svg%3E">
@@ -73,7 +73,7 @@
             "name": "How much AWS Lambda memory does @pdfs/lambda-pdf need?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Typical workloads run cleanly in 256 MB to 512 MB AWS Lambda functions without Chromium Lambda layers or container images."
+              "text": "@pdfs/lambda-pdf v0.8.1 passes a 128 MB AWS Lambda tier at 94.6 MB peak PSS (33.4 MB headroom) with zero Chromium layers or container images; 256 MB is recommended for generous burst headroom."
             }
           },
           {
@@ -119,9 +119,9 @@
 
   <header class="report-hero">
     <div class="container">
-      <div class="hero-kicker"><span class="tag">Documentation</span><span>@pdfs/lambda-pdf 0.8.0 on JSR</span></div>
+      <div class="hero-kicker"><span class="tag">Documentation</span><span>@pdfs/lambda-pdf v0.8.1 on JSR</span></div>
       <h1>API reference, AWS Lambda &amp; Cloudflare Workers guide</h1>
-      <p class="hero-lede">Install, render your first PDF, deploy to a 256 MB AWS Lambda function or a Cloudflare Worker (even on the Free plan), and move an existing Puppeteer codebase across.</p>
+      <p class="hero-lede">Install, render your first PDF, deploy to a 128–256 MB AWS Lambda function or a Cloudflare Worker (even on the Free plan), and move an existing Puppeteer codebase across.</p>
       <div class="data-error" data-error-slot role="alert" hidden></div>
     </div>
   </header>
@@ -276,7 +276,7 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
         <p>PDF generation becomes a standard ZIP-deployed Node.js 20/22 ESM function:</p>
         <ol>
           <li><strong>Remove Chromium layers and dependencies.</strong> Uninstall <code>puppeteer</code>, <code>puppeteer-core</code>, <code>@sparticuz/chromium</code> and <code>chrome-aws-lambda</code>. Delete Chromium Lambda layers and <code>--no-sandbox</code> launch arguments.</li>
-          <li><strong>Downsize memory.</strong> Start at <strong>256–512 MB</strong> instead of 1769–2048 MB. The <a href="./benchmarks.html#lambda-tiers">Lambda memory tier matrix</a> shows measured pass/OOM results.</li>
+          <li><strong>Downsize memory.</strong> Runs on <strong>128 MB</strong> (<span data-bind="tier128.lp.pss" data-fmt="num1">94.6</span> MB peak PSS; set <code>NODE_OPTIONS=--liftoff-only</code> on Node.js or use <strong>256 MB</strong> for generous burst headroom) instead of 1769–2048 MB. See the <a href="./benchmarks.html#lambda-tiers">Lambda memory tier matrix</a>.</li>
           <li><strong>Use ESM and return binary as base64.</strong> Add <code>application/pdf</code> to API Gateway binary media types and return <code>isBase64Encoded: true</code>, or upload the <code>Uint8Array</code> directly with S3 <code>PutObjectCommand</code>.</li>
           <li><strong>Let warm containers do the work.</strong> The compiled Wasm module stays initialized across warm invocations, with flat memory behavior (see the RSS slope in <a href="./benchmarks.html#warm-steady-state">Benchmarks</a>).</li>
         </ol>
@@ -311,44 +311,40 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
 };</code></pre>
         </div>
         <div class="callout callout-accent">
-          <strong>Cost.</strong> On the canonical invoice, a million PDFs cost <span data-bind="c.lambda-pdf.usdPer1MPdfs" data-fmt="money" data-usd="0.3">$0.30</span> on 256 MB arm64,
-          against <span data-bind="c.puppeteer.usdPer1MPdfs" data-fmt="money" data-usd="3.28">$3.28</span> for Puppeteer on 1769 MB x86_64 and
-          <span data-bind="c.puppeteer-sparticuz.usdPer1MPdfs" data-fmt="money" data-usd="4.7">$4.70</span> with <code>@sparticuz/chromium</code>. Graviton (<code>arm64</code>) is about 20% cheaper per GB-second than <code>x86_64</code>.
+          <strong>Cost.<button type="button" class="tip-btn" data-tip-help="AWS Lambda bills memory (GB) × duration (seconds, rounded up to 1 ms) plus $0.20 per million requests. Graviton arm64 is 20% cheaper per GB-second than x86_64." aria-label="Explain AWS Lambda GB-second billing">?</button></strong> On the canonical invoice, a million PDFs cost <span data-bind="c.lambda-pdf.usdPer1MPdfs" data-fmt="money" data-usd="0.3">$0.30</span> on 256 MB arm64 (or <strong>$0.00/mo</strong> inside the AWS Lambda Free Tier),
+          against <span data-bind="c.puppeteer.usdPer1MPdfs" data-fmt="money" data-usd="3.16">$3.16</span> for Puppeteer on 1769 MB x86_64 and
+          <span data-bind="c.puppeteer-sparticuz.usdPer1MPdfs" data-fmt="money" data-usd="4.56">$4.56</span> with <code>@sparticuz/chromium</code>. Graviton (<code>arm64</code>) is 20% cheaper per GB-second than <code>x86_64</code>.
           Try your own volume in the <a href="./benchmarks.html#economics">cost calculator</a>. <span data-fx-note>Shown in US dollars.</span>
         </div>
       </section>
 
       <section id="cloudflare-workers">
-        <h2>Cloudflare Workers (Full &amp; <code>wasm-lite</code>)</h2>
+        <h2>Cloudflare Workers (Full &amp; <code>wasm-lite</code>)<button type="button" class="tip-btn" data-tip-help="Cloudflare Workers Free caps script uploads at 3 MiB gzipped and active CPU at 10 ms/request. Workers Paid raises limits to 10 MiB upload and up to 5 min CPU." aria-label="Explain Cloudflare Workers limits">?</button></h2>
         <p>Cloudflare Workers (<code>workerd</code>) blocks runtime <code>WebAssembly.compile(bytes)</code> and enforces a <strong>3 MiB compressed</strong> upload limit on the Free plan (<strong>10 MiB</strong> Paid) plus a <strong>128 MB</strong> isolate memory cap. The dedicated <code>@pdfs/lambda-pdf/workers</code> entrypoint is built specifically for these limits — with two static Wasm variants:</p>
         <div class="table-wrap">
-          <table>
+          <table class="tbl-4">
+            <caption class="sr-only">Cloudflare Workers Full vs wasm-lite bundle comparison</caption>
+            <colgroup><col class="c1"><col class="c2"><col class="c3"><col class="c4"></colgroup>
             <thead>
               <tr>
                 <th scope="col">Variant</th>
-                <th scope="col">Import specifier</th>
                 <th scope="col">Embedded fonts</th>
-                <th scope="col" class="num">Total gzipped</th>
-                <th scope="col" class="num">Free cap headroom</th>
-                <th scope="col" class="num">Warm p50 (<code>workerd</code>)</th>
+                <th scope="col" class="num">Upload &amp; Free<button type="button" class="tip-btn" data-tip-help="Total gzipped JS + .wasm upload compared against Cloudflare's 3 MiB Free Plan upload ceiling, and remaining headroom for your own Worker code." aria-label="Explain gzipped upload and headroom">?</button></th>
+                <th scope="col" class="num">Warm p50</th>
               </tr>
             </thead>
             <tbody>
               <tr class="row-lp">
-                <td class="cell-name"><strong>Full</strong> (JSR &amp; npm)</td>
-                <td><code>@pdfs/lambda-pdf/wasm</code></td>
-                <td>Open Sans (4 faces), Liberation Serif, Liberation Mono</td>
-                <td class="num"><span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.914 MiB</span></td>
-                <td class="num">88 KB</td>
-                <td class="num"><span data-bind="cf.warmP50Ms" data-fmt="ms">29.5 ms</span></td>
+                <td class="cell-name"><strong>Full</strong> (JSR &amp; npm)<span class="cell-sub"><code>@pdfs/lambda-pdf/wasm</code></span></td>
+                <td>Open Sans (4), Liberation Serif &amp; Mono</td>
+                <td class="num"><span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.915 MiB</span><span class="cell-sub">87 KB free</span></td>
+                <td class="num"><span data-bind="cf.warmP50Ms" data-fmt="ms">26.0 ms</span><span class="cell-sub">workerd</span></td>
               </tr>
               <tr>
-                <td class="cell-name"><strong>Lite</strong> (companion npm)</td>
-                <td><code>@pdfs/lambda-pdf/wasm-lite</code></td>
-                <td>Open Sans Regular &amp; Bold (add WOFF2/TTF on demand)</td>
-                <td class="num"><strong>2.510 MiB</strong></td>
-                <td class="num cell-win"><strong>502 KB</strong></td>
-                <td class="num cell-win"><strong>21.0 ms</strong></td>
+                <td class="cell-name"><strong>Lite</strong> (npm)<span class="cell-sub"><code>@pdfs/lambda-pdf/wasm-lite</code></span></td>
+                <td>Open Sans Regular &amp; Bold (+ WOFF2 on demand)</td>
+                <td class="num"><strong>2.510 MiB</strong><span class="cell-sub cell-win">502 KB free</span></td>
+                <td class="num cell-win"><strong>21.0 ms</strong><span class="cell-sub">workerd</span></td>
               </tr>
             </tbody>
           </table>
@@ -415,7 +411,7 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
           </div>
         </div>
         <div class="callout">
-          <strong>CPU time budget:</strong> Both bundles fit under the 3 MiB Free Plan upload limit; for CPU-intensive multi-page reports (21–215 ms in local <code>workerd</code>), the Workers Paid plan provides a 30 s default CPU limit (up to 5 min) at <span data-bind="cf.workersPaidUsdPer1M" data-fmt="money" data-usd="0.89">$0.89</span> incremental compute per 1M PDFs. Calling <code>pdf(..., { path })</code> inside Workers throws a clear runtime error because no local filesystem exists.
+          <strong>CPU time budget:</strong> Both bundles fit under the 3 MiB Free Plan upload limit, and simple labels render within the 10 ms Free CPU cap (<code>10 ms</code> full / <code>4–7 ms</code> <code>wasm-lite</code>). For invoices (<code>21–26 ms</code>) or multi-page reports (up to <code>132 ms</code> for 52 pages in local <code>workerd</code>), the Workers Paid plan provides a 30 s default CPU limit (up to 5 min) at <span data-bind="cf.workersPaidUsdPer1M" data-fmt="money" data-usd="0.82">$0.82</span> incremental compute per 1M PDFs. Calling <code>pdf(..., { path })</code> inside Workers throws a clear runtime error because no local filesystem exists.
         </div>
       </section>
 
@@ -423,8 +419,9 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
         <h2>Puppeteer compatibility</h2>
         <p>The PDF path of <a href="https://pptr.dev/" target="_blank" rel="noopener noreferrer">Puppeteer</a> keeps its names, signatures and defaults. Browser automation beyond rendering does not exist here, because there is no browser.</p>
         <div class="table-wrap">
-          <table>
-            <thead><tr><th scope="col">Puppeteer API</th><th scope="col">@pdfs/lambda-pdf</th><th scope="col">Notes</th></tr></thead>
+          <table class="tbl-3">
+            <colgroup><col class="c1"><col class="c2"><col class="c3"></colgroup>
+            <thead><tr><th scope="col">Puppeteer API</th><th scope="col">Support</th><th scope="col">Notes</th></tr></thead>
             <tbody>
               <tr><td><code>puppeteer.launch()</code></td><td class="compat-yes">✓ Supported</td><td>Returns a lightweight <code>Browser</code>; launch options are accepted and Chromium flags are ignored.</td></tr>
               <tr><td><code>browser.newPage()</code>, <code>pages()</code>, <code>close()</code>, <code>connected</code></td><td class="compat-yes">✓ Supported</td><td>Plus <code>await using</code> via <code>Symbol.asyncDispose</code>.</td></tr>
@@ -449,28 +446,30 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
         <h2>The 18 <code>PDFOptions</code> + <code>metadata</code> (PDF/A-2b)</h2>
         <p>Every property of Puppeteer's <code>PDFOptions</code> interface is supported with matching types and defaults, plus an optional <code>metadata</code> extension for PDF document properties and PDF/A-2b archival output. A deprecated compatibility alias <code>PdfOptions</code> is also exported.</p>
         <div class="table-wrap">
-          <table>
-            <thead><tr><th scope="col">Property</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr></thead>
+          <table class="tbl-3">
+            <caption class="sr-only">All 18 Puppeteer PDFOptions plus metadata extension</caption>
+            <colgroup><col class="c1"><col class="c2"><col class="c3"></colgroup>
+            <thead><tr><th scope="col">Property</th><th scope="col">Type &amp; Default</th><th scope="col">Behavior</th></tr></thead>
             <tbody>
-              <tr><td><code>scale</code></td><td><code>number</code></td><td><code>1</code></td><td>Content render scale in <code>[0.1, 2.0]</code>; throws <code>RangeError</code> outside bounds.</td></tr>
-              <tr><td><code>displayHeaderFooter</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Renders header and footer templates in the top and bottom margin bands.</td></tr>
-              <tr><td><code>headerTemplate</code></td><td><code>string</code></td><td>Chromium default</td><td>HTML template supporting <code>.date</code>, <code>.title</code>, <code>.url</code>, <code>.pageNumber</code>, <code>.totalPages</code>.</td></tr>
-              <tr><td><code>footerTemplate</code></td><td><code>string</code></td><td>Chromium default</td><td>HTML template with the same injected classes as <code>headerTemplate</code>.</td></tr>
-              <tr><td><code>printBackground</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Suppresses element backgrounds and gradients unless <code>true</code> or <code>print-color-adjust: exact</code>.</td></tr>
-              <tr><td><code>landscape</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Swaps resolved paper width and height.</td></tr>
-              <tr><td><code>pageRanges</code></td><td><code>string</code></td><td><code>""</code></td><td>Comma-separated ranges (e.g. <code>"1-3, 5, 7-"</code>, <code>"-2"</code>); preserves total page count.</td></tr>
-              <tr><td><code>format</code></td><td><code>PaperFormat</code></td><td><code>'letter'</code></td><td>Case-insensitive: <code>Letter</code>, <code>Legal</code>, <code>Tabloid</code>, <code>Ledger</code>, <code>A0</code>–<code>A6</code> (overrides <code>width</code>/<code>height</code>).</td></tr>
-              <tr><td><code>width</code></td><td><code>string | number</code></td><td>Letter (<code>8.5in</code>)</td><td>Number (CSS <code>px</code>) or string with unit (<code>px</code>, <code>in</code>, <code>cm</code>, <code>mm</code>, <code>pt</code>, <code>pc</code>).</td></tr>
-              <tr><td><code>height</code></td><td><code>string | number</code></td><td>Letter (<code>11in</code>)</td><td>Number (CSS <code>px</code>) or string with unit (<code>px</code>, <code>in</code>, <code>cm</code>, <code>mm</code>, <code>pt</code>, <code>pc</code>).</td></tr>
-              <tr><td><code>preferCSSPageSize</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Gives CSS <code>@page { size; margin; }</code> priority over <code>format</code>/<code>width</code>/<code>height</code>/<code>margin</code>.</td></tr>
-              <tr><td><code>margin</code></td><td><code>PDFMargin</code></td><td><code>undefined</code> (0)</td><td><code>{ top?, right?, bottom?, left? }</code> in CSS units or numbers (<code>px</code>).</td></tr>
-              <tr><td><code>path</code></td><td><code>string</code></td><td><code>undefined</code></td><td>Writes the PDF to disk (relative to CWD) on Deno, Node.js and Bun.</td></tr>
-              <tr><td><code>omitBackground</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Hides the default white page canvas to allow transparent PDFs.</td></tr>
-              <tr><td><code>tagged</code></td><td><code>boolean</code></td><td><code>true</code></td><td>Emits the PDF accessibility structure tree (<code>SkPDF::StructureElementNode</code>).</td></tr>
-              <tr><td><code>outline</code></td><td><code>boolean</code></td><td><code>false</code></td><td>Generates PDF bookmarks from document headings (<code>&lt;h1&gt;</code>–<code>&lt;h6&gt;</code>).</td></tr>
-              <tr><td><code>timeout</code></td><td><code>number</code></td><td><code>30_000</code></td><td>Timeout in milliseconds (<code>0</code> disables it; respects <code>page.setDefaultTimeout</code>).</td></tr>
-              <tr><td><code>waitForFonts</code></td><td><code>boolean</code></td><td><code>true</code></td><td>Awaits external <code>@font-face</code> fetches (WOFF2, WOFF1, TTF, OTF) before rendering.</td></tr>
-              <tr><td><code>metadata</code> <em>(ext.)</em></td><td><code>PDFMetadata</code></td><td><code>undefined</code></td><td><code>{ title?, author?, subject?, keywords?, creator?, pdfa? }</code>; sets PDF Info fields and enables Skia PDF/A-2b XMP packet, document UUID and sRGB output intent when <code>pdfa: true</code>.</td></tr>
+              <tr><td><code>scale</code></td><td><code>number</code><span class="cell-sub">default: <code>1</code></span></td><td>Content render scale in <code>[0.1, 2.0]</code>; throws <code>RangeError</code> outside bounds.</td></tr>
+              <tr><td><code>displayHeaderFooter</code></td><td><code>boolean</code><span class="cell-sub">default: <code>false</code></span></td><td>Renders header and footer templates in the top and bottom margin bands.</td></tr>
+              <tr><td><code>headerTemplate</code></td><td><code>string</code><span class="cell-sub">Chromium default</span></td><td>HTML template supporting <code>.date</code>, <code>.title</code>, <code>.url</code>, <code>.pageNumber</code>, <code>.totalPages</code>.</td></tr>
+              <tr><td><code>footerTemplate</code></td><td><code>string</code><span class="cell-sub">Chromium default</span></td><td>HTML template with the same injected classes as <code>headerTemplate</code>.</td></tr>
+              <tr><td><code>printBackground</code></td><td><code>boolean</code><span class="cell-sub">default: <code>false</code></span></td><td>Suppresses element backgrounds and gradients unless <code>true</code> or <code>print-color-adjust: exact</code>.</td></tr>
+              <tr><td><code>landscape</code></td><td><code>boolean</code><span class="cell-sub">default: <code>false</code></span></td><td>Swaps resolved paper width and height.</td></tr>
+              <tr><td><code>pageRanges</code></td><td><code>string</code><span class="cell-sub">default: <code>""</code></span></td><td>Comma-separated ranges (e.g. <code>"1-3, 5, 7-"</code>, <code>"-2"</code>); preserves total page count.</td></tr>
+              <tr><td><code>format</code></td><td><code>PaperFormat</code><span class="cell-sub">default: <code>'letter'</code></span></td><td>Case-insensitive: <code>Letter</code>, <code>Legal</code>, <code>Tabloid</code>, <code>Ledger</code>, <code>A0</code>–<code>A6</code> (overrides <code>width</code>/<code>height</code>).</td></tr>
+              <tr><td><code>width</code></td><td><code>string | number</code><span class="cell-sub">Letter (<code>8.5in</code>)</span></td><td>Number (CSS <code>px</code>) or string with unit (<code>px</code>, <code>in</code>, <code>cm</code>, <code>mm</code>, <code>pt</code>, <code>pc</code>).</td></tr>
+              <tr><td><code>height</code></td><td><code>string | number</code><span class="cell-sub">Letter (<code>11in</code>)</span></td><td>Number (CSS <code>px</code>) or string with unit (<code>px</code>, <code>in</code>, <code>cm</code>, <code>mm</code>, <code>pt</code>, <code>pc</code>).</td></tr>
+              <tr><td><code>preferCSSPageSize</code></td><td><code>boolean</code><span class="cell-sub">default: <code>false</code></span></td><td>Gives CSS <code>@page { size; margin; }</code> priority over <code>format</code>/<code>width</code>/<code>height</code>/<code>margin</code>.</td></tr>
+              <tr><td><code>margin</code></td><td><code>PDFMargin</code><span class="cell-sub">default: <code>0</code></span></td><td><code>{ top?, right?, bottom?, left? }</code> in CSS units or numbers (<code>px</code>).</td></tr>
+              <tr><td><code>path</code></td><td><code>string</code><span class="cell-sub">default: <code>undefined</code></span></td><td>Writes the PDF to disk (relative to CWD) on Deno, Node.js and Bun.</td></tr>
+              <tr><td><code>omitBackground</code></td><td><code>boolean</code><span class="cell-sub">default: <code>false</code></span></td><td>Hides the default white page canvas to allow transparent PDFs.</td></tr>
+              <tr><td><code>tagged</code></td><td><code>boolean</code><span class="cell-sub">default: <code>true</code></span></td><td>Emits the PDF accessibility structure tree (<code>SkPDF::StructureElementNode</code>).</td></tr>
+              <tr><td><code>outline</code></td><td><code>boolean</code><span class="cell-sub">default: <code>false</code></span></td><td>Generates PDF bookmarks from document headings (<code>&lt;h1&gt;</code>–<code>&lt;h6&gt;</code>).</td></tr>
+              <tr><td><code>timeout</code></td><td><code>number</code><span class="cell-sub">default: <code>30_000</code></span></td><td>Timeout in milliseconds (<code>0</code> disables it; respects <code>page.setDefaultTimeout</code>).</td></tr>
+              <tr><td><code>waitForFonts</code></td><td><code>boolean</code><span class="cell-sub">default: <code>true</code></span></td><td>Awaits external <code>@font-face</code> fetches (WOFF2, WOFF1, TTF, OTF) before rendering.</td></tr>
+              <tr><td><code>metadata</code> <em>(ext.)</em></td><td><code>PDFMetadata</code><span class="cell-sub">default: <code>undefined</code></span></td><td><code>{ title?, author?, subject?, keywords?, creator?, pdfa? }</code>; sets PDF Info fields and enables Skia PDF/A-2b XMP packet, document UUID and sRGB output intent when <code>pdfa: true</code>.</td></tr>
             </tbody>
           </table>
         </div>
@@ -513,8 +512,9 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
 
         <h3><code>Browser</code></h3>
         <div class="table-wrap">
-          <table>
-            <thead><tr><th scope="col">Member</th><th scope="col">Signature / return</th><th scope="col">Notes</th></tr></thead>
+          <table class="tbl-3">
+            <colgroup><col class="c1"><col class="c2"><col class="c3"></colgroup>
+            <thead><tr><th scope="col">Member</th><th scope="col">Returns</th><th scope="col">Notes</th></tr></thead>
             <tbody>
               <tr><td><code>connected</code></td><td><code>boolean</code> (getter)</td><td><code>true</code> until <code>close()</code> is called.</td></tr>
               <tr><td><code>newPage()</code></td><td><code>Promise&lt;Page&gt;</code></td><td>Creates a lightweight page with the default viewport (<code>800×600</code>) and timeout (<code>30_000</code> ms).</td></tr>
@@ -527,7 +527,8 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
 
         <h3><code>Page</code></h3>
         <div class="table-wrap">
-          <table>
+          <table class="tbl-2">
+            <colgroup><col class="c1"><col class="c2"></colgroup>
             <thead><tr><th scope="col">Member</th><th scope="col">Notes</th></tr></thead>
             <tbody>
               <tr><td><code>setContent(html, options?)</code></td><td>Sets raw HTML and extracts <code>&lt;title&gt;</code>; accepts <code>WaitForOptions</code> (<code>timeout</code>, <code>waitUntil</code>, <code>signal</code>).</td></tr>
@@ -551,8 +552,9 @@ bunx jsr add @pdfs/lambda-pdf</code></pre>
         <h2>Web fonts, HarfBuzz shaping &amp; BiDi RTL</h2>
         <p>Six Brotli-11 compressed font faces are compiled into the full WebAssembly binary via <code>include_bytes!</code> in <code>rs_lib/src/fonts.rs</code> and lazily decompressed on first use via <code>brotli-decompressor</code>. No <code>/usr/share/fonts</code>, fontconfig or Lambda font layer is needed:</p>
         <div class="table-wrap">
-          <table>
-            <thead><tr><th scope="col">Generic CSS family</th><th scope="col">Embedded typeface</th><th scope="col">Weights and styles</th></tr></thead>
+          <table class="tbl-3">
+            <colgroup><col class="c1"><col class="c2"><col class="c3"></colgroup>
+            <thead><tr><th scope="col">CSS family</th><th scope="col">Typeface</th><th scope="col">Weights &amp; styles</th></tr></thead>
             <tbody>
               <tr><td><code>sans-serif</code></td><td>Open Sans</td><td>Regular (400), Bold (700), Italic (400i), Bold Italic (700i)</td></tr>
               <tr><td><code>serif</code></td><td>Liberation Serif</td><td>Regular (400) <em>(full bundle)</em></td></tr>
@@ -691,13 +693,14 @@ console.<span class="tok-fn">log</span>(<span class="tok-fn">hasNativeRenderer</
 
       <section id="tradeoffs">
         <h2>Tradeoffs and limitations</h2>
-        <p>From the <a href="./benchmarks.html#tradeoffs">benchmark report</a>: cases where Chromium is still the better tool, or where you should test your own templates first.</p>
+        <p>From the <a href="./benchmarks.html#tradeoffs">v0.8.1 benchmark report</a>: cases where Chromium is still the better tool, or where you should plan for runtime limits.</p>
         <ul>
-          <li><strong>No client-side JavaScript.</strong> HTML and CSS are rendered statically — client-rendered SPAs, Canvas/WebGL charts, <code>page.evaluate()</code> and <code>page.screenshot()</code> need server-side pre-rendering (e.g. <code>renderToStaticMarkup</code>) or Chromium.</li>
-          <li><strong>Very large PDF byte sizes.</strong> The 52-page stress document renders <span data-bind="w.tier6-stress-megadoc.speedupWarm" data-fmt="x">1.9×</span> faster warm (<span data-bind="w.tier6-stress-megadoc.lp.warm" data-fmt="ms">133.4 ms</span> vs <span data-bind="w.tier6-stress-megadoc.cr.warm" data-fmt="ms">249.3 ms</span>, 1.000 text Jaccard), with larger compressed PDF bytes (<span data-bind="w.tier6-stress-megadoc.lp.kb" data-fmt="num0">802</span> KB vs <span data-bind="w.tier6-stress-megadoc.cr.kb" data-fmt="num0">487</span> KB) due to fast deflate compression.</li>
-          <li><strong>Memory floor (128 MB vs 256 MB).</strong> Both <code>@pdfs/lambda-pdf</code> (<span data-bind="tier128.lp.pss" data-fmt="num1">138.9</span> MB peak PSS) and Chromium (<span data-bind="tier128.cr.pss" data-fmt="num1">178.2</span> MB) exceed a strict 128 MB cap on cold boot; start AWS Lambda functions at 256–512 MB.</li>
-          <li><strong>Pixel fidelity.</strong> Text matches closely, but font rasterization and anti-aliasing differ slightly from Chromium. Check the <a href="./benchmarks.html#visual-comparator">visual comparator</a> for a template like yours.</li>
-          <li><strong>Lambda latency lower bound.</strong> The benchmark cost model uses desktop-core latency; validate exact 256 MB / 512 MB <code>arm64</code> Lambda timings with the deployable harness in <code>benchmarks/cloud/aws-lambda/</code>.</li>
+          <li><strong>Static HTML &amp; CSS (no client-side JS):</strong> Pre-render React, Vue, or Svelte server-side (e.g. <code>renderToStaticMarkup</code>); interactive SPAs, <code>page.evaluate()</code>, <code>page.screenshot()</code>, or client-side Chart.js require a browser.</li>
+          <li><strong>128 MB Lambda &amp; V8 Wasm compilation threads:</strong> Passes 128 MB cleanly at <span data-bind="tier128.lp.pss" data-fmt="num1">94.6</span> MB peak PSS (<code>--wasm-num-compilation-tasks=1</code>, matching a 0.07-vCPU Lambda microVM, or <code>NODE_OPTIONS=--liftoff-only</code> on Node at <code>107.7 MB</code>); on multi-core hosts with default 16-thread V8 tier-up, use 256 MB (<span data-bind="c.lambda-pdf.usdPer1MPdfs" data-fmt="money" data-usd="0.3">$0.30</span>/1M) for generous burst headroom.</li>
+          <li><strong>Cloudflare Workers Free 10 ms active CPU cap:</strong> Both full (<span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.915 MiB</span>) and <code>wasm-lite</code> (<code>2.510 MiB</code>, <code>502 KB</code> headroom) fit the 3 MiB Free upload cap, and <code>wasm-lite</code> renders simple labels in <code>4–7 ms</code> warm (Tier 1 full is <code>10 ms</code>); invoices (<code>21–26 ms</code>) or 52-page docs should run on <strong>Workers Paid ($5/mo, up to 5 min CPU)</strong> or AWS Lambda.</li>
+          <li><strong>Desktop-core latency vs throttled Lambda vCPU:</strong> Lambda tier timings cap memory + V8 compile threads, not CPU clock speed; even 6× slower wall-clock on 128–256 MB Lambda still undercuts Puppeteer by &gt;3×. Reproducible cloud harnesses live in <code>benchmarks/cloud/</code>.</li>
+          <li><strong>Warm memory footprint (<span data-bind="c.lambda-pdf.peakPssMb" data-fmt="num1">165.2</span> MB peak PSS):</strong> <span data-bind="diff.pssVsPptr" data-fmt="num0">77</span> MB lower than Puppeteer (<span data-bind="c.puppeteer.peakPssMb" data-fmt="num1">242.0</span> MB), with bounded Skia caches (<code>4 MB</code> resource / <code>1 MB</code> font) and <code>8 MiB</code> initial Wasm linear memory.</li>
+          <li><strong>Browser-only CSS effects:</strong> Native vector SVG, WOFF2/WebP, HarfBuzz/BiDi RTL, <code>::before</code>/<code>::after</code>, <code>rowspan</code>, <code>position: fixed</code>, <code>break-after: avoid</code>, and PDF/A-2b are built in; <code>backdrop-filter</code>, <code>position: sticky</code>, and client-side Canvas/WebGL remain browser-only.</li>
         </ul>
       </section>
 
