@@ -315,6 +315,13 @@ function buildFacts(r) {
     f[`cold.${c.engine}.init`] = c.avgInitMs;
     f[`cold.${c.engine}.pss`] = c.peakPssMb;
   }
+  const nodeCold = r.coldStarts.find((c) => c.engine === "lambda-pdf-node");
+  if (nodeCold && sp) {
+    f["ratio.coldNodeSparticuz"] = sp.coldStartMs / nodeCold.stats.p50Ms;
+  }
+  if (nodeCold && pp) {
+    f["ratio.coldNode"] = pp.coldStartMs / nodeCold.stats.p50Ms;
+  }
   for (const w of r.warmSteadyState) {
     f[`warm.${w.engine}.p50`] = w.stats.p50Ms;
     f[`warm.${w.engine}.p99`] = w.stats.p99Ms;
@@ -739,7 +746,7 @@ function chartPackage(report, width) {
   });
 }
 
-const COLD_ORDER = ["lambda-pdf-deno", "chromium", "playwright", "lambda-pdf-node"];
+const COLD_ORDER = ["lambda-pdf-deno", "lambda-pdf-node", "chromium", "playwright"];
 
 function coldLabel(c) {
   if (c.competitorLabel) return c.competitorLabel;

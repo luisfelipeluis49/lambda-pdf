@@ -2,6 +2,8 @@
 
 Lightweight, Puppeteer-compatible HTML/CSS-to-PDF engine powered by **Rust + Google Skia** compiled to WebAssembly — built for **AWS Lambda**, **Cloudflare Workers**, **Deno**, **Node.js 18+**, and **Bun** without headless Chromium or system fonts.
 
+> **Live Benchmarks, Cost Calculator (USD/EUR/BRL) & Docs:** [`https://luis-silva.me/lambda-pdf/`](https://luis-silva.me/lambda-pdf/) · **JSR Package:** [`@pdfs/lambda-pdf`](https://jsr.io/@pdfs/lambda-pdf)
+
 - **~3.89 MB single-file ESM** for AWS Lambda / Deno / Node / Bun, PLUS a dedicated **`@pdfs/lambda-pdf/workers`** entrypoint (**2.91 MiB total gzipped** full, or **2.51 MiB** with `wasm-lite` = **502 KB headroom** under Cloudflare Workers' 3 MiB Free Plan cap with zero `nodejs_compat` required!)
 - **Zero system font dependencies** — embeds Brotli-compressed Open Sans (Regular/Bold/Italic/BoldItalic), Liberation Serif (Regular), and Liberation Mono (Regular), plus custom `@font-face` (**WOFF2, WOFF1, TTF, OTF**, remote URLs & inline `data:` URIs) and `page.addFont()` support
 - **Drop-in Puppeteer PDF API** — exports `launch()`, `Browser`, `Page`, `pdf()`, `createPDFStream()`, all 18 Puppeteer `PDFOptions` properties plus optional `metadata` (`author`, `subject`, `keywords`, `creator`, `pdfa`) and `registerNativeRenderer()` hook
@@ -116,7 +118,31 @@ export default {
 };
 ```
 
-> **Tip:** `wrangler` automatically bundles `.wasm` imports as `CompiledWasm` (`WebAssembly.Module`). You can also copy `_wasm/lambda_pdf_wasm.wasm` into `src/` or bind it via `wrangler.toml`.
+> **Tip:** `wrangler` automatically bundles `.wasm` imports as `CompiledWasm` (`WebAssembly.Module`). For maximum Free Plan headroom (**2.51 MiB** total = **502 KB** left for your Worker code), build the companion npm package (`deno task build:npm`) and import `@pdfs/lambda-pdf/wasm-lite` (Open Sans Regular/Bold embedded; add custom WOFF2/TTF fonts on demand).
+
+### 4. Extended PDF Metadata, PDF/A & Optional Native Bridge
+
+```ts
+import { pdf, registerNativeRenderer } from "@pdfs/lambda-pdf";
+
+// Embed PDF Info metadata & enable PDF/A-2b XMP output:
+const archivePdf = await pdf(html, {
+  format: "A4",
+  printBackground: true,
+  metadata: {
+    title: "Q4 Financial Statement",
+    author: "Acme Corp",
+    subject: "Quarterly Report",
+    keywords: "finance, invoice, pdfa",
+    creator: "Acme Billing Engine",
+    pdfa: true,
+  },
+});
+
+// Optional: plug in a native cdylib build from `native/` on dedicated Node/Deno servers
+// (automatically falls back to Wasm if unavailable or reset with `null`):
+registerNativeRenderer(null);
+```
 
 ## One-Prompt Migration Skill (Puppeteer → `@pdfs/lambda-pdf`)
 
@@ -145,16 +171,33 @@ Copy or link [`skills/migrate-puppeteer-to-lambda-pdf/SKILL.md`](./skills/migrat
 | `tagged` | `true` | Emits PDF accessibility structure tree (`SkPDF::StructureElementNode`) |
 | `outline` | `false` | Generates PDF bookmarks/outline from document headings (`<h1>`–`<h6>`) |
 | `timeout` | `30_000` | Timeout in ms (`0` disables timeout; configurable via `page.setDefaultTimeout`) |
-| `waitForFonts` | `true` | Awaits external `@font-face` fetches before rendering |
+| `waitForFonts` | `true` | Awaits external `@font-face` fetches (WOFF2, WOFF1, TTF, OTF, inline `data:` URIs) before rendering |
+| `metadata` *(extension)* | `undefined` | Optional `{ title, author, subject, keywords, creator, pdfa }` PDF Info & PDF/A-2b metadata |
 
-### Supported `Page` & `Browser` APIs
+### Supported `Page`, `Browser` & Engine APIs
 
 - `launch(options?)`, `Browser`: `newPage()`, `pages()`, `close()`, `connected`, `[Symbol.asyncDispose]()`
-- `Page`: `setContent()`, `goto()` (`about:blank`, `data:`, `file://`, `http(s)://`), `addStyleTag()`, `addFont()`, `emulateMediaType()`, `emulateMediaFeatures()`, `setViewport()`, `viewport()`, `setDefaultTimeout()`, `getDefaultTimeout()`, `pdf()`, `createPDFStream()`, `content()`, `title()`, `url()`, `close()`, `isClosed()`, `[Symbol.asyncDispose]()`
+- `Page`: `setContent()`, `goto()` (`about:blank`, `data:`, `file://`, `http(s)://`), `addStyleTag()`, `addFont()` (TTF/OTF/WOFF2/WOFF1), `emulateMediaType()`, `emulateMediaFeatures()`, `setViewport()`, `viewport()`, `setDefaultTimeout()`, `getDefaultTimeout()`, `pdf()`, `createPDFStream()`, `content()`, `title()`, `url()`, `close()`, `isClosed()`, `[Symbol.asyncDispose]()`
+- Workers (`@pdfs/lambda-pdf/workers`): `init(wasmModule)`, `pdf()`, `createPDFStream()`, `launch()` — zero inline base64 Wasm, zero `nodejs_compat`
+- Optional Native Hook (`@pdfs/lambda-pdf`): `registerNativeRenderer()`, `hasNativeRenderer()` + standalone [`native/`](./native/README.md) Rust cdylib crate
+
+### HTML, CSS, Vector & Typography Coverage
+
+- **Layout & Pagination:** Flexbox & CSS Grid (`taffy`), HTML tables with `colspan` + `rowspan` + repeating `<thead>` (Skia `Picture` Form XObject reuse), `::before`/`::after` (`content` strings & `attr()`), `position: fixed` per-page repetition, `break-before`/`break-after: avoid`/`break-inside: avoid`, `@page` rules, `@media print` vs `screen`
+- **Graphics & Media:** Native vector inline `<svg>` & `data:image/svg+xml` (paths, elliptical arcs, shapes, `<text>`, transforms, gradients), **WebP**, PNG, JPEG, GIF images, `linear-gradient()` & `radial-gradient()`, `background-size`/`background-position`/`background-repeat`, `box-shadow`, `border-radius`, `transform`
+- **Typography & Global Scripts:** Pure-Rust HarfBuzz (`rustybuzz`) + UAX #9 BiDi (`unicode-bidi`) for Arabic, Hebrew, Devanagari/Indic, Thai, combining marks, kerning & ligatures (`direction`, `unicode-bidi`, HTML `dir`, `<bdo>`/`<bdi>`), while keeping plain ASCII LTR on a zero-overhead `[f32; 95]` fast path; native WOFF2/WOFF1/TTF/OTF `@font-face` support
 
 ### Scope & Limitations
 
 `@pdfs/lambda-pdf` renders HTML & CSS directly with Skia and **does not execute client-side JavaScript**. For dynamic SPAs (React/Vue/Svelte), pre-render HTML server-side (e.g. `renderToStaticMarkup`) and pass the HTML string to `pdf()` or `page.setContent()`.
+
+## Cloud Hardware Benchmark Harnesses
+
+Reproducible local and deployable benchmarks live in [`benchmarks/`](./benchmarks/):
+
+- **Multi-engine benchmark suite (`deno task bench`):** Compares `@pdfs/lambda-pdf` against real **Puppeteer**, **Playwright**, and **Cloudflare `workerd`** across 6 complexity tiers, cold starts, warm latency, memory tiers, visual SSIM, and USD/EUR/BRL economics.
+- **AWS Lambda `arm64` SAM harness ([`benchmarks/cloud/aws-lambda/`](./benchmarks/cloud/aws-lambda/README.md)):** Deployable 128/256/512 MB `arm64` functions in your selected AWS Region with CloudWatch `REPORT` log parsing (`--local` Node.js mode included).
+- **Cloudflare Workers edge harness ([`benchmarks/cloud/cloudflare-workers/`](./benchmarks/cloud/cloudflare-workers/README.md)):** Ready-to-deploy `wrangler.toml` (zero `nodejs_compat`) + local `workerd` full/lite & live edge runner.
 
 ## Building & Testing Locally
 
@@ -168,18 +211,22 @@ Copy or link [`skills/migrate-puppeteer-to-lambda-pdf/SKILL.md`](./skills/migrat
 ### Commands
 
 ```sh
-cargo test --lib -p lambda_pdf_rs     # Native Rust unit tests
-deno task build                       # Compile Rust+Skia to inline ESM + Workers runtime + .wasm
-deno task check                       # Format, lint, and type-check (mod.ts + workers.ts)
-deno task test                        # Deno integration suite
-deno task test:workers                # End-to-end Cloudflare workerd + esbuild verification
-node --test tests/node_smoke.test.mjs # Native Node.js ESM smoke test
-deno publish --dry-run --allow-dirty  # Verify JSR package & slow-types
+cargo test --lib -p lambda_pdf_rs                       # Native Rust unit tests
+cargo test --lib -p lambda_pdf_rs --features lite-fonts # Lite-fonts unit tests
+cargo check --manifest-path native/Cargo.toml           # Optional native cdylib check
+deno task build && deno task build:lite                 # Full + lite .wasm + size/func gates
+deno task build:npm && deno task test:npm               # Companion npm package + workerd lite test
+deno task check                                         # Format, lint, and type-check
+deno task test                                          # Full Deno PDF integration suite
+deno task test:workers                                  # Real Cloudflare workerd (<3 MiB Free cap)
+node --test tests/node_smoke.test.mjs                   # Native Node.js ESM smoke test
+deno task bench                                         # Full multi-engine benchmark suite
+deno publish --dry-run --allow-dirty                    # Verify JSR package & slow-types
 ```
 
-## CI & JSR Publishing
+## CI, JSR & npm Publishing
 
-This repository includes GitHub Actions workflows in `.github/workflows/ci.yml` and `.github/workflows/publish.yml` configured for OIDC trusted publishing to [`https://jsr.io/@pdfs/lambda-pdf`](https://jsr.io/@pdfs/lambda-pdf). Every push/tag builds the Wasm bundle, enforces the `< 18 MB` bundle safety gate (under JSR's 20 MB cap), runs Rust, Deno, and Node.js tests, and publishes cleanly.
+This repository includes GitHub Actions workflows in `.github/workflows/ci.yml`, `.github/workflows/publish.yml` (OIDC trusted publishing to [`https://jsr.io/@pdfs/lambda-pdf`](https://jsr.io/@pdfs/lambda-pdf)), `.github/workflows/publish-npm.yml` (companion npm package with native `./wasm` & `./wasm-lite` exports), and `.github/workflows/pages.yml` (GitHub Pages deployment). Every push/tag builds the Wasm bundle, enforces the `< 18 MB` JSR ceiling, `<= 120 KB` max Wasm function guard, and `< 3.000 MiB` Cloudflare Workers Free Plan upload cap, and runs Rust, Deno, `workerd`, and Node.js tests.
 
 ## License
 
