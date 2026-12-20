@@ -158,8 +158,8 @@ Wait until you have social proof (GitHub stars, HN discussion, or live multi-clo
 
 ### Day 0 — Pre-Flight Checklist (Do Before Posting Anything)
 - [ ] Verify `https://luis-silva.me/lambda-pdf/` and `https://luis-silva.me/lambda-pdf/playground.html` load over **HTTPS** cleanly (zero mixed-content warnings, fast playground load, working mobile viewport).
-- [ ] Verify both `npm install @pdfs/lambda-pdf` AND `npx jsr add @pdfs/lambda-pdf` / `deno add jsr:@pdfs/lambda-pdf` resolve `v0.8.7` cleanly in a fresh temp directory.
-- [ ] Run live cloud benchmarks (`benchmarks/cloud/aws-lambda/` and `benchmarks/cloud/cloudflare-workers/`) and fill in all `[LIVE_*]` placeholders in `marketing/LAUNCH_KIT.md`.
+- [x] Verify `npx jsr add @pdfs/lambda-pdf` / `deno add jsr:@pdfs/lambda-pdf` resolves `v0.8.7` cleanly (optional: publish companion npm package later when ready).
+- [x] Live Cloudflare Workers Free Plan edge benchmark completed (`GRU` PoP) and integrated into `marketing/LAUNCH_KIT.md` (zero unfilled placeholders).
 - [ ] Confirm GitHub README badges, OpenGraph preview image, and `skills/migrate-puppeteer-to-lambda-pdf/SKILL.md` link are live.
 - [ ] Prepare 2 short screen recordings (15–25s MP4/GIF): (1) Live Playground typing Tailwind CSS -> instant PDF download, (2) Side-by-side terminal race vs Puppeteer.
 

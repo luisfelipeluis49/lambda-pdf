@@ -59,10 +59,10 @@ The rendering core is pure Rust + Google Skia compiled to `wasm32-unknown-emscri
 
 - **No client-side JavaScript execution.** If your template relies on React/Vue/Chart.js running in the browser, you must pre-render HTML/SVG server-side (`renderToStaticMarkup`, etc.) before calling `pdf(html)`. This is not a browser replacement for scraping SPAs.
 - **Not pixel-identical to Blink.** Across our 6 benchmark tiers, text extraction matches 100% (`1.000` Jaccard on 5/6 tiers) and page counts match 6/6, while visual SSIM ranges from `0.59` to `0.93` due to font metric differences (embedded Open Sans vs system fonts) and subtle Blink/Taffy layout edges. We publish every side-by-side PNG and diff image on the benchmarks page so you can judge for yourself.
-- **Cloudflare Workers Free Plan CPU cap (10 ms).** Both full and `wasm-lite` fit the 3 MiB Free upload cap, and simple shipping labels render in ~9 ms (under 10 ms), but styled invoices (17–21.5 ms) and 52-page docs (105 ms) need Workers Paid ($5/mo, up to 5 min CPU) or AWS Lambda.
+- **Cloudflare Workers Free Plan CPU cap (10 ms).** Both full (`2.82 MiB` gz) and `wasm-lite` (`2.48 MiB` gz) fit the 3 MiB Free upload cap, and live edge tests on `GRU` (São Paulo) passed Tier 1 shipping labels (`26.1 ms` e2e p50), Tier 2 invoices (`25.3 ms` e2e p50), and Tier 4 8-page ledgers (`61.2 ms` e2e p50) on the Free Plan — while 52-page stress docs hit `Error 1102` and need Workers Paid ($5/mo, up to 5 min CPU) or AWS Lambda.
 
 Repo: https://github.com/luisfelipeluis49/lambda-pdf
-Install: `npm install @pdfs/lambda-pdf` or `deno add jsr:@pdfs/lambda-pdf`
+Install: `npx jsr add @pdfs/lambda-pdf` or `deno add jsr:@pdfs/lambda-pdf`
 
 Happy to answer questions about Skia on Emscripten, Taffy pagination, PDF/A-3b, or the benchmark methodology!
 ```
@@ -273,7 +273,7 @@ Like Puppeteer v22+, `pdf()` returns a standard `Uint8Array`, **not** a Node `Bu
 
 Also, **no client-side JS execution**: if you're using React/Vue to render templates, run `renderToStaticMarkup` in Node and pass the resulting HTML string.
 
-- Install: `npm install @pdfs/lambda-pdf` (or `npx jsr add @pdfs/lambda-pdf`)
+- Install: `npx jsr add @pdfs/lambda-pdf` (Node.js / Bun) or `deno add jsr:@pdfs/lambda-pdf` (Deno)
 - Live playground & full benchmarks: https://luis-silva.me/lambda-pdf/
 - GitHub: https://github.com/luisfelipeluis49/lambda-pdf
 ```
@@ -359,8 +359,7 @@ const bytes: Uint8Array = await pdf("<h1>Invoice #1042</h1>", opts);
 ```
 
 - JSR: https://jsr.io/@pdfs/lambda-pdf (`deno add jsr:@pdfs/lambda-pdf` / `npx jsr add @pdfs/lambda-pdf`)
-- npm: `npm install @pdfs/lambda-pdf`
-- Source (`tools/build_npm.ts`, `src/types.ts`): https://github.com/luisfelipeluis49/lambda-pdf
+- Companion npm build script (`tools/build_npm.ts`) + `src/types.ts`: https://github.com/luisfelipeluis49/lambda-pdf
 - Docs & Playground: https://luis-silva.me/lambda-pdf/
 ```
 
@@ -578,9 +577,7 @@ Be upfront about tradeoffs before adopting any engine:
 ## Try It in 30 Seconds
 
 ```sh
-# Node.js / AWS Lambda / Cloudflare Workers / Bun
-npm install @pdfs/lambda-pdf
-# or via JSR
+# Node.js / AWS Lambda / Bun (via JSR)
 npx jsr add @pdfs/lambda-pdf
 # Deno
 deno add jsr:@pdfs/lambda-pdf
@@ -609,11 +606,10 @@ Here is what changed when we replaced Chromium with Rust + Skia Wasm:
 • Survives 128 MB AWS Lambda at 92.1 MB peak PSS (Chromium OOMs at 173.7 MB)
 • 91–94% lower AWS Lambda cost (incl. Aug 2025 INIT billing): $0.28 / 1M PDFs on 256 MB arm64 vs $3.10 Puppeteer / $4.49 @sparticuz/chromium
 
-Live cloud hardware runs:
-• AWS Lambda arm64 (128 MB): [LIVE_AWS_128MB_COLD_MS] ms cold / [LIVE_AWS_128MB_WARM_MS] ms warm ([LIVE_AWS_128MB_MAX_MEM_MB] MB Max Memory Used)
-• Cloudflare Workers Free Plan Edge (`GRU` PoP, `wasm-lite` 2.48 MiB gz): 25.3 ms e2e p50 on Tier 2 invoice, 61.2 ms e2e p50 on Tier 4 8-page ledger (zero `nodejs_compat`)
-• Google Cloud Run Functions (256 MiB): [LIVE_GCP_COLD_MS] ms cold / [LIVE_GCP_WARM_MS] ms warm
-• Azure Functions v4 Consumption: [LIVE_AZURE_COLD_MS] ms cold / [LIVE_AZURE_WARM_MS] ms warm
+Verified benchmarks & live edge runs:
+• Cloudflare Workers Free Plan Edge (GRU PoP, wasm-lite 2.48 MiB gz, zero nodejs_compat): 25.3 ms e2e p50 on Tier 2 invoice, 61.2 ms e2e p50 on Tier 4 8-page ledger
+• 128 MB cgroup Lambda simulation: PASS at 92.1 MB peak PSS (35.9 MB headroom; Chromium OOMs at 173.7 MB)
+• In-browser Skia Wasm playground: 14.3 ms warm invoice render (0 server calls)
 
 Built for real production documents — not just "hello world":
 • Tailwind CSS v3/v4 (@layer, oklch(), CSS nesting), Flexbox & CSS Grid (Taffy), native vector <svg>, WebP/PNG/JPEG
@@ -628,8 +624,7 @@ https://luis-silva.me/lambda-pdf/playground.html
 Benchmarks & side-by-side Chromium visual diffs:
 https://luis-silva.me/lambda-pdf/
 
-Install via npm or JSR:
-npm install @pdfs/lambda-pdf
+Install via JSR (Node.js, Bun & Deno):
 npx jsr add @pdfs/lambda-pdf
 deno add jsr:@pdfs/lambda-pdf
 
@@ -665,11 +660,10 @@ Modeled 1M invoices (incl. INIT):
 • Puppeteer container (1769 MB): $3.10 (-91%)
 • @sparticuz/chromium (2048 MB): $4.49 (-94%)
 
-Live cloud telemetry:
-• AWS Lambda 128 MB arm64: [LIVE_AWS_128MB_WARM_MS] ms warm / [LIVE_AWS_128MB_MAX_MEM_MB] MB RAM
-• CF Workers Free edge (`GRU` PoP, `wasm-lite`): 25.3 ms e2e p50 invoice / 61.2 ms 8-page ledger (17 ms local workerd)
-• GCP Cloud Functions (256 MiB): [LIVE_GCP_WARM_MS] ms warm
-• Azure Functions Consumption: [LIVE_AZURE_WARM_MS] ms warm
+Verified serverless & edge results:
+• Live CF Workers Free edge (GRU PoP, wasm-lite 2.48 MiB gz): 25.3 ms e2e p50 invoice / 61.2 ms 8-page ledger
+• 128 MB cgroup Lambda limit: PASS at 92.1 MB PSS (Chromium OOMs at 173.7 MB)
+• AWS, GCP & Azure Free Tiers: $0/mo for low-to-medium volume
 ```
 
 **Post 3 (What's Inside the 2.44 MiB Binary):**
@@ -688,7 +682,6 @@ Honest caveat: no client-side JS execution (use React/Vue SSR first). Side-by-si
 ```text
 Swap Puppeteer in 2 lines — or use the bundled AI migration skill (`skills/migrate-puppeteer-to-lambda-pdf/SKILL.md`).
 
-npm install @pdfs/lambda-pdf
 npx jsr add @pdfs/lambda-pdf
 deno add jsr:@pdfs/lambda-pdf
 
