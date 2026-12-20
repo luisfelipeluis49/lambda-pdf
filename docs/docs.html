@@ -4,26 +4,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Documentation — @pdfs/lambda-pdf API, AWS Lambda, GCP, Azure &amp; Cloudflare Workers Guide</title>
-  <meta name="description" content="Complete developer documentation for @pdfs/lambda-pdf v0.8.7: 128 MB AWS Lambda (92.1 MB PSS), Google Cloud Run Functions (2nd gen), Azure Functions (Consumption &amp; Flex), Cloudflare Workers (2.788 MiB full &amp; 2.442 MiB wasm-lite), Deno, Node.js 18+ and Bun, Puppeteer compatibility, all 18 PDFOptions, Tailwind CSS v3/v4, PDF/A-3b ZUGFeRD/Factur-X, PDF/UA-1, AES-256 R=6 encryption, PAdES signing, variable fonts, CJK kinsoku, SVG, form controls and AssetSecurityOptions.">
-  <link rel="canonical" href="https://luisfelipeluis49.github.io/lambda-pdf/docs.html">
-  <meta name="robots" content="index, follow">
+  <meta name="description" content="@pdfs/lambda-pdf v0.8.7 docs: API, 18 PDFOptions, AWS Lambda 128 MB, GCP, Azure, CF Workers 2.44 MiB, Tailwind v4, PDF/A-3b, PDF/UA-1, AES-256 &amp; PAdES.">
+  <link rel="canonical" href="http://luis-silva.me/lambda-pdf/docs.html">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta name="theme-color" content="#faf9f5">
+  <link rel="alternate" type="text/markdown" href="./llms.txt" title="LLM &amp; Agent Index">
+  <link rel="alternate" type="text/markdown" href="./llms-full.txt" title="Full Documentation for AI Agents">
 
-  <meta property="og:title" content="@pdfs/lambda-pdf v0.8.7 Documentation — API, Lambda, GCP, Azure &amp; Workers Guide">
-  <meta property="og:description" content="Full reference for 128 MB AWS Lambda, Google Cloud Run Functions (2nd gen), Azure Functions (Consumption), Cloudflare Workers full (2.788 MiB) &amp; wasm-lite (2.442 MiB), all 18 PDFOptions, Tailwind v3/v4, PDF/A-3b ZUGFeRD/Factur-X, PDF/UA-1, AES-256, PAdES, variable fonts, HarfBuzz RTL/CJK, vector SVG and AssetSecurityOptions.">
+  <meta property="og:site_name" content="@pdfs/lambda-pdf">
+  <meta property="og:locale" content="en_US">
   <meta property="og:type" content="article">
-  <meta property="og:url" content="https://luisfelipeluis49.github.io/lambda-pdf/docs.html">
-  <meta property="og:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
+  <meta property="og:url" content="http://luis-silva.me/lambda-pdf/docs.html">
+  <meta property="og:title" content="@pdfs/lambda-pdf v0.8.7 Documentation — API, Lambda, GCP, Azure &amp; Workers Guide">
+  <meta property="og:description" content="@pdfs/lambda-pdf v0.8.7 docs: API, 18 PDFOptions, AWS Lambda 128 MB, GCP, Azure, CF Workers 2.44 MiB, Tailwind v4, PDF/A-3b, PDF/UA-1, AES-256 &amp; PAdES.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-docs.png">
+  <meta property="og:image:secure_url" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-docs.png">
+  <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:site_name" content="@pdfs/lambda-pdf">
+  <meta property="og:image:alt" content="@pdfs/lambda-pdf v0.8.7 documentation: drop-in Puppeteer page.pdf() in 3.72 MB of Rust + Skia WebAssembly for AWS Lambda 128 MB, GCP, Azure, and Cloudflare Workers 2.44 MiB">
 
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:url" content="http://luis-silva.me/lambda-pdf/docs.html">
   <meta name="twitter:title" content="@pdfs/lambda-pdf v0.8.7 Documentation">
-  <meta name="twitter:description" content="Install, deploy on 128 MB AWS Lambda, GCP Cloud Functions, Azure Functions &amp; Cloudflare Workers (2.442 MiB wasm-lite), and migrate from Puppeteer with Tailwind v3/v4, PDF/A-3b, PDF/UA-1, AES-256 &amp; PAdES.">
-  <meta name="twitter:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
+  <meta name="twitter:description" content="@pdfs/lambda-pdf v0.8.7 docs: API, 18 PDFOptions, AWS Lambda 128 MB, GCP, Azure, CF Workers 2.44 MiB, Tailwind v4, PDF/A-3b, PDF/UA-1, AES-256 &amp; PAdES.">
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-docs.png">
+  <meta name="twitter:image:alt" content="@pdfs/lambda-pdf v0.8.7 documentation: drop-in Puppeteer page.pdf() in 3.72 MB of Rust + Skia WebAssembly for AWS Lambda 128 MB, GCP, Azure, and Cloudflare Workers 2.44 MiB">
 
-  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%23c2461f%27/%3E%3Ctext%20x=%2716%27%20y=%2723%27%20font-family=%27Georgia%2Cserif%27%20font-size=%2720%27%20text-anchor=%27middle%27%20fill=%27white%27%3E%CE%BB%3C/text%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
+  <link rel="manifest" href="./site.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap">
@@ -35,8 +46,8 @@
       {
         "@type": "TechArticle",
         "headline": "@pdfs/lambda-pdf documentation: API reference, AWS Lambda guide and PDFOptions",
-        "url": "https://luisfelipeluis49.github.io/lambda-pdf/docs.html",
-        "image": "https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png",
+        "url": "http://luis-silva.me/lambda-pdf/docs.html",
+        "image": "https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-docs.png",
         "dateModified": "2026-12-20",
         "proficiencyLevel": "Beginner",
         "author": { "@type": "Organization", "name": "@pdfs/lambda-pdf", "url": "https://github.com/luisfelipeluis49/lambda-pdf" }
@@ -948,6 +959,7 @@ console.<span class="tok-fn">log</span>(<span class="tok-fn">hasNativeRenderer</
       </div>
       <div class="footer-bottom">
         <span>MIT License. Built with Rust, Skia, Taffy and WebAssembly.</span>
+        <span>For AI agents: <a href="./llms.txt">llms.txt</a> · <a href="./llms-full.txt">llms-full.txt</a></span>
         <span>No cookies or tracking. Typefaces load from Google Fonts.</span>
       </div>
     </div>

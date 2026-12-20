@@ -1,4 +1,46 @@
+# Search engines, social link-preview crawlers, and AI agents are explicitly welcomed.
+# LLMs-Txt: http://luis-silva.me/lambda-pdf/llms.txt
+
 User-agent: *
 Allow: /
 
-Sitemap: https://luisfelipeluis49.github.io/lambda-pdf/sitemap.xml
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-Web
+Allow: /
+
+User-agent: anthropic-ai
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+User-agent: Twitterbot
+Allow: /
+
+User-agent: LinkedInBot
+Allow: /
+
+User-agent: WhatsApp
+Allow: /
+
+User-agent: facebookexternalhit
+Allow: /
+
+Sitemap: http://luis-silva.me/lambda-pdf/sitemap.xml

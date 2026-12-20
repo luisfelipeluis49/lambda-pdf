@@ -1,0 +1,471 @@
+# @pdfs/lambda-pdf — Complete Reference for AI Agents (v0.8.7)
+
+> Puppeteer-compatible HTML/CSS-to-PDF rendering engine powered by Rust and Google Skia (`skia-safe` 0.91.0) compiled to WebAssembly (`wasm32-unknown-emscripten`, `-sNO_FILESYSTEM=1`, zero Chromium binary, zero OS font dependencies).
+
+- **Live Documentation:** http://luis-silva.me/lambda-pdf/docs.html
+- **Benchmark Report:** http://luis-silva.me/lambda-pdf/benchmarks.html
+- **Raw Benchmark JSON:** http://luis-silva.me/lambda-pdf/data/results.json
+- **JSR Package:** https://jsr.io/@pdfs/lambda-pdf
+- **GitHub Repository:** https://github.com/luisfelipeluis49/lambda-pdf
+- **Migration Skill:** https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md
+- **License:** MIT
+
+---
+
+## 1. Quick Summary & Key Metrics (v0.8.7)
+
+- **Bundle Sizes:**
+  - `3.72 MB` inline ESM bundle (`_wasm/lambda_pdf_wasm.mjs`, deflate-raw + base64 fallback for bundled environments; Deno/Node/Bun load adjacent `.wasm` directly for minimal RAM).
+  - `2.788 MiB` total gzipped Cloudflare Workers upload (`full` bundle, `217 KB` Free Plan headroom under 3 MiB cap, zero `nodejs_compat`).
+  - `2.442 MiB` total gzipped Cloudflare Workers upload (`wasm-lite` via companion npm package `@pdfs/lambda-pdf/wasm-lite`, `571 KB` Free Plan headroom).
+- **Serverless Footprint & Cloud Support:**
+  - **AWS Lambda:** Passes `128 MB` tier at `92.1 MB` peak PSS (`35.9 MB` headroom; Chromium OOMs at `173.7 MB`). `$0.28` per 1M PDFs on `256 MB arm64` vs `$3.10` for Puppeteer (`91.0%` cheaper) and `$4.49` for `@sparticuz/chromium` (`93.8%` cheaper).
+  - **Google Cloud Run Functions (2nd gen):** Node.js 20/22 at `128–256 MiB`, zero Chromium Docker layers (`$0.00` up to 2M PDFs/mo Free Tier; `$0.87`/1M pay-as-you-go modeled).
+  - **Azure Functions (v4 Consumption Plan):** Fits easily under the `1.5 GB` Consumption RAM cap where Chromium OOMs (`$0.61`/1M pay-as-you-go modeled).
+  - **Cloudflare Workers (`@pdfs/lambda-pdf/workers`):** Runs in `128 MB` `workerd` isolates with zero `nodejs_compat` (`160 ms` cold / `21.5 ms` full or `17 ms` `wasm-lite` warm p50; `$0.73` full / `$0.64` lite per 1M on Workers Paid).
+- **Performance vs Puppeteer (v24.43.1, Chrome 159):**
+  - `4.72×` faster warm median render on canonical invoice (`20.4 ms` vs `96.1 ms`, p95 `28.4 ms` vs `104.4 ms`).
+  - `4.5×` higher single-process throughput (`46.07` vs `10.27` PDFs/s).
+  - `75×` smaller deployment (`3.72 MB` vs `280 MB`).
+  - `6/6` complexity tiers won (thermal shipping label `3.76×` up to 52-page stress megadoc `2.39×` with `1.000` text Jaccard and identical page counts).
+
+---
+
+## 2. Installation
+
+```sh
+# Deno 2.x
+deno add jsr:@pdfs/lambda-pdf
+
+# Node.js 18+ / npm / AWS Lambda / GCP / Azure
+npx jsr add @pdfs/lambda-pdf
+# (or from npm companion package when using wasm-lite)
+npm install @pdfs/lambda-pdf
+
+# pnpm
+pnpm dlx jsr add @pdfs/lambda-pdf
+
+# Bun
+bunx jsr add @pdfs/lambda-pdf
+```
+
+**Node.js 18+ Compatibility:** The bundled Wasm glue uses `.mjs` (works with or without `"type": "module"`) and lazily polyfills `globalThis.crypto` from `node:crypto` when missing.
+
+---
+
+## 3. Copy-Paste Runtime & Cloud Examples
+
+### 3.1 Deno, Node.js, and Bun (`pdf()` & `createPDFStream()`)
+
+```ts
+// Deno: import { createPDFStream, pdf } from "jsr:@pdfs/lambda-pdf";
+// Node.js / Bun: import { createPDFStream, pdf } from "@pdfs/lambda-pdf";
+import { createPDFStream, pdf } from "@pdfs/lambda-pdf";
+
+const bytes: Uint8Array = await pdf(
+  "<h1>Invoice #1042</h1><p>Total: $149.00</p>",
+  {
+    format: "A4",
+    printBackground: true,
+    margin: { top: "20mm", right: "15mm", bottom: "20mm", left: "15mm" },
+  },
+);
+
+// Or stream chunks as a Web ReadableStream<Uint8Array>:
+const stream: ReadableStream<Uint8Array> = await createPDFStream(
+  "<h1>Streamed Report</h1>",
+  { format: "Letter" },
+);
+```
+
+### 3.2 Drop-In Puppeteer API (`puppeteer.launch()`)
+
+```ts
+import puppeteer from "@pdfs/lambda-pdf";
+
+const browser = await puppeteer.launch({
+  onWarning: (w) => console.warn(`[lambda-pdf:${w.code}] ${w.message}`),
+});
+const page = await browser.newPage();
+await page.setContent("<h1>Hello from lambda-pdf</h1>", {
+  waitUntil: "networkidle0",
+});
+await page.addStyleTag({ content: "h1 { color: #1d4ed8; }" });
+await page.emulateMediaType("screen");
+
+const pdfBytes: Uint8Array = await page.pdf({
+  format: "Letter",
+  printBackground: true,
+  path: "output.pdf", // writes to disk on Deno, Node.js, Bun
+});
+
+await browser.close();
+```
+
+### 3.3 AWS Lambda (Node.js 20/22 ESM, 128–256 MB arm64)
+
+```js
+// index.mjs — API Gateway Lambda proxy response
+// IMPORTANT: Always use Buffer.from(pdfBytes).toString("base64"), NEVER pdfBytes.toString("base64")!
+import { pdf } from "@pdfs/lambda-pdf";
+
+export const handler = async (event) => {
+  const body = event.body ? JSON.parse(event.body) : {};
+  const html = body.html ?? "<h1>Hello AWS Lambda</h1>";
+
+  const pdfBytes = await pdf(html, {
+    format: "A4",
+    printBackground: true,
+    displayHeaderFooter: true,
+    footerTemplate:
+      `<div style="font-size:9px;width:100%;text-align:center;color:#64748b;">
+        Page <span class="pageNumber"></span> of <span class="totalPages"></span>
+      </div>`,
+    margin: { top: "18mm", right: "14mm", bottom: "18mm", left: "14mm" },
+  });
+
+  return {
+    statusCode: 200,
+    headers: {
+      "content-type": "application/pdf",
+      "content-disposition": 'inline; filename="document.pdf"',
+    },
+    isBase64Encoded: true,
+    body: Buffer.from(pdfBytes).toString("base64"),
+  };
+};
+```
+
+*Tip:* For `128 MB` AWS Lambda on Node.js, set `NODE_OPTIONS=--liftoff-only` to cap V8 Wasm tier-up memory, or deploy at `256 MB arm64` (`$0.28` per 1M PDFs) for generous burst headroom.
+
+### 3.4 Google Cloud Run Functions (2nd gen)
+
+```js
+// index.mjs (package.json with "type": "module")
+import functions from "@google-cloud/functions-framework";
+import { pdf } from "@pdfs/lambda-pdf";
+
+functions.http("renderPdf", async (req, res) => {
+  const html = req.body?.html ?? "<h1>Hello Cloud Run Functions</h1>";
+  const bytes = await pdf(html, {
+    format: "A4",
+    printBackground: true,
+    margin: { top: "18mm", right: "14mm", bottom: "18mm", left: "14mm" },
+  });
+
+  res.set("content-type", "application/pdf");
+  res.set("content-disposition", 'inline; filename="document.pdf"');
+  res.status(200).send(Buffer.from(bytes));
+});
+```
+
+```sh
+npx jsr add @pdfs/lambda-pdf
+npm install @google-cloud/functions-framework
+
+gcloud functions deploy renderPdf \
+  --gen2 \
+  --region=us-central1 \
+  --runtime=nodejs20 \
+  --source=. \
+  --entry-point=renderPdf \
+  --memory=256MiB \
+  --trigger-http \
+  --allow-unauthenticated
+```
+
+### 3.5 Azure Functions (v4 Consumption Plan)
+
+```js
+// src/functions/renderPdf.mjs
+import { app } from "@azure/functions";
+import { pdf } from "@pdfs/lambda-pdf";
+
+app.http("renderPdf", {
+  methods: ["GET", "POST"],
+  authLevel: "anonymous",
+  handler: async (request) => {
+    const body = request.method === "POST" ? await request.json() : {};
+    const html = body.html ?? "<h1>Hello Azure Functions</h1>";
+    const bytes = await pdf(html, {
+      format: "A4",
+      printBackground: true,
+      margin: { top: "18mm", right: "14mm", bottom: "18mm", left: "14mm" },
+    });
+
+    return {
+      status: 200,
+      headers: {
+        "content-type": "application/pdf",
+        "content-disposition": 'inline; filename="document.pdf"',
+      },
+      body: bytes,
+    };
+  },
+});
+```
+
+```sh
+npx jsr add @pdfs/lambda-pdf
+npm install @azure/functions
+
+func azure functionapp publish my-pdf-function-app
+```
+
+### 3.6 Cloudflare Workers (Full `2.788 MiB` & `wasm-lite` `2.442 MiB`, Zero `nodejs_compat`)
+
+**Full bundle (Open Sans 4 faces + Liberation Serif + Liberation Mono, 217 KB Free headroom):**
+```ts
+// src/index.ts — zero nodejs_compat flag required
+import wasm from "../node_modules/@pdfs/lambda-pdf/_wasm/lambda_pdf_wasm.wasm";
+import { createPDFStream, init } from "@pdfs/lambda-pdf/workers";
+
+init(wasm); // Top-level safe: synchronous registration, lazy instantiation on first fetch
+
+export default {
+  async fetch(request: Request): Promise<Response> {
+    const { html = "<h1>Edge Invoice</h1>" } = request.method === "POST"
+      ? (await request.json())
+      : {};
+
+    const stream = await createPDFStream(html, {
+      format: "A4",
+      printBackground: true,
+      margin: { top: "18mm", right: "14mm", bottom: "18mm", left: "14mm" },
+    });
+
+    return new Response(stream, {
+      headers: {
+        "content-type": "application/pdf",
+        "cache-control": "no-store",
+      },
+    });
+  },
+};
+```
+
+**`wasm-lite` bundle (Open Sans Regular + Bold + WOFF2 on demand, 571 KB Free headroom, 17 ms warm p50):**
+```ts
+import wasmLite from "@pdfs/lambda-pdf/wasm-lite";
+import { init, pdf } from "@pdfs/lambda-pdf/workers";
+
+init(wasmLite);
+
+export default {
+  async fetch(): Promise<Response> {
+    const bytes = await pdf("<h1>Edge Label</h1><p>17 ms warm p50 in workerd.</p>", {
+      format: "A4",
+      printBackground: true,
+    });
+    return new Response(bytes, {
+      headers: { "content-type": "application/pdf" },
+    });
+  },
+};
+```
+
+*Note:* Calling `pdf(..., { path })` inside Cloudflare Workers throws a clear runtime error because no local filesystem exists. Simple labels (`9.0 ms`) fit under the Workers Free 10 ms CPU cap; invoices (`17–21.5 ms`) and multi-page reports (`105 ms` for 52 pages) should run on Workers Paid (`$5/mo`, up to 5 min CPU) or AWS Lambda.
+
+---
+
+## 4. Complete `PDFOptions` Reference (18 Puppeteer Options + Extensions)
+
+| Property | Type | Default | Behavior |
+| --- | --- | --- | --- |
+| `scale` | `number` | `1` | Render scale in `[0.1, 2.0]`; throws `RangeError` outside bounds. |
+| `displayHeaderFooter` | `boolean` | `false` | Renders header/footer templates in top and bottom margin bands. |
+| `headerTemplate` | `string` | Chromium default | HTML supporting `.date`, `.title`, `.url`, `.pageNumber`, `.totalPages`. |
+| `footerTemplate` | `string` | Chromium default | HTML supporting the same injected span classes as `headerTemplate`. |
+| `printBackground` | `boolean` | `false` | Suppresses backgrounds/gradients unless `true` or `print-color-adjust: exact`. |
+| `landscape` | `boolean` | `false` | Swaps resolved paper width and height. |
+| `pageRanges` | `string` | `""` | Comma-separated ranges (e.g. `"1-3, 5, 7-"`, `"-2"`); preserves total page count. |
+| `format` | `PaperFormat` | `'letter'` | Case-insensitive: `Letter`, `Legal`, `Tabloid`, `Ledger`, `A0`–`A6` (overrides `width`/`height`). |
+| `width` | `string \| number` | `8.5in` | Number (CSS `px`) or string (`px`, `in`, `cm`, `mm`, `pt`, `pc`). |
+| `height` | `string \| number` | `11in` | Number (CSS `px`) or string (`px`, `in`, `cm`, `mm`, `pt`, `pc`). |
+| `preferCSSPageSize` | `boolean` | `false` | Gives CSS `@page { size; margin; }` priority over `format`/`width`/`height`/`margin`. |
+| `margin` | `PDFMargin` | `0` | `{ top?, right?, bottom?, left? }` in CSS units or numbers (`px`). |
+| `path` | `string` | `undefined` | Writes PDF bytes to disk (relative to CWD) on Deno, Node.js, and Bun. |
+| `omitBackground` | `boolean` | `false` | Hides default white page canvas for transparent PDFs. |
+| `tagged` | `boolean` | `true` | Emits PDF accessibility structure tree (`SkPDF::StructureElementNode`). |
+| `outline` | `boolean` | `false` | Generates nested PDF bookmarks from `<h1>`–`<h6>` headings. |
+| `timeout` | `number` | `30_000` | Timeout in ms (`0` disables it; respects `page.setDefaultTimeout()`). |
+| `waitForFonts` | `boolean` | `true` | Awaits external `@font-face` fetches (WOFF2, WOFF1, TTF, OTF, `unicode-range` filtered). |
+| `metadata` *(ext)* | `PDFMetadata` | `undefined` | `{ title?, author?, subject?, keywords?, creator?, pdfa?: boolean \| "2b" \| "3b", pdfua?: boolean }`. |
+| `attachments` *(ext)* | `PDFAttachment[]` | `undefined` | Embeds `/EmbeddedFiles` + `/AF` (`name`, `data`, `mimeType`, `relationship`, `description`) for ZUGFeRD / Factur-X. |
+| `encryption` *(ext)* | `PDFEncryptionOptions` | `undefined` | ISO 32000-2 AES-256 R=6 (`userPassword`, `ownerPassword`, `permissions`); mutually exclusive with `metadata.pdfa`. |
+| `sign` *(ext)* | `PDFSignCallback` | `undefined` | External PAdES `/ByteRange` hook `(digestSha256: Uint8Array) => Promise<Uint8Array>` embedding CMS/PKCS#7 into `/Contents`. |
+| `imageQuality` *(ext)* | `number` | lossless | Re-encodes decoded photos as compact JPEG (`1`–`101`). |
+| `maxImageDpi` *(ext)* | `number` | lossless | Downsamples oversized raster photos to target print DPI (e.g. `150`). |
+| `security` *(ext)* | `AssetSecurityOptions` | secure defaults | Controls SSRF/IMDS private-IP blocking, `allowedHosts`, `allowFileAccess`, redirect/byte/asset/concurrency limits. |
+| `onWarning` *(ext)* | `RenderWarningCallback` | `undefined` | Receives `RenderWarning` events (`asset_blocked`, `asset_fetch_failed`, `asset_budget_exceeded`, `javascript_unsupported`). |
+
+---
+
+## 5. Module, `Browser`, and `Page` API Reference
+
+### Module Exports (`@pdfs/lambda-pdf`)
+- Functions: `pdf(html, options?)`, `createPDFStream(html, options?)`, `launch(options?)`, `registerNativeRenderer(renderer)`, `hasNativeRenderer()`
+- Default export: `{ launch, pdf, createPDFStream }` (Puppeteer-compatible namespace)
+- Classes: `Browser`, `Page`
+- Constants: `PAPER_FORMATS_INCHES`, `PAPER_FORMATS_PT`, `PAPER_FORMATS_PX`
+- Subpath exports: `@pdfs/lambda-pdf/workers` (adds `init(wasmModule)`), plus `@pdfs/lambda-pdf/wasm` and `@pdfs/lambda-pdf/wasm-lite` in the companion npm package.
+- Types: `PDFOptions`, `PdfOptions`, `PDFMetadata`, `PDFAttachment`, `PDFAttachmentRelationship`, `PDFEncryptionOptions`, `PDFEncryptionPermissions`, `PDFSignCallback`, `AssetSecurityOptions`, `NetworkPolicy`, `CookieParam`, `RenderWarning`, `RenderWarningCallback`, `RenderWarningCode`, `PDFMargin`, `PaperFormat`, `LowerCasePaperFormat`, `LaunchOptions`, `Viewport`, `MediaFeature`, `CustomFontInput`, `NativePdfRenderer`, `FrameAddStyleTagOptions`, `GoToOptions`, `WaitForOptions`, `PuppeteerLifeCycleEvent`.
+
+### `Browser`
+- `connected: boolean` (getter, `true` until `close()`)
+- `isConnected(): boolean`
+- `newPage(): Promise<Page>` (default viewport `800×600`, timeout `30_000` ms)
+- `pages(): Promise<Page[]>`
+- `close(): Promise<void>`
+- `[Symbol.asyncDispose](): Promise<void>` (`await using browser = await launch()`)
+
+### `Page`
+- `setContent(html, options?)`: sets raw HTML, extracts `<title>`, accepts `WaitForOptions` (`timeout`, `waitUntil`, `signal`).
+- `goto(url, options?)`: supports `about:blank`, `data:`, `file://`, `http(s)://` with `referer`, `referrerPolicy`, `timeout`, `signal`.
+- `addStyleTag({ url?, path?, content? })`: injects raw CSS, local file, or remote stylesheet.
+- `addFont({ family, data, weight?, weightMax?, italic?, unicodeRanges? })`: registers raw TTF, OTF, WOFF2, or WOFF1 bytes (including variable fonts).
+- `setExtraHTTPHeaders(headers)` / `setUserAgent(ua)` / `setCookie(...cookies)`: forwarded on `goto()` and matching remote asset fetches.
+- `setJavaScriptEnabled(enabled)`: Puppeteer compatibility hook; passing `true` emits `javascript_unsupported` via `onWarning`.
+- `emulateMediaType("print" | "screen" | null)` / `emulateMediaFeatures(features)`: `"print"` is default for `pdf()`.
+- `setViewport(viewport)` / `viewport()` / `setDefaultTimeout(ms)` / `setDefaultNavigationTimeout(ms)`.
+- `pdf(options?)` -> `Promise<Uint8Array>`, `createPDFStream(options?)` -> `Promise<ReadableStream<Uint8Array>>`.
+- `content()` / `title()` / `url()` / `close()` / `isClosed()` / `[Symbol.asyncDispose]()`.
+
+---
+
+## 6. Enterprise Capabilities
+
+### 6.1 Tailwind CSS v3/v4, Modern CSS, Forms & `@page` Margin Boxes
+- Backslash-escaped utility classes (`.w-1\/2`, `.print\:hidden`, `.w-\[200px\]`), `@layer` (Cascade L5), `@property`, native CSS nesting, `oklch()` / `oklab()` / `hwb()` / `color-mix()`, `:is()` / `:where()` / `:not()` / `:has()`, `calc()` with `%`, `min()` / `max()` / `clamp()`, logical properties (`margin-inline`, `padding-block`).
+- Flexbox and CSS Grid (`taffy`, `auto-fit`/`auto-fill`, `aspect-ratio`), repeating multi-page `<thead>`/`<tfoot>`, `rowspan`/`colspan`/`<colgroup>`, `position: fixed`, `break-inside: avoid`, `break-after: avoid`, `orphans`/`widows`.
+- CSS `@page` margin boxes (`@top-left`..`@bottom-right`, `counter(page)`, `counter(pages)`, `:first`/`:left`/`:right`).
+- Native rendering of HTML form controls (`<input>`, `<select>`, `<textarea>`, `<button>`, `<progress>`, `<meter>`, `<details>`).
+- True PDF `/Subtype /Form` XObject deduplication for repeated headers, footers, and fixed elements.
+
+### 6.2 Fonts, Variable Axes, Google Fonts `unicode-range` & HarfBuzz RTL/CJK
+- Built-in HarfBuzz-subsetted Brotli-11 fonts (compiled into Wasm, lazily decompressed): Open Sans (Regular/Bold/Italic/BoldItalic), Liberation Serif Regular, Liberation Mono Regular (`wasm-lite` ships Open Sans Regular & Bold).
+- Native Rust WOFF2 and WOFF1 decompression, TTF/OTF, variable fonts (`fvar`/`wght` axes), Google Fonts CSS2 `unicode-range` subset filtering (only downloads subsets used on the page), multi-font fallback itemization.
+- Fast `[f32; 95]` advance table for plain ASCII LTR; pure-Rust HarfBuzz (`rustybuzz`) + UAX #9 BiDi (`unicode-bidi`) for Arabic, Hebrew, Indic, Thai, OpenType features (`tabular-nums`, `font-feature-settings`), ligatures, combining marks, and CJK kinsoku line breaking — with exact `alloc_run_text_pos` ToUnicode PDF text searchability.
+
+### 6.3 Native Vector SVG & Raster Media
+- Inline `<svg>` and `<img src="*.svg">` / `data:image/svg+xml` draw crisp PDF vector paths (never rasterized bitmaps): `<defs>`, `<use>`, `<symbol>`, `<clipPath>`, `<marker>`, embedded `<style>`, `<image>`, paths/elliptical arcs, linear/radial gradients, and HarfBuzz `<text>`.
+- Raster formats: WebP (with EXIF auto-orientation), PNG, JPEG, GIF, `<picture>`/`srcset`, CSS `background-image`, plus `imageQuality` and `maxImageDpi` photo compression.
+
+### 6.4 PDF/A-3b ZUGFeRD / Factur-X, PDF/UA-1, AES-256 R=6 & PAdES Signing
+
+```ts
+import { pdf } from "@pdfs/lambda-pdf";
+
+// PDF/A-3b + Factur-X / ZUGFeRD XML + PDF/UA-1 + photo compression
+const einvoicePdf = await pdf(invoiceHtml, {
+  format: "A4",
+  printBackground: true,
+  imageQuality: 85,
+  maxImageDpi: 150,
+  metadata: {
+    title: "Invoice #1042",
+    author: "Acme GmbH",
+    subject: "EN 16931 E-Invoice",
+    keywords: "invoice, factur-x, zugferd, pdfa",
+    creator: "Acme Billing Engine",
+    pdfa: "3b",
+    pdfua: true,
+  },
+  attachments: [
+    {
+      name: "factur-x.xml",
+      data: xmlString,
+      mimeType: "text/xml",
+      relationship: "Alternative",
+      description: "Factur-X / ZUGFeRD EN 16931 XML",
+    },
+  ],
+  onWarning: (w) => console.warn(`[${w.code}] ${w.message}`),
+});
+
+// ISO 32000-2 AES-256 R=6 encryption (mutually exclusive with metadata.pdfa) + PAdES signing
+const securedPdf = await pdf(contractHtml, {
+  format: "A4",
+  encryption: {
+    userPassword: "open-secret",
+    ownerPassword: "admin-secret",
+    permissions: { printing: "highResolution", copying: false },
+  },
+  sign: async (digestSha256: Uint8Array) => await kmsSignCmsDetached(digestSha256),
+});
+```
+
+### 6.5 Security (`AssetSecurityOptions`) & `onWarning` Diagnostics
+- **Secure defaults:** `blockPrivateIPs: true` (blocks loopback, RFC 1918, link-local, AWS/GCP/Azure IMDS `169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`), `allowFileAccess: false`, manual redirect hop validation (`maxRedirects: 3`), streaming limits (`10 MiB`/asset, `25 MiB` total, `50` assets, `6` concurrent).
+- Rust enforces WOFF2/image pixel/CSS-Grid/FFI bomb caps and strips unsafe PDF `/URI` schemes (`javascript:`).
+
+```ts
+const bytes = await pdf(untrustedUserHtml, {
+  format: "A4",
+  security: {
+    allowNetwork: true,
+    allowFileAccess: false,
+    blockPrivateIPs: true,
+    allowedHosts: ["cdn.example.com", "fonts.googleapis.com", "fonts.gstatic.com"],
+    maxRedirects: 2,
+    maxAssetBytes: 5 * 1024 * 1024,
+    maxAssets: 20,
+  },
+  onWarning: (w) => console.warn(`[${w.code}] ${w.url ?? ""} ${w.message}`),
+});
+```
+
+---
+
+## 7. v0.8.7 Benchmark Summary (Measured on AMD Ryzen 7 3700X, 2026-12-20)
+
+### 7.1 Head-to-Head Comparison (Canonical Business Invoice)
+
+| Engine | Warm p50 | Warm p95 | Cold Start p50 | Throughput | Deploy Size | Min AWS Lambda RAM | Cost / 1M PDFs (AWS Lambda) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `@pdfs/lambda-pdf` | **20.4 ms** | **28.4 ms** | **166.2 ms** (Deno) / 201.9 ms (Node) | **46.07 /s** | **3.72 MB** | **128 MB** (92.1 MB PSS) | **$0.28** (256 MB arm64) |
+| Puppeteer (`pptr.dev` 24.43.1) | 96.1 ms | 104.4 ms | 285.8 ms | 10.27 /s | 280.2 MB | 256 MB (OOMs 128 MB @ 173.7 MB) | $3.10 (1769 MB x86_64) |
+| Puppeteer + `@sparticuz/chromium` | 96.1 ms | 104.4 ms | 1,685.8 ms | 10.27 /s | 62.5 MB | 1,024 MB | $4.49 (2048 MB x86_64) |
+| Playwright (1.66.1) | 101.2 ms | 104.6 ms | 412.3 ms | 9.88 /s | 280.2 MB | 256 MB | $3.32 (1769 MB x86_64) |
+| Browserless (Starter) | — | — | — | — | Hosted | — | $780.00 |
+| PDFShift (1M plan) | — | — | — | — | Hosted | — | $999.00 |
+| DocRaptor (Silver) | — | — | — | — | Hosted | — | $25,000.00 |
+
+### 7.2 Six Complexity Tiers (`@pdfs/lambda-pdf` vs Chromium / Puppeteer)
+
+| Tier | Workload | Pages | lambda-pdf Warm p50 | Chromium Warm p50 | Warm Speedup | Text Jaccard |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Thermal Parcel Shipping Label | 1 | 11.20 ms | 42.08 ms | **3.76×** | 1.000 |
+| 2 | Styled Business Invoice | 1 | 21.52 ms | 83.56 ms | **3.88×** | 1.000 |
+| 3 | Modern 2-Column Resume / CV | 1 | 9.53 ms | 44.27 ms | **4.65×** | 0.886 |
+| 4 | Landscape Financial Ledger (180 rows) | 8 | 38.98 ms | 147.36 ms | **3.78×** | 1.000 |
+| 5 | Multi-Section Executive Report (TOC + outlines) | 7 | 49.36 ms | 158.84 ms | **3.22×** | 0.993 |
+| 6 | 50+ Page Stress Mega-Document (260 cards) | 52 | 104.36 ms | 249.16 ms | **2.39×** | 1.000 |
+
+### 7.3 AWS Lambda Memory Tiers (Measured PSS Watchdog)
+
+| Lambda Tier | `@pdfs/lambda-pdf` Status & Peak PSS | Chromium Status & Peak PSS |
+| --- | --- | --- |
+| 128 MB | **PASS** — 92.12 MB PSS (35.9 MB headroom) | **OOM KILLED** — 173.71 MB PSS |
+| 256 MB | **PASS** — 93.00 MB PSS | PASS — 239.41 MB PSS |
+| 512 MB | **PASS** — 91.62 MB PSS | PASS — 235.30 MB PSS |
+| 1,024 MB | **PASS** — 92.00 MB PSS | PASS — 235.02 MB PSS |
+| 2,048 MB | **PASS** — 105.00 MB PSS | PASS — 236.65 MB PSS |
+
+### 7.4 Cloudflare Workers (`workerd`)
+- **Full bundle (`@pdfs/lambda-pdf/wasm`):** `7.29 MB` raw / `2.770 MiB` wasm gzip / `2.788 MiB` total gzip upload (`217 KB` Free Plan headroom), `160 ms` cold first render, `21.5 ms` warm p50 (Tier 1 label `9 ms`, Tier 2 invoice `20 ms`, Tier 4 8-page ledger `38 ms`, Tier 6 52-page megadoc `105 ms`), `$0.73` / 1M on Workers Paid.
+- **Lite bundle (`@pdfs/lambda-pdf/wasm-lite`):** `6.46 MB` raw / `2.424 MiB` wasm gzip / `2.442 MiB` total gzip upload (`571 KB` Free Plan headroom), `17 ms` warm p50, `$0.64` / 1M on Workers Paid.
+
+---
+
+## 8. Puppeteer-to-`@pdfs/lambda-pdf` Migration Checklist
+
+1. **Audit call sites:** Separate PDF generation (`launch`, `newPage`, `setContent`, `goto`, `addStyleTag`, `emulateMediaType`, `pdf`, `createPDFStream`) from unsupported browser automation (`page.evaluate`, `page.screenshot`, `click`, `type`, client-side SPA hydration).
+2. **Pre-render JS frameworks:** `@pdfs/lambda-pdf` renders static HTML/CSS and does **not** execute client-side JS. Use SSR (`renderToStaticMarkup`, template engines, etc.) before calling `pdf(html)`.
+3. **CRITICAL — Fix `Uint8Array.toString("base64")` bugs:** `pdf()` and `page.pdf()` return a standard `Uint8Array`, **NOT** a Node.js `Buffer`. Calling `pdfBytes.toString("base64")` silently ignores `"base64"` and outputs CSV byte numbers (`"37,80,68,70,..."`), corrupting API Gateway / Lambda responses!
+   - **Wrong:** `pdfBytes.toString("base64")`
+   - **Right:** `Buffer.from(pdfBytes).toString("base64")`
+4. **Preserve Puppeteer defaults:** `printBackground` defaults to `false`; `tagged` defaults to `true`; `@media print` is active unless `await page.emulateMediaType("screen")` is called.
+5. **Check SSRF / private-network fetches:** `security.blockPrivateIPs` is `true` and `allowFileAccess` is `false` by default. If templates intentionally fetch internal hosts or `127.0.0.1`, configure `security: { allowedHosts: [...] }` and wire `onWarning` to catch blocked assets immediately.
+6. **Clean up infrastructure:** Remove `puppeteer`, `puppeteer-core`, `@sparticuz/chromium`, `chrome-aws-lambda`, Chromium Lambda layers, `/tmp` font hacks, and `--no-sandbox` launch flags; right-size AWS Lambda from `1769–2048 MB` down to `128–256 MB arm64`.
+7. **Verify output:** Confirm output starts with `%PDF-`, zero unexpected `onWarning` events, expected page count/text (`pdfinfo`/`pdftotext`), and check for browser-only CSS (`backdrop-filter`, `position: sticky`, client-side Canvas/WebGL).

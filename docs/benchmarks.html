@@ -4,26 +4,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Benchmarks — @pdfs/lambda-pdf vs Puppeteer, Playwright &amp; Hosted PDF APIs</title>
-  <meta name="description" content="Measured v0.8.7 benchmark report: @pdfs/lambda-pdf vs Puppeteer (pptr.dev), Puppeteer + @sparticuz/chromium, Playwright, Browserless, PDFShift, DocRaptor, and 2025–2026 ecosystem peers. Passes 128 MB AWS Lambda at 92.1 MB PSS, wins all 6 tiers, 4.72× faster warm renders, 75× smaller, 91.0% lower Lambda cost, plus Cloudflare Workers full (2.788 MiB) and wasm-lite (2.442 MiB) workerd benchmarks.">
-  <link rel="canonical" href="https://luisfelipeluis49.github.io/lambda-pdf/benchmarks.html">
-  <meta name="robots" content="index, follow">
+  <meta name="description" content="v0.8.7 benchmarks vs Puppeteer, Playwright &amp; hosted APIs: 4.72× faster, 91.0% cheaper ($0.28/1M), 6/6 tiers won, 128 MB Lambda PASS &amp; 2.44 MiB CF Workers.">
+  <link rel="canonical" href="http://luis-silva.me/lambda-pdf/benchmarks.html">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta name="theme-color" content="#faf9f5">
+  <link rel="alternate" type="text/markdown" href="./llms.txt" title="LLM &amp; Agent Index">
+  <link rel="alternate" type="text/markdown" href="./llms-full.txt" title="Full Documentation for AI Agents">
 
-  <meta property="og:title" content="@pdfs/lambda-pdf v0.8.7 benchmark report: vs Puppeteer, Playwright and hosted PDF APIs">
-  <meta property="og:description" content="Passes 128 MB AWS Lambda (92.1 MB PSS), wins all 6 tiers vs Puppeteer, 4.72× faster warm latency, 91.0% lower Lambda cost, 166 ms Deno / 202 ms Node cold starts, plus Cloudflare Workers 2.788 MiB full &amp; 2.442 MiB wasm-lite benchmarks.">
+  <meta property="og:site_name" content="@pdfs/lambda-pdf">
+  <meta property="og:locale" content="en_US">
   <meta property="og:type" content="article">
-  <meta property="og:url" content="https://luisfelipeluis49.github.io/lambda-pdf/benchmarks.html">
-  <meta property="og:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
+  <meta property="og:url" content="http://luis-silva.me/lambda-pdf/benchmarks.html">
+  <meta property="og:title" content="@pdfs/lambda-pdf v0.8.7 benchmark report: vs Puppeteer, Playwright and hosted PDF APIs">
+  <meta property="og:description" content="v0.8.7 benchmarks vs Puppeteer, Playwright &amp; hosted APIs: 4.72× faster, 91.0% cheaper ($0.28/1M), 6/6 tiers won, 128 MB Lambda PASS &amp; 2.44 MiB CF Workers.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-benchmarks.png">
+  <meta property="og:image:secure_url" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-benchmarks.png">
+  <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:site_name" content="@pdfs/lambda-pdf">
+  <meta property="og:image:alt" content="@pdfs/lambda-pdf v0.8.7 benchmark report vs Puppeteer: 4.7× faster warm render (20.4 ms vs 96.1 ms), 91.0% lower Lambda cost, 6/6 tiers won, and 128 MB AWS Lambda PASS at 92.1 MB PSS">
 
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:url" content="http://luis-silva.me/lambda-pdf/benchmarks.html">
   <meta name="twitter:title" content="@pdfs/lambda-pdf v0.8.7 vs Puppeteer: benchmark report">
-  <meta name="twitter:description" content="Passes 128 MB AWS Lambda (92.1 MB PSS), wins all 6 tiers vs Puppeteer (Chrome 159), 4.72× faster warm renders, 91.0% lower Lambda cost, and 2.442 MiB wasm-lite on Cloudflare Workers Free Plan.">
-  <meta name="twitter:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
+  <meta name="twitter:description" content="v0.8.7 benchmarks vs Puppeteer, Playwright &amp; hosted APIs: 4.72× faster, 91.0% cheaper ($0.28/1M), 6/6 tiers won, 128 MB Lambda PASS &amp; 2.44 MiB CF Workers.">
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-benchmarks.png">
+  <meta name="twitter:image:alt" content="@pdfs/lambda-pdf v0.8.7 benchmark report vs Puppeteer: 4.7× faster warm render (20.4 ms vs 96.1 ms), 91.0% lower Lambda cost, 6/6 tiers won, and 128 MB AWS Lambda PASS at 92.1 MB PSS">
 
-  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%23c2461f%27/%3E%3Ctext%20x=%2716%27%20y=%2723%27%20font-family=%27Georgia%2Cserif%27%20font-size=%2720%27%20text-anchor=%27middle%27%20fill=%27white%27%3E%CE%BB%3C/text%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
+  <link rel="manifest" href="./site.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap">
@@ -34,8 +45,8 @@
     "@type": "TechArticle",
     "headline": "@pdfs/lambda-pdf vs Puppeteer, Playwright and hosted PDF APIs — benchmark report",
     "description": "Reproducible benchmarks comparing @pdfs/lambda-pdf (Rust + Skia WebAssembly) against Puppeteer (pptr.dev), Puppeteer + @sparticuz/chromium, Playwright, Browserless, PDFShift and DocRaptor across deployment size, cold starts, AWS Lambda memory tiers, warm steady-state latency, six PDF complexity tiers and cost per million PDFs.",
-    "url": "https://luisfelipeluis49.github.io/lambda-pdf/benchmarks.html",
-    "image": "https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png",
+    "url": "http://luis-silva.me/lambda-pdf/benchmarks.html",
+    "image": "https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-benchmarks.png",
     "datePublished": "2026-12-19",
     "dateModified": "2026-12-20",
     "proficiencyLevel": "Expert",
@@ -1183,6 +1194,7 @@ Peak PSS 278 MB, 52 page(s), 486.7 KB"><rect x="262" y="293.5" width="436" heigh
       </div>
       <div class="footer-bottom">
         <span>MIT License. Built with Rust, Skia, Taffy and WebAssembly.</span>
+        <span>For AI agents: <a href="./llms.txt">llms.txt</a> · <a href="./llms-full.txt">llms-full.txt</a></span>
         <span>No cookies or tracking. Typefaces load from Google Fonts.</span>
       </div>
     </div>

@@ -1,0 +1,26 @@
+# @pdfs/lambda-pdf
+
+> Puppeteer-compatible HTML/CSS-to-PDF engine (v0.8.7) compiled from Rust + Google Skia to a 3.72 MB WebAssembly ESM bundle. Runs with zero Chromium or system fonts on 128 MB AWS Lambda (92.1 MB peak PSS), Google Cloud Run Functions (2nd gen), Azure Functions (Consumption), Cloudflare Workers Free Plan (2.788 MiB full / 2.442 MiB wasm-lite), Deno, Node.js 18+, and Bun — rendering 4.72× faster than Puppeteer at 91.0% lower AWS Lambda cost ($0.28 vs $3.10 per 1M PDFs).
+
+Key capabilities: drop-in `puppeteer.launch()` / `page.pdf()` + functional `pdf()` / `createPDFStream()`, all 18 Puppeteer `PDFOptions`, Tailwind CSS v3/v4, Google Fonts `unicode-range` + WOFF2/WOFF1/TTF/OTF + variable fonts, HarfBuzz RTL/CJK shaping, native vector SVG, HTML form controls, `@page` margin boxes, PDF/A-2b & PDF/A-3b ZUGFeRD/Factur-X attachments, PDF/UA-1, ISO 32000-2 AES-256 R=6 encryption, PAdES `/ByteRange` signing, built-in SSRF/IMDS `AssetSecurityOptions`, and `onWarning` diagnostics.
+
+## Core Documentation
+
+- [Full AI-Agent Reference (llms-full.txt)](http://luis-silva.me/lambda-pdf/llms-full.txt): Self-contained Markdown reference with install commands, AWS Lambda / GCP / Azure / Cloudflare Workers / Puppeteer drop-in examples, full `PDFOptions` & `Browser`/`Page` API reference, enterprise PDF features, v0.8.7 benchmarks, and migration checklist.
+- [Developer Documentation](http://luis-silva.me/lambda-pdf/docs.html): Complete interactive guide covering installation, serverless deployment, API reference, fonts/RTL/CJK, Tailwind CSS v3/v4, vector SVG, PDF/A-3b, PDF/UA-1, AES-256, PAdES, security policy, and tradeoffs.
+- [Project Overview](http://luis-silva.me/lambda-pdf/): High-level overview, head-to-head metrics vs Puppeteer, cost comparison, and visual diff showcase.
+
+## Benchmarks & Machine-Readable Data
+
+- [v0.8.7 Benchmark Report](http://luis-silva.me/lambda-pdf/benchmarks.html): Full reproducible benchmarks comparing `@pdfs/lambda-pdf` against Puppeteer, `@sparticuz/chromium`, Playwright, Browserless, PDFShift, and DocRaptor across 6 complexity tiers, 5 AWS Lambda memory tiers, cold starts, and Cloudflare Workers `workerd`.
+- [Raw Benchmark Data (results.json)](http://luis-silva.me/lambda-pdf/data/results.json): Machine-readable JSON dataset backing all latency, throughput, PSS memory, AWS Lambda tier, Cloudflare Workers, visual SSIM, and cost-model metrics.
+
+## Migration & Agent Skills
+
+- [Puppeteer Migration Skill (SKILL.md)](https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md): Ready-to-use agent skill to audit and migrate a repository from Puppeteer / `@sparticuz/chromium` to `@pdfs/lambda-pdf` in one prompt.
+- [Migration Skill Guide](http://luis-silva.me/lambda-pdf/docs.html#migration-skill): Instructions for installing the migration skill in Claude Code, Cursor, Antigravity, or Codex.
+
+## Package & Source
+
+- [JSR Package (@pdfs/lambda-pdf)](https://jsr.io/@pdfs/lambda-pdf): Official ESM package with explicit TypeScript types (zero slow types) and `./workers` entrypoint.
+- [GitHub Repository](https://github.com/luisfelipeluis49/lambda-pdf): Rust/Skia source code, WebAssembly build pipeline, native `cdylib` addon, cloud benchmark harnesses (`benchmarks/cloud/`), and MIT license.

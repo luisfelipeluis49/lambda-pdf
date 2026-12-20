@@ -4,27 +4,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>@pdfs/lambda-pdf — Puppeteer-Compatible HTML to PDF in 3.72 MB of Skia WebAssembly</title>
-  <meta name="description" content="A Puppeteer-compatible HTML-to-PDF engine in a 3.72 MB Rust + Skia WebAssembly bundle. Runs on 128 MB AWS Lambda (92.1 MB peak PSS, 35.9 MB headroom), Google Cloud Functions (2nd gen), Azure Functions (Consumption), and Cloudflare Workers Free Plan (2.442 MiB wasm-lite). Renders 4.72× faster than Puppeteer (pptr.dev), 75× smaller deployment, 91.0% lower AWS Lambda cost per million PDFs ($0.28 vs $3.10), Tailwind CSS v3/v4, PDF/A-3b ZUGFeRD/Factur-X, PDF/UA-1, AES-256 and PAdES signing.">
-  <link rel="canonical" href="https://luisfelipeluis49.github.io/lambda-pdf/">
-  <meta name="robots" content="index, follow">
+  <meta name="description" content="Drop-in Puppeteer HTML-to-PDF in 3.72 MB Rust+Skia Wasm. Runs on 128 MB AWS Lambda, GCP, Azure &amp; 2.44 MiB CF Workers — 4.72× faster, 91.0% cheaper.">
+  <link rel="canonical" href="http://luis-silva.me/lambda-pdf/">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta name="theme-color" content="#faf9f5">
+  <link rel="alternate" type="text/markdown" href="./llms.txt" title="LLM &amp; Agent Index">
+  <link rel="alternate" type="text/markdown" href="./llms-full.txt" title="Full Documentation for AI Agents">
 
-  <meta property="og:title" content="@pdfs/lambda-pdf — HTML to PDF without shipping a browser">
-  <meta property="og:description" content="Puppeteer-compatible HTML/CSS-to-PDF for 128 MB AWS Lambda (92.1 MB PSS), Google Cloud Functions, Azure Functions, Cloudflare Workers (2.788 MiB full / 2.442 MiB wasm-lite), Deno, Node.js 18+ and Bun. 4.72× faster than Puppeteer, 91.0% lower Lambda cost, Tailwind v3/v4, PDF/A-3b, PDF/UA-1, AES-256 &amp; PAdES.">
+  <meta property="og:site_name" content="@pdfs/lambda-pdf">
+  <meta property="og:locale" content="en_US">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://luisfelipeluis49.github.io/lambda-pdf/">
-  <meta property="og:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
+  <meta property="og:url" content="http://luis-silva.me/lambda-pdf/">
+  <meta property="og:title" content="@pdfs/lambda-pdf — HTML to PDF without shipping a browser">
+  <meta property="og:description" content="Drop-in Puppeteer HTML-to-PDF in 3.72 MB Rust+Skia Wasm. Runs on 128 MB AWS Lambda, GCP, Azure &amp; 2.44 MiB CF Workers — 4.72× faster, 91.0% cheaper.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-card.png">
+  <meta property="og:image:secure_url" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-card.png">
+  <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="@pdfs/lambda-pdf v0.8.7 vs Puppeteer: 4.7× faster warm renders, 4.5× higher throughput, 75× smaller deployment, 91.0% lower cost per million PDFs, 128 MB AWS Lambda and 2.44 MiB Cloudflare Workers Free Plan">
-  <meta property="og:site_name" content="@pdfs/lambda-pdf">
+  <meta property="og:image:alt" content="@pdfs/lambda-pdf v0.8.7 vs Puppeteer: 4.7× faster warm renders, 4.5× higher throughput, 75× smaller deploy, 91.0% lower Lambda cost, 128 MB AWS Lambda and 2.44 MiB Cloudflare Workers">
 
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:url" content="http://luis-silva.me/lambda-pdf/">
   <meta name="twitter:title" content="@pdfs/lambda-pdf — HTML to PDF without shipping a browser">
-  <meta name="twitter:description" content="Drop-in Puppeteer page.pdf() replacement in 3.72 MB of Rust + Skia WebAssembly. Runs on 128 MB AWS Lambda, Google Cloud Functions, Azure Functions, and Cloudflare Workers (2.44 MiB wasm-lite). 4.72× faster than Puppeteer, 91.0% cheaper.">
-  <meta name="twitter:image" content="https://luisfelipeluis49.github.io/lambda-pdf/assets/og-card.png">
+  <meta name="twitter:description" content="Drop-in Puppeteer HTML-to-PDF in 3.72 MB Rust+Skia Wasm. Runs on 128 MB AWS Lambda, GCP, Azure &amp; 2.44 MiB CF Workers — 4.72× faster, 91.0% cheaper.">
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-card.png">
+  <meta name="twitter:image:alt" content="@pdfs/lambda-pdf v0.8.7 vs Puppeteer: 4.7× faster warm renders, 4.5× higher throughput, 75× smaller deploy, 91.0% lower Lambda cost, 128 MB AWS Lambda and 2.44 MiB Cloudflare Workers">
 
-  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%23c2461f%27/%3E%3Ctext%20x=%2716%27%20y=%2723%27%20font-family=%27Georgia%2Cserif%27%20font-size=%2720%27%20text-anchor=%27middle%27%20fill=%27white%27%3E%CE%BB%3C/text%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
+  <link rel="manifest" href="./site.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap">
@@ -39,7 +49,8 @@
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux, macOS, Windows, AWS Lambda, Google Cloud Functions, Azure Functions, Cloudflare Workers, Deno, Node.js, Bun",
         "description": "Puppeteer-compatible HTML and CSS to PDF rendering engine powered by Rust and Google Skia compiled to a single 3.72 MB WebAssembly ESM bundle (runs on 128 MB AWS Lambda at 92.1 MB peak PSS, Google Cloud Functions 2nd gen, Azure Functions Consumption, plus 2.788 MiB full / 2.442 MiB wasm-lite for Cloudflare Workers) with Tailwind CSS v3/v4, PDF/A-3b ZUGFeRD/Factur-X, PDF/UA-1, AES-256 R=6 encryption, PAdES signing, and zero Chromium binary.",
-        "url": "https://luisfelipeluis49.github.io/lambda-pdf/",
+        "url": "http://luis-silva.me/lambda-pdf/",
+        "image": "https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-card.png",
         "downloadUrl": "https://jsr.io/@pdfs/lambda-pdf",
         "softwareVersion": "0.8.7",
         "license": "https://opensource.org/licenses/MIT",
@@ -53,7 +64,7 @@
         "@type": "SoftwareSourceCode",
         "name": "lambda-pdf",
         "codeRepository": "https://github.com/luisfelipeluis49/lambda-pdf",
-        "url": "https://jsr.io/@pdfs/lambda-pdf",
+        "url": "http://luis-silva.me/lambda-pdf/",
         "programmingLanguage": ["Rust", "TypeScript", "WebAssembly"],
         "runtimePlatform": ["AWS Lambda", "Google Cloud Functions", "Azure Functions", "Cloudflare Workers", "Node.js 18+", "Deno 2", "Bun"],
         "license": "https://opensource.org/licenses/MIT"
@@ -682,6 +693,7 @@ app.<span class="tok-fn">http</span>(<span class="tok-str">"renderPdf"</span>, {
       </div>
       <div class="footer-bottom">
         <span>MIT License. Built with Rust, Skia, Taffy and WebAssembly.</span>
+        <span>For AI agents: <a href="./llms.txt">llms.txt</a> · <a href="./llms-full.txt">llms-full.txt</a></span>
         <span>No cookies or tracking. Typefaces load from Google Fonts.</span>
       </div>
     </div>

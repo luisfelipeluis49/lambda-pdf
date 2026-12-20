@@ -855,6 +855,8 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0; }
 .footer-col a:hover { color: var(--ink); text-decoration: underline; }
 .footer-col p { color: var(--ink-2); font-size: var(--fs-sm); max-width: 36ch; margin: 10px 0 0; }
 .footer-bottom { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--rule-2); font-size: var(--fs-xs); color: var(--ink-3); }
+.footer-bottom a { color: var(--ink-2); text-decoration: none; }
+.footer-bottom a:hover { color: var(--ink); text-decoration: underline; }
 
 /* ---------- Utilities ---------- */
 .stack-s > * + * { margin-top: 10px; }
