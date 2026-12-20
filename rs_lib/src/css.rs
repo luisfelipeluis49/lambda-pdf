@@ -234,6 +234,43 @@ pub enum WhiteSpace {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordBreak {
+    Normal,
+    BreakAll,
+    KeepAll,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverflowWrap {
+    Normal,
+    BreakWord,
+    Anywhere,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FontKerning {
+    Auto,
+    Normal,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FontVariantNumeric(pub u8);
+
+impl FontVariantNumeric {
+    pub const TABULAR_NUMS: u8 = 1 << 0;
+    pub const PROPORTIONAL_NUMS: u8 = 1 << 1;
+    pub const LINING_NUMS: u8 = 1 << 2;
+    pub const OLDSTYLE_NUMS: u8 = 1 << 3;
+    pub const SLASHED_ZERO: u8 = 1 << 4;
+
+    #[inline]
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerticalAlign {
     Baseline,
     Top,
@@ -461,6 +498,11 @@ pub struct ComputedStyle {
     pub letter_spacing: f32,
     pub word_spacing: f32,
     pub white_space: WhiteSpace,
+    pub word_break: WordBreak,
+    pub overflow_wrap: OverflowWrap,
+    pub font_variant_numeric: FontVariantNumeric,
+    pub font_kerning: FontKerning,
+    pub font_feature_settings: Option<Arc<[([u8; 4], u32)]>>,
     pub vertical_align: VerticalAlign,
     pub list_style_type: ListStyleType,
     pub flex_direction: FlexDirection,
@@ -536,6 +578,11 @@ impl Default for ComputedStyle {
             letter_spacing: 0.0,
             word_spacing: 0.0,
             white_space: WhiteSpace::Normal,
+            word_break: WordBreak::Normal,
+            overflow_wrap: OverflowWrap::Normal,
+            font_variant_numeric: FontVariantNumeric::default(),
+            font_kerning: FontKerning::Auto,
+            font_feature_settings: None,
             vertical_align: VerticalAlign::Baseline,
             list_style_type: ListStyleType::Disc,
             flex_direction: FlexDirection::Row,
@@ -613,6 +660,11 @@ impl ComputedStyle {
             letter_spacing: parent.letter_spacing,
             word_spacing: parent.word_spacing,
             white_space: parent.white_space,
+            word_break: parent.word_break,
+            overflow_wrap: parent.overflow_wrap,
+            font_variant_numeric: parent.font_variant_numeric,
+            font_kerning: parent.font_kerning,
+            font_feature_settings: parent.font_feature_settings.clone(),
             vertical_align: VerticalAlign::Baseline,
             list_style_type: parent.list_style_type,
             flex_direction: FlexDirection::Row,
@@ -643,6 +695,13 @@ impl ComputedStyle {
         s.unicode_bidi = parent.unicode_bidi;
         s
     }
+
+    #[inline]
+    pub fn has_opentype_features(&self) -> bool {
+        !self.font_variant_numeric.is_empty()
+            || self.font_kerning != FontKerning::Auto
+            || self.font_feature_settings.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -660,8 +719,10 @@ pub struct PageRule {
 pub struct FontFaceRule {
     pub family: String,
     pub weight: u16,
+    pub weight_max: u16,
     pub italic: bool,
     pub data_base64: Option<String>,
+    pub unicode_ranges: Vec<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -3298,11 +3359,87 @@ fn named_paper_size_px(name: &str) -> Option<(f32, f32)> {
     })
 }
 
+/// Parses CSS `@font-face` `unicode-range` (e.g. `U+0000-00FF, U+0131, U+04??`)
+/// into inclusive `(start, end)` Unicode scalar codepoint ranges.
+pub fn parse_unicode_range(val: &str) -> Vec<(u32, u32)> {
+    let mut ranges = Vec::new();
+    for part in val.split(',') {
+        let tok = part.trim();
+        let body = if let Some(rest) = tok.strip_prefix("U+").or_else(|| tok.strip_prefix("u+")) {
+            rest.trim()
+        } else {
+            continue;
+        };
+        if body.is_empty() || body.len() > 13 {
+            continue;
+        }
+        if body.contains('?') {
+            if body.len() > 6
+                || !body
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() || b == b'?')
+            {
+                continue;
+            }
+            let mut lo = 0u32;
+            let mut hi = 0u32;
+            for b in body.bytes() {
+                lo <<= 4;
+                hi <<= 4;
+                if b == b'?' {
+                    hi |= 0xF;
+                } else {
+                    let v = (b as char).to_digit(16).unwrap_or(0);
+                    lo |= v;
+                    hi |= v;
+                }
+            }
+            if lo <= hi && hi <= 0x10_FFFF {
+                ranges.push((lo, hi));
+            }
+        } else if let Some((a, b)) = body.split_once('-') {
+            let a = a.trim();
+            let b = b.trim();
+            if a.len() <= 6 && b.len() <= 6 {
+                if let (Ok(lo), Ok(hi)) = (u32::from_str_radix(a, 16), u32::from_str_radix(b, 16)) {
+                    if lo <= hi && hi <= 0x10_FFFF {
+                        ranges.push((lo, hi));
+                    }
+                }
+            }
+        } else if body.len() <= 6 {
+            if let Ok(cp) = u32::from_str_radix(body, 16) {
+                if cp <= 0x10_FFFF {
+                    ranges.push((cp, cp));
+                }
+            }
+        }
+    }
+    ranges
+}
+
+fn parse_font_face_weight_range(val: &str) -> Option<(u16, u16)> {
+    let mut iter = val.split_whitespace();
+    let first = parse_font_weight(iter.next()?, 400)?;
+    if let Some(second_tok) = iter.next() {
+        if let Some(second) = parse_font_weight(second_tok, 400) {
+            return Some(if first <= second {
+                (first, second)
+            } else {
+                (second, first)
+            });
+        }
+    }
+    Some((first, first))
+}
+
 fn parse_font_face(block: &str) -> Option<FontFaceRule> {
     let mut family = String::new();
     let mut weight = 400u16;
+    let mut weight_max = 400u16;
     let mut italic = false;
     let mut data_base64 = None;
+    let mut unicode_ranges = Vec::new();
 
     for decl in parse_declarations(block) {
         let val = decl.value.trim();
@@ -3311,8 +3448,9 @@ fn parse_font_face(block: &str) -> Option<FontFaceRule> {
                 family = unquote(val).to_string();
             }
             "font-weight" => {
-                if let Some(w) = parse_font_weight(val, 400) {
-                    weight = w;
+                if let Some((wmin, wmax)) = parse_font_face_weight_range(val) {
+                    weight = wmin;
+                    weight_max = wmax;
                 }
             }
             "font-style" => {
@@ -3322,6 +3460,9 @@ fn parse_font_face(block: &str) -> Option<FontFaceRule> {
                 if let Some(b64) = extract_data_url_base64(val) {
                     data_base64 = Some(b64);
                 }
+            }
+            "unicode-range" => {
+                unicode_ranges = parse_unicode_range(val);
             }
             _ => {}
         }
@@ -3333,20 +3474,25 @@ fn parse_font_face(block: &str) -> Option<FontFaceRule> {
     Some(FontFaceRule {
         family,
         weight,
+        weight_max,
         italic,
         data_base64,
+        unicode_ranges,
     })
 }
 
 fn extract_data_url_base64(src: &str) -> Option<String> {
     for part in split_top_level(src, b',') {
         let p = part.trim();
-        if let Some(url_inner) = extract_func_arg(p, "url") {
+        let mut search = p;
+        while let Some(pos) = find_ascii_ci(search, "url(") {
+            let paren_idx = pos + 3;
+            let (url_inner, after) = read_balanced_parens(search, paren_idx);
             let unq = unquote(url_inner.trim());
             if unq
                 .as_bytes()
                 .get(..5)
-                .is_some_and(|p| p.eq_ignore_ascii_case(b"data:"))
+                .is_some_and(|pref| pref.eq_ignore_ascii_case(b"data:"))
             {
                 if let Some(marker) = find_ascii_ci(unq, ";base64,") {
                     let b64 = unq[marker + 8..].trim();
@@ -3355,6 +3501,10 @@ fn extract_data_url_base64(src: &str) -> Option<String> {
                     }
                 }
             }
+            if after >= search.len() {
+                break;
+            }
+            search = &search[after..];
         }
     }
     None
@@ -4885,6 +5035,49 @@ fn apply_declaration(
                 _ => style.white_space,
             };
         }
+        "word-break" => {
+            style.word_break = match lower_keyword(val, &mut kw_buf) {
+                "normal" => WordBreak::Normal,
+                "break-all" => WordBreak::BreakAll,
+                "keep-all" => WordBreak::KeepAll,
+                "break-word" => {
+                    style.overflow_wrap = OverflowWrap::BreakWord;
+                    WordBreak::Normal
+                }
+                "inherit" => parent.word_break,
+                _ => style.word_break,
+            };
+        }
+        "overflow-wrap" | "word-wrap" => {
+            style.overflow_wrap = match lower_keyword(val, &mut kw_buf) {
+                "normal" => OverflowWrap::Normal,
+                "break-word" => OverflowWrap::BreakWord,
+                "anywhere" => OverflowWrap::Anywhere,
+                "inherit" => parent.overflow_wrap,
+                _ => style.overflow_wrap,
+            };
+        }
+        "font-kerning" => {
+            style.font_kerning = match lower_keyword(val, &mut kw_buf) {
+                "auto" => FontKerning::Auto,
+                "normal" => FontKerning::Normal,
+                "none" => FontKerning::None,
+                "inherit" => parent.font_kerning,
+                _ => style.font_kerning,
+            };
+        }
+        "font-variant-numeric" => {
+            apply_font_variant_numeric(val, &mut style.font_variant_numeric, parent.font_variant_numeric);
+        }
+        "font-feature-settings" => {
+            if val.eq_ignore_ascii_case("normal") {
+                style.font_feature_settings = None;
+            } else if val.eq_ignore_ascii_case("inherit") {
+                style.font_feature_settings = parent.font_feature_settings.clone();
+            } else if let Some(feats) = parse_font_feature_settings(val) {
+                style.font_feature_settings = Some(feats);
+            }
+        }
         "vertical-align" => {
             style.vertical_align = match lower_keyword(val, &mut kw_buf) {
                 "baseline" => VerticalAlign::Baseline,
@@ -5577,7 +5770,94 @@ fn parse_font_weight(val: &str, parent_weight: u16) -> Option<u16> {
         "bold" => Some(700),
         "bolder" => Some((parent_weight + 300).min(900)),
         "lighter" => Some(parent_weight.saturating_sub(300).max(100)),
-        _ => val.parse::<f32>().ok().map(|w| w.clamp(100.0, 900.0) as u16),
+        _ => val.parse::<f32>().ok().map(|w| w.clamp(1.0, 1000.0) as u16),
+    }
+}
+
+#[inline(never)]
+fn apply_font_variant_numeric(
+    val: &str,
+    dst: &mut FontVariantNumeric,
+    parent: FontVariantNumeric,
+) {
+    let mut kw_buf = [0u8; 32];
+    let mut flags = 0u8;
+    let mut matched = false;
+    for tok in split_top_level_ws(val) {
+        match lower_keyword(tok, &mut kw_buf) {
+            "normal" => {
+                *dst = FontVariantNumeric(0);
+                return;
+            }
+            "inherit" => {
+                *dst = parent;
+                return;
+            }
+            "tabular-nums" => {
+                flags |= FontVariantNumeric::TABULAR_NUMS;
+                flags &= !FontVariantNumeric::PROPORTIONAL_NUMS;
+                matched = true;
+            }
+            "proportional-nums" => {
+                flags |= FontVariantNumeric::PROPORTIONAL_NUMS;
+                flags &= !FontVariantNumeric::TABULAR_NUMS;
+                matched = true;
+            }
+            "lining-nums" => {
+                flags |= FontVariantNumeric::LINING_NUMS;
+                flags &= !FontVariantNumeric::OLDSTYLE_NUMS;
+                matched = true;
+            }
+            "oldstyle-nums" => {
+                flags |= FontVariantNumeric::OLDSTYLE_NUMS;
+                flags &= !FontVariantNumeric::LINING_NUMS;
+                matched = true;
+            }
+            "slashed-zero" => {
+                flags |= FontVariantNumeric::SLASHED_ZERO;
+                matched = true;
+            }
+            _ => {}
+        }
+    }
+    if matched {
+        *dst = FontVariantNumeric(flags);
+    }
+}
+
+#[inline(never)]
+fn parse_font_feature_settings(val: &str) -> Option<Arc<[([u8; 4], u32)]>> {
+    let mut out: Vec<([u8; 4], u32)> = Vec::new();
+    for part in split_top_level(val, b',') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        let mut iter = split_top_level_ws(p).into_iter();
+        let Some(tag_raw) = iter.next() else {
+            continue;
+        };
+        let tag_str = unquote(tag_raw.trim());
+        let tag_bytes = tag_str.as_bytes();
+        if tag_bytes.len() != 4 || !tag_bytes.iter().all(|&b| (0x20..=0x7E).contains(&b)) {
+            continue;
+        }
+        let tag = [tag_bytes[0], tag_bytes[1], tag_bytes[2], tag_bytes[3]];
+        let value = match iter.next().map(|s| s.trim()) {
+            None => 1u32,
+            Some(v) if v.eq_ignore_ascii_case("on") => 1u32,
+            Some(v) if v.eq_ignore_ascii_case("off") => 0u32,
+            Some(v) => match v.parse::<u32>() {
+                Ok(n) => n,
+                Err(_) => continue,
+            },
+        };
+        out.push((tag, value));
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(Arc::from(out))
     }
 }
 
@@ -8873,5 +9153,69 @@ mod tests {
         assert_eq!(div.style.margin.right, Length::Px(16.0));
         // Empty custom property `--tw-ring-inset: ;` resolves to `""` (not fallback `"FALLBACK"`)!
         assert_eq!(div.style.content, None); // `content: ` empty -> ignored rather than `"FALLBACK"`!
+    }
+
+    #[test]
+    fn parses_unicode_range_variable_weight_and_opentype_text_properties() {
+        assert_eq!(
+            parse_unicode_range("U+0000-00FF, U+0131, U+04??, u+2000-206F"),
+            vec![
+                (0x0000, 0x00FF),
+                (0x0131, 0x0131),
+                (0x0400, 0x04FF),
+                (0x2000, 0x206F),
+            ]
+        );
+
+        let doc = parse_html(r#"<div class="box"><span class="child">1234</span></div>"#);
+        let css = r#"
+            @font-face {
+                font-family: "InterVar";
+                font-weight: 100 900;
+                unicode-range: U+0000-00FF, U+04??;
+                src: url("data:font/woff2;base64,AAEAAA==") format("woff2");
+            }
+            .box {
+                word-break: keep-all;
+                overflow-wrap: break-word;
+                font-variant-numeric: tabular-nums slashed-zero;
+                font-kerning: none;
+                font-feature-settings: "tnum", "liga" 0, 'ss01' 2;
+            }
+            .child {
+                word-wrap: anywhere;
+            }
+        "#;
+        let out = compute_styles(&doc.body, &[css.to_string()], &default_ctx("print"));
+        assert_eq!(out.font_faces.len(), 1);
+        assert_eq!(out.font_faces[0].weight, 100);
+        assert_eq!(out.font_faces[0].weight_max, 900);
+        assert_eq!(out.font_faces[0].data_base64.as_deref(), Some("AAEAAA=="));
+        assert_eq!(
+            out.font_faces[0].unicode_ranges,
+            vec![(0x0000, 0x00FF), (0x0400, 0x04FF)]
+        );
+
+        let box_node = &out.root.children[0];
+        assert_eq!(box_node.style.word_break, WordBreak::KeepAll);
+        assert_eq!(box_node.style.overflow_wrap, OverflowWrap::BreakWord);
+        assert_eq!(box_node.style.font_kerning, FontKerning::None);
+        assert_eq!(
+            box_node.style.font_variant_numeric.0,
+            FontVariantNumeric::TABULAR_NUMS | FontVariantNumeric::SLASHED_ZERO
+        );
+        assert!(box_node.style.has_opentype_features());
+        let feats = box_node.style.font_feature_settings.as_ref().unwrap();
+        assert_eq!(feats.as_ref(), &[(*b"tnum", 1), (*b"liga", 0), (*b"ss01", 2)]);
+
+        // Child inherits font-variant-numeric/feature-settings/word-break and overrides overflow-wrap via word-wrap alias.
+        let child = &box_node.children[0];
+        assert_eq!(child.style.word_break, WordBreak::KeepAll);
+        assert_eq!(child.style.overflow_wrap, OverflowWrap::Anywhere);
+        assert_eq!(child.style.font_kerning, FontKerning::None);
+        assert_eq!(
+            child.style.font_variant_numeric.0,
+            FontVariantNumeric::TABULAR_NUMS | FontVariantNumeric::SLASHED_ZERO
+        );
     }
 }

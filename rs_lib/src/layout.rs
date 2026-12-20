@@ -179,6 +179,7 @@ struct LayoutEngine<'a, 'c> {
     page_content_h: f32,
     next_struct_id: i32,
     next_table_id: usize,
+    next_bidi_group: u32,
     break_candidates: Vec<BreakCandidate>,
     table_headers: Vec<RepeatableTableHeader>,
     fixed_boxes: Vec<LaidOutBox>,
@@ -202,6 +203,7 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
             page_content_h: page_content_h.max(1.0),
             next_struct_id: 1,
             next_table_id: 1,
+            next_bidi_group: 1,
             break_candidates: Vec::new(),
             table_headers: Vec::new(),
             fixed_boxes: Vec::new(),
@@ -211,6 +213,12 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
     fn alloc_struct_id(&mut self) -> i32 {
         let id = self.next_struct_id;
         self.next_struct_id += 1;
+        id
+    }
+
+    fn alloc_bidi_group(&mut self) -> u32 {
+        let id = self.next_bidi_group;
+        self.next_bidi_group = self.next_bidi_group.wrapping_add(1).max(1);
         id
     }
 
@@ -760,6 +768,7 @@ fn collect_inline_fragment(
                     left: 0.0,
                 },
                 inline_radius: 0.0,
+                bidi_group: 0,
             });
         }
         DomNodeKind::Element(el) => {
@@ -779,6 +788,7 @@ fn collect_inline_fragment(
                         left: 0.0,
                     },
                     inline_radius: 0.0,
+                    bidi_group: 0,
                 });
                 return;
             }
@@ -814,6 +824,18 @@ fn collect_inline_fragment(
                 _ => 0.0,
             };
 
+            let is_bidi_isolate = el.tag == "bdi"
+                || el.attr("dir").is_some()
+                || matches!(
+                    sn.style.unicode_bidi,
+                    crate::css::UnicodeBidi::Isolate | crate::css::UnicodeBidi::Plaintext
+                );
+            let bidi_group = if is_bidi_isolate {
+                engine.alloc_bidi_group()
+            } else {
+                0
+            };
+
             let start_idx = out.len();
             collect_inline_fragments(
                 &sn.children,
@@ -824,13 +846,22 @@ fn collect_inline_fragment(
                 engine,
                 struct_children,
             );
-            // Attach inline background/padding to collected leaf fragments if this span had one.
-            if inline_bg.is_some() || inline_pad.left > 0.0 || inline_pad.right > 0.0 {
+            // Attach inline background/padding and BiDi isolate group to collected leaf fragments.
+            if inline_bg.is_some()
+                || inline_pad.left > 0.0
+                || inline_pad.right > 0.0
+                || bidi_group != 0
+            {
                 for frag in &mut out[start_idx..] {
-                    if frag.inline_bg.is_none() {
+                    if frag.inline_bg.is_none()
+                        && (inline_bg.is_some() || inline_pad.left > 0.0 || inline_pad.right > 0.0)
+                    {
                         frag.inline_bg = inline_bg;
                         frag.inline_pad = inline_pad;
                         frag.inline_radius = inline_radius;
+                    }
+                    if bidi_group != 0 && frag.bidi_group == 0 {
+                        frag.bidi_group = bidi_group;
                     }
                 }
             }

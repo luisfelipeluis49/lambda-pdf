@@ -15,8 +15,12 @@ pub struct CustomFontPayload {
     #[serde(default = "default_weight")]
     pub weight: u16,
     #[serde(default)]
+    pub weight_max: Option<u16>,
+    #[serde(default)]
     pub italic: bool,
     pub base64: String,
+    #[serde(default)]
+    pub unicode_ranges: Vec<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

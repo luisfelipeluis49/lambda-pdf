@@ -315,8 +315,12 @@ export class Page {
     this._customFonts.push({
       family: font.family,
       weight: font.weight ?? 400,
+      ...(font.weightMax !== undefined ? { weightMax: font.weightMax } : {}),
       italic: font.italic ?? false,
       base64: bytesToBase64(font.data),
+      ...(font.unicodeRanges !== undefined
+        ? { unicodeRanges: font.unicodeRanges.map(([s, e]) => [s, e]) }
+        : {}),
     });
   }
 

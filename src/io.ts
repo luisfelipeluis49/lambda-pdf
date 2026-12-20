@@ -484,6 +484,17 @@ async function readResponseBytesBounded(
   return merged;
 }
 
+const MODERN_BROWSER_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+function isGoogleFontsCssUrl(url: string): boolean {
+  try {
+    return new URL(url).hostname.toLowerCase() === "fonts.googleapis.com";
+  } catch {
+    return false;
+  }
+}
+
 async function fetchBoundedBytes(
   url: string,
   signal?: AbortSignal,
@@ -510,8 +521,12 @@ async function fetchBoundedBytes(
   }
 
   for (let redirectCount = 0;; redirectCount++) {
+    const headers = isGoogleFontsCssUrl(currentUrl)
+      ? { "User-Agent": MODERN_BROWSER_USER_AGENT }
+      : undefined;
     const res = await fetch(currentUrl, {
       redirect: "manual",
+      ...(headers ? { headers } : {}),
       ...(signal ? { signal } : {}),
     });
 

@@ -5,12 +5,13 @@ use skia_safe::Color;
 
 use crate::css::{
     ComputedStyle, Direction, EdgeSizes, TextAlign, TextTransform, UnicodeBidi, VerticalAlign,
-    WhiteSpace,
+    WhiteSpace, WordBreak,
 };
-use crate::fonts::FontRegistry;
+use crate::fonts::{CachedFont, FontRegistry, ResolvedFontSlot, TextFontRuns};
 use crate::shaping::{
-    compute_line_bidi_levels, measure_shaped_width, needs_complex_shaping, reorder_bidi_levels,
-    shape_run, shape_text_harfbuzz, ShapedRun,
+    build_hb_features, compute_line_bidi_levels, measure_shaped_width_with_options,
+    needs_complex_shaping, reorder_bidi_levels, shape_run_with_options,
+    shape_text_harfbuzz_with_options, ShapeOptions, ShapedRun,
 };
 
 /// A flattened inline text or break fragment collected from an inline formatting context.
@@ -26,6 +27,8 @@ pub struct InlineFragment {
     pub inline_bg: Option<Color>,
     pub inline_pad: EdgeSizes,
     pub inline_radius: f32,
+    /// Non-zero group ID for inline BiDi isolate elements (`<bdi>`, `<span dir="...">`).
+    pub bidi_group: u32,
 }
 
 /// A single positioned text run inside a wrapped line.
@@ -43,7 +46,11 @@ pub struct LaidOutRun {
     pub inline_bg: Option<Color>,
     pub inline_pad: EdgeSizes,
     pub inline_radius: f32,
-    /// Optional HarfBuzz-shaped glyph sequence for BiDi / complex scripts / combining marks.
+    /// Optional explicit font slot when font fallback itemization chose a non-primary face.
+    pub font_slot: Option<ResolvedFontSlot>,
+    /// Non-zero group ID for inline BiDi isolate elements (`<bdi>`, `<span dir="...">`).
+    pub bidi_group: u32,
+    /// Optional HarfBuzz-shaped glyph sequence for BiDi / complex scripts / OpenType features.
     /// `None` on the fast LTR ASCII path for zero allocation overhead.
     pub shaped: Option<ShapedRun>,
 }
@@ -68,6 +75,11 @@ pub struct InlineLayout {
     pub lines: Vec<LaidOutLine>,
 }
 
+const TOK_SPACE: u8 = 1 << 0;
+const TOK_NEWLINE: u8 = 1 << 1;
+const TOK_SOFT_HYPHEN: u8 = 1 << 2;
+const TOK_NOWRAP: u8 = 1 << 3;
+
 #[derive(Debug, Clone, Copy)]
 struct CompactToken {
     frag_idx: u32,
@@ -77,8 +89,7 @@ struct CompactToken {
     ascent: f32,
     descent: f32,
     line_height: f32,
-    is_space: bool,
-    is_newline: bool,
+    flags: u8,
 }
 
 impl CompactToken {
@@ -87,6 +98,26 @@ impl CompactToken {
         let start = self.text_start as usize;
         let end = start + self.text_len as usize;
         &text_buf[start..end]
+    }
+
+    #[inline]
+    fn is_space(self) -> bool {
+        (self.flags & TOK_SPACE) != 0
+    }
+
+    #[inline]
+    fn is_newline(self) -> bool {
+        (self.flags & TOK_NEWLINE) != 0
+    }
+
+    #[inline]
+    fn has_soft_hyphen(self) -> bool {
+        (self.flags & TOK_SOFT_HYPHEN) != 0
+    }
+
+    #[inline]
+    fn is_nowrap(self) -> bool {
+        (self.flags & TOK_NOWRAP) != 0
     }
 }
 
@@ -101,7 +132,108 @@ pub struct PreparedInline {
     pub has_hard_break: bool,
     pub has_inline_pad: bool,
     pub has_complex_text: bool,
+    pub has_fallback_fonts: bool,
+    pub has_soft_hyphen: bool,
     last_measure: Cell<Option<(u32, f32, f32)>>,
+}
+
+/// Returns `true` if `ch` is a CJK/Kana/Hangul ideographic character allowing mid-word line breaks.
+#[inline]
+pub fn is_cjk_breakable(ch: char) -> bool {
+    let cp = ch as u32;
+    if cp < 0x2E80 {
+        return false;
+    }
+    matches!(
+        cp,
+        0x2E80..=0x2FDF
+            | 0x3000..=0x30FF
+            | 0x3100..=0x318F
+            | 0x31F0..=0x33FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFF01..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x20000..=0x2FA1F
+    )
+}
+
+/// Kinsoku non-starter characters (forbidden at the start of a wrapped line).
+#[inline]
+pub fn is_kinsoku_no_start(ch: char) -> bool {
+    matches!(
+        ch,
+        '。' | '、'
+            | '.'
+            | ','
+            | '!'
+            | '?'
+            | '！'
+            | '？'
+            | ')'
+            | '）'
+            | '」'
+            | '』'
+            | '】'
+            | '》'
+            | '〉'
+            | '：'
+            | '；'
+            | 'ー'
+            | '・'
+            | 'ぁ'
+            | 'ぃ'
+            | 'ぅ'
+            | 'ぇ'
+            | 'ぉ'
+            | 'っ'
+            | 'ゃ'
+            | 'ゅ'
+            | 'ょ'
+            | 'ァ'
+            | 'ィ'
+            | 'ゥ'
+            | 'ェ'
+            | 'ォ'
+            | 'ッ'
+            | 'ャ'
+            | 'ュ'
+            | 'ョ'
+            | '％'
+            | ']'
+            | '}'
+            | ':'
+            | ';'
+    )
+}
+
+/// Kinsoku non-ender characters (forbidden at the end of a wrapped line).
+#[inline]
+pub fn is_kinsoku_no_end(ch: char) -> bool {
+    matches!(
+        ch,
+        '（' | '「' | '『' | '【' | '《' | '〈' | '(' | '[' | '{' | '￥' | '＄'
+    )
+}
+
+/// Combining marks that must remain attached to their preceding base character.
+#[inline]
+pub fn is_combining_mark(ch: char) -> bool {
+    let cp = ch as u32;
+    if cp < 0x0300 {
+        return false;
+    }
+    matches!(
+        cp,
+        0x0300..=0x036F
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x20D0..=0x20FF
+            | 0xFE00..=0xFE0F
+            | 0xFE20..=0xFE2F
+    )
 }
 
 pub fn apply_text_transform(text: &str, transform: TextTransform) -> String {
@@ -130,6 +262,99 @@ pub fn apply_text_transform(text: &str, transform: TextTransform) -> String {
     }
 }
 
+fn measure_single_slot(
+    slice: &str,
+    cached: &CachedFont,
+    style: &ComputedStyle,
+    use_hb: bool,
+    features: &[rustybuzz::Feature],
+) -> f32 {
+    if use_hb {
+        measure_shaped_width_with_options(
+            &cached.raw_bytes,
+            cached.size_px,
+            slice,
+            style.direction,
+            style.unicode_bidi,
+            style.letter_spacing,
+            style.word_spacing,
+            ShapeOptions {
+                variation_wght: cached.variation_wght,
+                features,
+            },
+        )
+        .unwrap_or_else(|| cached.measure_str_fast(slice, style.letter_spacing, style.word_spacing))
+    } else {
+        cached.measure_str_fast(slice, style.letter_spacing, style.word_spacing)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn measure_token_slice(
+    slice: &str,
+    style: &ComputedStyle,
+    primary_cached: &CachedFont,
+    fonts: &FontRegistry,
+    has_complex_text: &mut bool,
+    has_fallback_fonts: &mut bool,
+) -> f32 {
+    let has_ot = style.has_opentype_features();
+    let complex = has_ot || needs_complex_shaping(slice, style.direction, style.unicode_bidi);
+    if complex {
+        *has_complex_text = true;
+    }
+
+    // Zero-overhead fast path for plain ASCII fully covered by the primary font.
+    if !complex
+        && slice.is_ascii()
+        && primary_cached.all_ascii_covered
+        && primary_cached.covers_all_ascii_range
+    {
+        return primary_cached.measure_str_fast(slice, style.letter_spacing, style.word_spacing);
+    }
+
+    let features = if has_ot {
+        build_hb_features(style)
+    } else {
+        Vec::new()
+    };
+
+    match fonts.itemize_text(
+        slice,
+        &style.font_family,
+        style.font_size,
+        style.font_weight,
+        style.font_italic,
+    ) {
+        TextFontRuns::Single(slot) => {
+            if slot != primary_cached.slot {
+                *has_fallback_fonts = true;
+                let alt = fonts.resolve_cached_slot(slot, style.font_size);
+                measure_single_slot(slice, &alt, style, complex, &features)
+            } else {
+                measure_single_slot(slice, primary_cached, style, complex, &features)
+            }
+        }
+        TextFontRuns::Multiple(subruns) => {
+            *has_fallback_fonts = true;
+            let mut total = 0.0f32;
+            for (a, b, slot) in subruns {
+                let sub = &slice[a..b];
+                let sub_complex =
+                    has_ot || needs_complex_shaping(sub, style.direction, style.unicode_bidi);
+                if slot == primary_cached.slot {
+                    total +=
+                        measure_single_slot(sub, primary_cached, style, sub_complex, &features);
+                } else {
+                    let alt = fonts.resolve_cached_slot(slot, style.font_size);
+                    total += measure_single_slot(sub, &alt, style, sub_complex, &features);
+                }
+            }
+            total
+        }
+    }
+}
+
 pub fn measure_text_width(
     text: &str,
     style: &ComputedStyle,
@@ -141,20 +366,9 @@ pub fn measure_text_width(
         style.font_weight,
         style.font_italic,
     );
-    let advance = if needs_complex_shaping(text, style.direction, style.unicode_bidi) {
-        measure_shaped_width(
-            &cached.raw_bytes,
-            cached.size_px,
-            text,
-            style.direction,
-            style.unicode_bidi,
-            style.letter_spacing,
-            style.word_spacing,
-        )
-        .unwrap_or_else(|| cached.measure_str_fast(text, style.letter_spacing, style.word_spacing))
-    } else {
-        cached.measure_str_fast(text, style.letter_spacing, style.word_spacing)
-    };
+    let mut dummy_c = false;
+    let mut dummy_f = false;
+    let advance = measure_token_slice(text, style, &cached, fonts, &mut dummy_c, &mut dummy_f);
     (advance, cached.ascent, cached.descent)
 }
 
@@ -173,6 +387,12 @@ fn styles_mergeable(a: &Arc<ComputedStyle>, b: &Arc<ComputedStyle>) -> bool {
         && a.vertical_align == b.vertical_align
         && a.direction == b.direction
         && a.unicode_bidi == b.unicode_bidi
+        && a.white_space == b.white_space
+        && a.word_break == b.word_break
+        && a.overflow_wrap == b.overflow_wrap
+        && a.font_variant_numeric == b.font_variant_numeric
+        && a.font_kerning == b.font_kerning
+        && a.font_feature_settings == b.font_feature_settings
         && (a.letter_spacing - b.letter_spacing).abs() < 0.01
         && (a.word_spacing - b.word_spacing).abs() < 0.01
 }
@@ -185,7 +405,19 @@ fn frags_mergeable(a: &InlineFragment, b: &InlineFragment) -> bool {
         && a.href == b.href
         && a.anchor_id == b.anchor_id
         && a.struct_node_id == b.struct_node_id
+        && a.bidi_group == b.bidi_group
         && styles_mergeable(&a.style, &b.style)
+}
+
+#[inline]
+fn hyphen_width_for_frag(frag: &InlineFragment, fonts: &FontRegistry) -> f32 {
+    let cached = fonts.resolve_cached(
+        &frag.style.font_family,
+        frag.style.font_size,
+        frag.style.font_weight,
+        frag.style.font_italic,
+    );
+    cached.ascii_widths[(b'-' - 32) as usize] + frag.style.letter_spacing
 }
 
 /// Tokenizes inline fragments ONCE into a compact, zero-style-clone representation.
@@ -197,10 +429,15 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
     let mut has_hard_break = false;
     let mut has_inline_pad = false;
     let mut has_complex_text = false;
+    let mut has_fallback_fonts = false;
+    let mut has_soft_hyphen = false;
 
     for (frag_i, frag) in fragments.iter().enumerate() {
         let frag_idx = frag_i as u32;
-        if frag.style.direction == Direction::Rtl || frag.style.unicode_bidi != UnicodeBidi::Normal
+        if frag.style.direction == Direction::Rtl
+            || frag.style.unicode_bidi != UnicodeBidi::Normal
+            || frag.style.has_opentype_features()
+            || frag.bidi_group != 0
         {
             has_complex_text = true;
         }
@@ -232,8 +469,7 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
                 ascent: asc,
                 descent: desc,
                 line_height,
-                is_space: false,
-                is_newline: true,
+                flags: TOK_NEWLINE,
             });
             prev_was_collapsible_space = true;
             continue;
@@ -254,7 +490,93 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
             WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine
         );
         let preserve_spaces = matches!(ws, WhiteSpace::Pre | WhiteSpace::PreWrap);
+        let frag_nowrap = matches!(ws, WhiteSpace::NoWrap | WhiteSpace::Pre);
+        let word_break = frag.style.word_break;
         let space_w = cached.measure_str_fast(" ", ls, ws_sp);
+
+        // Inline `white-space: nowrap` collapses spaces inside the span while keeping
+        // the entire non-edge text glued together as a single unbreakable token.
+        if ws == WhiteSpace::NoWrap {
+            let mut chars = source.chars().peekable();
+            // Leading collapsible whitespace.
+            let mut had_leading_ws = false;
+            while let Some(&c) = chars.peek() {
+                if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+                    chars.next();
+                    had_leading_ws = true;
+                } else {
+                    break;
+                }
+            }
+            if had_leading_ws && !prev_was_collapsible_space {
+                let start = text_buf.len() as u32;
+                text_buf.push(' ');
+                tokens.push(CompactToken {
+                    frag_idx,
+                    text_start: start,
+                    text_len: 1,
+                    width: space_w,
+                    ascent: asc,
+                    descent: desc,
+                    line_height,
+                    flags: TOK_SPACE,
+                });
+                prev_was_collapsible_space = true;
+            }
+            let start = text_buf.len();
+            let mut pending_ws = false;
+            for c in chars {
+                if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+                    pending_ws = true;
+                } else if c == '\u{00AD}' || c == '\u{200B}' {
+                    // Invisible inside nowrap.
+                } else {
+                    if pending_ws {
+                        text_buf.push(' ');
+                        pending_ws = false;
+                    }
+                    text_buf.push(c);
+                }
+            }
+            if text_buf.len() > start {
+                let slice = &text_buf[start..];
+                let w = measure_token_slice(
+                    slice,
+                    &frag.style,
+                    &cached,
+                    fonts,
+                    &mut has_complex_text,
+                    &mut has_fallback_fonts,
+                );
+                tokens.push(CompactToken {
+                    frag_idx,
+                    text_start: start as u32,
+                    text_len: slice.len() as u32,
+                    width: w,
+                    ascent: asc,
+                    descent: desc,
+                    line_height,
+                    flags: TOK_NOWRAP,
+                });
+                prev_was_collapsible_space = false;
+            }
+            if pending_ws && !prev_was_collapsible_space {
+                let sp_start = text_buf.len() as u32;
+                text_buf.push(' ');
+                tokens.push(CompactToken {
+                    frag_idx,
+                    text_start: sp_start,
+                    text_len: 1,
+                    width: space_w,
+                    ascent: asc,
+                    descent: desc,
+                    line_height,
+                    flags: TOK_SPACE,
+                });
+                prev_was_collapsible_space = true;
+            }
+            continue;
+        }
 
         let mut chars = source.chars().peekable();
         while let Some(&ch) = chars.peek() {
@@ -273,8 +595,7 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
                         ascent: asc,
                         descent: desc,
                         line_height,
-                        is_space: false,
-                        is_newline: true,
+                        flags: TOK_NEWLINE,
                     });
                     prev_was_collapsible_space = true;
                 } else if !prev_was_collapsible_space {
@@ -288,8 +609,7 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
                         ascent: asc,
                         descent: desc,
                         line_height,
-                        is_space: true,
-                        is_newline: false,
+                        flags: TOK_SPACE,
                     });
                     prev_was_collapsible_space = true;
                 }
@@ -320,8 +640,7 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
                         ascent: asc,
                         descent: desc,
                         line_height,
-                        is_space: false,
-                        is_newline: false,
+                        flags: if frag_nowrap { TOK_NOWRAP } else { 0 },
                     });
                     prev_was_collapsible_space = false;
                 } else {
@@ -343,8 +662,7 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
                             ascent: asc,
                             descent: desc,
                             line_height,
-                            is_space: true,
-                            is_newline: false,
+                            flags: TOK_SPACE,
                         });
                         prev_was_collapsible_space = true;
                     }
@@ -352,39 +670,26 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
                 continue;
             }
 
-            // Collect a non-whitespace word (breaking after '-' or '/' if helpful for long tokens).
-            let start = text_buf.len();
-            while let Some(&c) = chars.peek() {
-                if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
-                    break;
-                }
-                text_buf.push(c);
+            // Zero-width space (U+200B) and standalone soft hyphen (U+00AD): break opportunity only.
+            if ch == '\u{200B}' || ch == '\u{00AD}' {
                 chars.next();
-                if (c == '-' || c == '/') && text_buf.len() - start > 1 {
-                    break;
-                }
+                continue;
             }
-            if text_buf.len() > start {
+
+            // Ideographic space (U+3000): non-collapsible full-width space + break opportunity.
+            if ch == '\u{3000}' {
+                chars.next();
+                let start = text_buf.len();
+                text_buf.push(ch);
                 let slice = &text_buf[start..];
-                let complex =
-                    needs_complex_shaping(slice, frag.style.direction, frag.style.unicode_bidi);
-                if complex {
-                    has_complex_text = true;
-                }
-                let w = if complex {
-                    measure_shaped_width(
-                        &cached.raw_bytes,
-                        cached.size_px,
-                        slice,
-                        frag.style.direction,
-                        frag.style.unicode_bidi,
-                        ls,
-                        ws_sp,
-                    )
-                    .unwrap_or_else(|| cached.measure_str_fast(slice, ls, ws_sp))
-                } else {
-                    cached.measure_str_fast(slice, ls, ws_sp)
-                };
+                let w = measure_token_slice(
+                    slice,
+                    &frag.style,
+                    &cached,
+                    fonts,
+                    &mut has_complex_text,
+                    &mut has_fallback_fonts,
+                );
                 tokens.push(CompactToken {
                     frag_idx,
                     text_start: start as u32,
@@ -393,8 +698,117 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
                     ascent: asc,
                     descent: desc,
                     line_height,
-                    is_space: false,
-                    is_newline: false,
+                    flags: if frag_nowrap { TOK_NOWRAP } else { 0 },
+                });
+                prev_was_collapsible_space = false;
+                continue;
+            }
+
+            // Collect a non-whitespace token (honoring CJK kinsoku, word-break, ZWSP, &shy;).
+            let start = text_buf.len();
+            let mut tok_flags: u8 = if frag_nowrap { TOK_NOWRAP } else { 0 };
+            while let Some(&c) = chars.peek() {
+                if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u{3000}' {
+                    break;
+                }
+                if c == '\u{200B}' {
+                    chars.next();
+                    break;
+                }
+                if c == '\u{00AD}' {
+                    chars.next();
+                    if text_buf.len() > start {
+                        tok_flags |= TOK_SOFT_HYPHEN;
+                        has_soft_hyphen = true;
+                    }
+                    break;
+                }
+                text_buf.push(c);
+                chars.next();
+
+                // Always keep combining marks attached to their preceding base character.
+                while let Some(&mc) = chars.peek() {
+                    if is_combining_mark(mc) {
+                        text_buf.push(mc);
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+
+                if frag_nowrap {
+                    continue;
+                }
+
+                if word_break == WordBreak::BreakAll {
+                    break;
+                }
+
+                if (c == '-' || c == '/') && text_buf.len() - start > 1 {
+                    if chars.peek().is_none_or(|&nc| !is_kinsoku_no_start(nc)) {
+                        break;
+                    }
+                    continue;
+                }
+
+                if word_break == WordBreak::KeepAll {
+                    continue;
+                }
+
+                // Normal CJK/Kana/Hangul breaking with Japanese/Chinese kinsoku rules.
+                if is_kinsoku_no_end(c) {
+                    // Opening bracket / non-ender must stay attached to the following character.
+                    continue;
+                }
+
+                if is_cjk_breakable(c) {
+                    // Attach any trailing kinsoku non-starters (`。、」』）ー` etc.) to this token.
+                    while let Some(&nc) = chars.peek() {
+                        if is_kinsoku_no_start(nc) {
+                            text_buf.push(nc);
+                            chars.next();
+                            while let Some(&mc) = chars.peek() {
+                                if is_combining_mark(mc) {
+                                    text_buf.push(mc);
+                                    chars.next();
+                                } else {
+                                    break;
+                                }
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    break;
+                }
+
+                // Allow breaking between a non-CJK word and a following CJK character.
+                if let Some(&nc) = chars.peek() {
+                    if is_cjk_breakable(nc) && !is_kinsoku_no_start(nc) {
+                        break;
+                    }
+                }
+            }
+
+            if text_buf.len() > start {
+                let slice = &text_buf[start..];
+                let w = measure_token_slice(
+                    slice,
+                    &frag.style,
+                    &cached,
+                    fonts,
+                    &mut has_complex_text,
+                    &mut has_fallback_fonts,
+                );
+                tokens.push(CompactToken {
+                    frag_idx,
+                    text_start: start as u32,
+                    text_len: slice.len() as u32,
+                    width: w,
+                    ascent: asc,
+                    descent: desc,
+                    line_height,
+                    flags: tok_flags,
                 });
                 prev_was_collapsible_space = false;
             }
@@ -402,7 +816,7 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
     }
 
     // Trim trailing collapsible space tokens.
-    while matches!(tokens.last(), Some(t) if t.is_space) {
+    while matches!(tokens.last(), Some(t) if t.is_space()) {
         tokens.pop();
     }
 
@@ -413,12 +827,12 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
 
     for tok in &tokens {
         single_line_height = single_line_height.max(tok.line_height);
-        if tok.is_newline {
+        if tok.is_newline() {
             max_w = max_w.max(current_line_w);
             current_line_w = 0.0;
             continue;
         }
-        if !tok.is_space {
+        if !tok.is_space() {
             min_w = min_w.max(tok.width);
         }
         current_line_w += tok.width;
@@ -435,13 +849,14 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
         has_hard_break,
         has_inline_pad,
         has_complex_text,
+        has_fallback_fonts,
+        has_soft_hyphen,
         last_measure: Cell::new(None),
     }
 }
 
 /// Single-pass O(L) measurement of a broken overly-long word token (zero heap allocations).
-/// Commits all completed lines into `total_height` and `max_line_w`, and returns the width
-/// of the trailing piece remaining on the current open line.
+/// Never splits combining marks away from their base character.
 #[allow(clippy::too_many_arguments)]
 fn measure_broken_token(
     text: &str,
@@ -453,23 +868,16 @@ fn measure_broken_token(
     total_height: &mut f32,
     max_line_w: &mut f32,
 ) -> f32 {
-    if max_width <= 0.0 || text.chars().nth(1).is_none() {
-        return fonts
-            .resolve_cached(
-                &style.font_family,
-                style.font_size,
-                style.font_weight,
-                style.font_italic,
-            )
-            .measure_str_fast(text, style.letter_spacing, style.word_spacing);
-    }
-
     let cached = fonts.resolve_cached(
         &style.font_family,
         style.font_size,
         style.font_weight,
         style.font_italic,
     );
+    if max_width <= 0.0 || text.chars().nth(1).is_none() {
+        return cached.measure_str_fast(text, style.letter_spacing, style.word_spacing);
+    }
+
     let ls = if style.letter_spacing.abs() > 0.001 {
         style.letter_spacing
     } else {
@@ -482,25 +890,36 @@ fn measure_broken_token(
     };
 
     let mut cur_w = 0.0f32;
-    let mut has_char = false;
+    let mut has_cluster = false;
+    let mut iter = text.chars().peekable();
 
-    for ch in text.chars() {
+    while let Some(ch) = iter.next() {
         let (_, gw) = cached.char_glyph_and_width(ch);
-        let ch_w = gw + ls + if ch == ' ' { ws } else { 0.0 };
-        if has_char && (cur_w + ch_w).max(0.0) > max_width {
+        let mut cluster_w = gw + ls + if ch == ' ' { ws } else { 0.0 };
+        while let Some(&mc) = iter.peek() {
+            if is_combining_mark(mc) {
+                iter.next();
+                let (_, mw) = cached.char_glyph_and_width(mc);
+                cluster_w += mw;
+            } else {
+                break;
+            }
+        }
+        if has_cluster && (cur_w + cluster_w).max(0.0) > max_width {
             *max_line_w = (*max_line_w).max(cur_w.max(0.0) + pad_x);
             *total_height += line_h;
-            cur_w = ch_w;
+            cur_w = cluster_w;
         } else {
-            cur_w += ch_w;
-            has_char = true;
+            cur_w += cluster_w;
+            has_cluster = true;
         }
     }
 
     cur_w.max(0.0)
 }
 
-/// Single-pass O(L) splitting of an overly-long word token across character boundaries.
+/// Single-pass O(L) splitting of an overly-long word token across grapheme boundaries.
+/// Never splits combining marks away from their base character.
 fn break_long_compact_token(
     tok: CompactToken,
     text_buf: &str,
@@ -509,7 +928,8 @@ fn break_long_compact_token(
     fonts: &FontRegistry,
 ) -> Vec<CompactToken> {
     let text = tok.as_str(text_buf);
-    if tok.width <= max_width || max_width <= 0.0 || text.chars().nth(1).is_none() {
+    if tok.is_nowrap() || tok.width <= max_width || max_width <= 0.0 || text.chars().nth(1).is_none()
+    {
         return vec![tok];
     }
 
@@ -533,22 +953,33 @@ fn break_long_compact_token(
     let mut result = Vec::new();
     let mut piece_start = 0usize;
     let mut cur_w = 0.0f32;
-    let mut has_char = false;
+    let mut has_cluster = false;
+    let mut iter = text.char_indices().peekable();
 
-    for (byte_idx, ch) in text.char_indices() {
+    while let Some((byte_idx, ch)) = iter.next() {
         let (_, gw) = cached.char_glyph_and_width(ch);
-        let ch_w = gw + ls + if ch == ' ' { ws } else { 0.0 };
-        if has_char && (cur_w + ch_w).max(0.0) > max_width {
+        let mut cluster_w = gw + ls + if ch == ' ' { ws } else { 0.0 };
+        while let Some(&(_, mc)) = iter.peek() {
+            if is_combining_mark(mc) {
+                iter.next();
+                let (_, mw) = cached.char_glyph_and_width(mc);
+                cluster_w += mw;
+            } else {
+                break;
+            }
+        }
+        if has_cluster && (cur_w + cluster_w).max(0.0) > max_width {
             let mut piece = tok;
             piece.text_start = tok.text_start + piece_start as u32;
             piece.text_len = (byte_idx - piece_start) as u32;
             piece.width = cur_w.max(0.0);
+            piece.flags &= !TOK_SOFT_HYPHEN;
             result.push(piece);
             piece_start = byte_idx;
-            cur_w = ch_w;
+            cur_w = cluster_w;
         } else {
-            cur_w += ch_w;
-            has_char = true;
+            cur_w += cluster_w;
+            has_cluster = true;
         }
     }
 
@@ -608,10 +1039,11 @@ pub fn measure_prepared_inline(
     let mut cur_line_h: f32 = 0.0;
     let mut pending_space_lh: f32 = 0.0;
     let mut has_non_space = false;
+    let mut last_non_space_shy: Option<u32> = None;
     let mut prev_run_frag: Option<u32> = None;
 
-    for &tok in &prepared.tokens {
-        if tok.is_newline {
+    for (tok_i, &tok) in prepared.tokens.iter().enumerate() {
+        if tok.is_newline() {
             if has_non_space {
                 max_line_w = max_line_w.max(cur_trimmed_w + cur_pad_x);
                 total_h += cur_line_h;
@@ -624,11 +1056,12 @@ pub fn measure_prepared_inline(
             cur_line_h = 0.0;
             pending_space_lh = 0.0;
             has_non_space = false;
+            last_non_space_shy = None;
             prev_run_frag = None;
             continue;
         }
 
-        if tok.is_space {
+        if tok.is_space() {
             if !has_non_space {
                 continue;
             }
@@ -647,12 +1080,29 @@ pub fn measure_prepared_inline(
         }
 
         if let Some(max_w) = limit {
-            if cur_w + tok.width > max_w + 0.01 {
+            let need_shy_space = if tok.has_soft_hyphen() {
+                let next_w = prepared
+                    .tokens
+                    .get(tok_i + 1)
+                    .filter(|nt| !nt.is_newline() && !nt.is_space())
+                    .map_or(0.0, |nt| nt.width);
+                if next_w > 0.0 && cur_w + tok.width + next_w > max_w + 0.01 {
+                    hyphen_width_for_frag(&frags[tok.frag_idx as usize], fonts)
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+
+            if cur_w + tok.width + need_shy_space > max_w + 0.01 {
                 if has_non_space {
-                    max_line_w = max_line_w.max(cur_trimmed_w + cur_pad_x);
+                    let shy_extra = last_non_space_shy
+                        .map_or(0.0, |fi| hyphen_width_for_frag(&frags[fi as usize], fonts));
+                    max_line_w = max_line_w.max(cur_trimmed_w + shy_extra + cur_pad_x);
                     total_h += cur_line_h;
                 }
-                if tok.width > max_w + 0.01 {
+                if !tok.is_nowrap() && tok.width > max_w + 0.01 {
                     let frag = &frags[tok.frag_idx as usize];
                     let pad_x = if has_pad && frag.inline_bg.is_some() {
                         frag.inline_pad.left + frag.inline_pad.right
@@ -675,6 +1125,7 @@ pub fn measure_prepared_inline(
                     cur_line_h = tok.line_height;
                     pending_space_lh = 0.0;
                     has_non_space = true;
+                    last_non_space_shy = tok.has_soft_hyphen().then_some(tok.frag_idx);
                     prev_run_frag = Some(tok.frag_idx);
                     continue;
                 }
@@ -708,6 +1159,7 @@ pub fn measure_prepared_inline(
         cur_trimmed_w = cur_w;
         cur_line_h = cur_line_h.max(tok.line_height);
         has_non_space = true;
+        last_non_space_shy = tok.has_soft_hyphen().then_some(tok.frag_idx);
     }
 
     if has_non_space {
@@ -747,50 +1199,69 @@ pub fn layout_prepared_inline(
     let frags = &prepared.fragments;
     let text_buf = &prepared.text_buf;
 
-    let mut raw_lines: Vec<(Vec<CompactToken>, bool)> = Vec::new();
+    // `(tokens, is_last_or_hard, ends_with_visible_soft_hyphen)`
+    let mut raw_lines: Vec<(Vec<CompactToken>, bool, bool)> = Vec::new();
     let mut current: Vec<CompactToken> = Vec::new();
     let mut current_w: f32 = 0.0;
 
-    for &tok in &prepared.tokens {
-        if tok.is_newline {
-            while matches!(current.last(), Some(t) if t.is_space) {
+    for (tok_i, &tok) in prepared.tokens.iter().enumerate() {
+        if tok.is_newline() {
+            while matches!(current.last(), Some(t) if t.is_space()) {
                 current.pop();
             }
             if current.is_empty() {
                 current.push(tok);
             }
-            raw_lines.push((std::mem::take(&mut current), true));
+            raw_lines.push((std::mem::take(&mut current), true, false));
             current_w = 0.0;
             continue;
         }
 
-        if current.is_empty() && tok.is_space {
+        if current.is_empty() && tok.is_space() {
             continue;
         }
 
         if let Some(max_w) = limit {
-            if !tok.is_space && current_w + tok.width > max_w + 0.01 {
-                if !current.is_empty() {
-                    while matches!(current.last(), Some(t) if t.is_space) {
-                        current.pop();
+            if !tok.is_space() {
+                let need_shy_space = if tok.has_soft_hyphen() {
+                    let next_w = prepared
+                        .tokens
+                        .get(tok_i + 1)
+                        .filter(|nt| !nt.is_newline() && !nt.is_space())
+                        .map_or(0.0, |nt| nt.width);
+                    if next_w > 0.0 && current_w + tok.width + next_w > max_w + 0.01 {
+                        hyphen_width_for_frag(&frags[tok.frag_idx as usize], fonts)
+                    } else {
+                        0.0
                     }
-                    raw_lines.push((std::mem::take(&mut current), false));
-                    current_w = 0.0;
-                }
-                if tok.width > max_w + 0.01 {
-                    let frag = &frags[tok.frag_idx as usize];
-                    let pieces =
-                        break_long_compact_token(tok, text_buf, &frag.style, max_w, fonts);
-                    let pieces_len = pieces.len();
-                    for (idx, piece) in pieces.into_iter().enumerate() {
-                        current_w += piece.width;
-                        current.push(piece);
-                        if idx + 1 < pieces_len {
-                            raw_lines.push((std::mem::take(&mut current), false));
-                            current_w = 0.0;
+                } else {
+                    0.0
+                };
+
+                if current_w + tok.width + need_shy_space > max_w + 0.01 {
+                    if !current.is_empty() {
+                        while matches!(current.last(), Some(t) if t.is_space()) {
+                            current.pop();
                         }
+                        let show_shy = current.last().is_some_and(|t| t.has_soft_hyphen());
+                        raw_lines.push((std::mem::take(&mut current), false, show_shy));
+                        current_w = 0.0;
                     }
-                    continue;
+                    if !tok.is_nowrap() && tok.width > max_w + 0.01 {
+                        let frag = &frags[tok.frag_idx as usize];
+                        let pieces =
+                            break_long_compact_token(tok, text_buf, &frag.style, max_w, fonts);
+                        let pieces_len = pieces.len();
+                        for (idx, piece) in pieces.into_iter().enumerate() {
+                            current_w += piece.width;
+                            current.push(piece);
+                            if idx + 1 < pieces_len {
+                                raw_lines.push((std::mem::take(&mut current), false, false));
+                                current_w = 0.0;
+                            }
+                        }
+                        continue;
+                    }
                 }
             }
         }
@@ -799,11 +1270,11 @@ pub fn layout_prepared_inline(
         current.push(tok);
     }
 
-    while matches!(current.last(), Some(t) if t.is_space) {
+    while matches!(current.last(), Some(t) if t.is_space()) {
         current.pop();
     }
     if !current.is_empty() {
-        raw_lines.push((current, true));
+        raw_lines.push((current, true, false));
     }
 
     // Position runs inside each line and merge adjacent identical-style runs (including spaces!).
@@ -816,7 +1287,7 @@ pub fn layout_prepared_inline(
     let mut y: f32 = 0.0;
     let mut max_line_w: f32 = 0.0;
 
-    for (line_tokens, is_last_or_hard) in raw_lines {
+    for (line_tokens, is_last_or_hard, show_shy) in raw_lines {
         let mut line_h: f32 = 0.0;
         let mut max_asc: f32 = 0.0;
         let mut max_desc: f32 = 0.0;
@@ -828,10 +1299,19 @@ pub fn layout_prepared_inline(
             max_asc = max_asc.max(t.ascent);
             max_desc = max_desc.max(t.descent);
             total_w += t.width;
-            if t.is_space {
+            if t.is_space() {
                 space_count += 1;
             }
         }
+        let shy_hyphen_w = if show_shy {
+            line_tokens
+                .last()
+                .map_or(0.0, |t| hyphen_width_for_frag(&frags[t.frag_idx as usize], fonts))
+        } else {
+            0.0
+        };
+        total_w += shy_hyphen_w;
+
         let text_box_h = max_asc + max_desc;
         let leading = (line_h - text_box_h).max(0.0);
         let baseline = leading * 0.5 + max_asc;
@@ -859,12 +1339,12 @@ pub fn layout_prepared_inline(
         let mut x = start_x;
 
         for t in line_tokens {
-            if t.is_newline {
+            if t.is_newline() {
                 continue;
             }
             let frag = &frags[t.frag_idx as usize];
             let tok_str = t.as_str(text_buf);
-            let run_w = t.width + if t.is_space { extra_space } else { 0.0 };
+            let run_w = t.width + if t.is_space() { extra_space } else { 0.0 };
             let can_merge = if let Some(prev) = runs.last() {
                 extra_space == 0.0
                     && prev.inline_bg == frag.inline_bg
@@ -873,6 +1353,7 @@ pub fn layout_prepared_inline(
                     && prev.href == frag.href
                     && prev.anchor_id == frag.anchor_id
                     && prev.struct_node_id == frag.struct_node_id
+                    && prev.bidi_group == frag.bidi_group
                     && styles_mergeable(&prev.style, &frag.style)
             } else {
                 false
@@ -884,7 +1365,7 @@ pub fn layout_prepared_inline(
                 prev.width += run_w;
                 x += run_w;
             } else {
-                let pad_x = if !t.is_space && frag.inline_bg.is_some() {
+                let pad_x = if !t.is_space() && frag.inline_bg.is_some() {
                     frag.inline_pad.left + frag.inline_pad.right
                 } else {
                     0.0
@@ -907,10 +1388,25 @@ pub fn layout_prepared_inline(
                     inline_bg: frag.inline_bg,
                     inline_pad: frag.inline_pad,
                     inline_radius: frag.inline_radius,
+                    font_slot: None,
+                    bidi_group: frag.bidi_group,
                     shaped: None,
                 });
                 x += run_w + pad_x;
             }
+        }
+
+        if show_shy {
+            if let Some(last_run) = runs.last_mut() {
+                last_run.text.push('-');
+                last_run.width += shy_hyphen_w;
+                x += shy_hyphen_w;
+            }
+        }
+
+        // Split mixed-script / `unicode-range` runs across fallback fonts when needed.
+        if prepared.has_fallback_fonts && !runs.is_empty() {
+            itemize_line_runs(&mut runs, fonts, extra_space);
         }
 
         let effective_w = if line_needs_complex && !runs.is_empty() {
@@ -924,6 +1420,15 @@ pub fn layout_prepared_inline(
                 extra_space,
                 fonts,
             )
+        } else if prepared.has_fallback_fonts && !runs.is_empty() {
+            let sum_w: f32 = runs.iter().map(|r| r.width).sum();
+            let (sx, _) = compute_start_x(sum_w);
+            let mut rx = sx;
+            for r in &mut runs {
+                r.x = rx;
+                rx += r.width;
+            }
+            sum_w
         } else {
             (x - start_x).max(total_w)
         };
@@ -946,8 +1451,114 @@ pub fn layout_prepared_inline(
     }
 }
 
-/// Applies line-level UAX #9 BiDi visual reordering and HarfBuzz shaping to `runs`,
-/// updating each run's `shaped`, `width`, and `x` coordinates.
+/// Splits runs in a line whenever characters require different fonts along the CSS fallback chain
+/// (e.g., Google Fonts `unicode-range` subsets, mixed Latin + Hebrew/CJK in one `<p>`).
+#[inline(never)]
+fn itemize_line_runs(runs: &mut Vec<LaidOutRun>, fonts: &FontRegistry, justify_extra_space: f32) {
+    let old = std::mem::take(runs);
+    runs.reserve(old.len());
+    for mut run in old {
+        if run.text.is_empty() {
+            runs.push(run);
+            continue;
+        }
+        match fonts.itemize_text(
+            &run.text,
+            &run.style.font_family,
+            run.style.font_size,
+            run.style.font_weight,
+            run.style.font_italic,
+        ) {
+            TextFontRuns::Single(slot) => {
+                run.font_slot = Some(slot);
+                runs.push(run);
+            }
+            TextFontRuns::Multiple(subruns) => {
+                let count = subruns.len();
+                for (i, (a, b, slot)) in subruns.into_iter().enumerate() {
+                    let cached = fonts.resolve_cached_slot(slot, run.style.font_size);
+                    let mut sub = run.clone();
+                    sub.text = run.text[a..b].to_string();
+                    sub.font_slot = Some(slot);
+                    sub.shaped = None;
+                    if i > 0 {
+                        sub.inline_pad.left = 0.0;
+                    }
+                    if i + 1 < count {
+                        sub.inline_pad.right = 0.0;
+                    }
+                    let pad_x = if sub.inline_bg.is_some() {
+                        sub.inline_pad.left + sub.inline_pad.right
+                    } else {
+                        0.0
+                    };
+                    let extra = if justify_extra_space > 0.0 && sub.text == " " {
+                        justify_extra_space
+                    } else {
+                        0.0
+                    };
+                    sub.width = cached.measure_str_fast(
+                        &sub.text,
+                        sub.style.letter_spacing,
+                        sub.style.word_spacing,
+                    ) + pad_x
+                        + extra;
+                    runs.push(sub);
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn resolve_run_cached(run: &LaidOutRun, fonts: &FontRegistry) -> std::rc::Rc<CachedFont> {
+    if let Some(slot) = run.font_slot {
+        fonts.resolve_cached_slot(slot, run.style.font_size)
+    } else {
+        fonts.resolve_cached(
+            &run.style.font_family,
+            run.style.font_size,
+            run.style.font_weight,
+            run.style.font_italic,
+        )
+    }
+}
+
+#[inline]
+fn isolate_prefix_for_run(run: &LaidOutRun, block_direction: Direction) -> Option<char> {
+    if run.style.unicode_bidi == UnicodeBidi::Plaintext {
+        return Some('\u{2068}'); // FSI
+    }
+    if run.style.unicode_bidi == UnicodeBidi::Isolate {
+        if run.style.direction != block_direction {
+            return Some(if run.style.direction == Direction::Rtl {
+                '\u{2067}' // RLI
+            } else {
+                '\u{2066}' // LRI
+            });
+        }
+        return Some('\u{2068}'); // FSI for `<bdi>` with inherited direction
+    }
+    if run.style.direction != block_direction
+        && !matches!(
+            run.style.unicode_bidi,
+            UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride
+        )
+    {
+        return Some(if run.style.direction == Direction::Rtl {
+            '\u{2067}' // RLI
+        } else {
+            '\u{2066}' // LRI
+        });
+    }
+    if run.bidi_group != 0 {
+        return Some('\u{2068}');
+    }
+    None
+}
+
+/// Applies line-level UAX #9 BiDi visual reordering (with `<bdi>` / inline `dir` isolation)
+/// and HarfBuzz shaping to `runs`, updating each run's `shaped`, `width`, and `x` coordinates.
 #[allow(clippy::too_many_arguments)]
 fn shape_and_reorder_line_runs(
     runs: &mut Vec<LaidOutRun>,
@@ -976,14 +1587,15 @@ fn shape_and_reorder_line_runs(
         } else {
             run.style.direction
         };
-        if needs_complex_shaping(&run.text, eff_dir, eff_bidi) {
-            let cached = fonts.resolve_cached(
-                &run.style.font_family,
-                run.style.font_size,
-                run.style.font_weight,
-                run.style.font_italic,
-            );
-            if let Some(shaped) = shape_run(
+        let has_ot = run.style.has_opentype_features();
+        if has_ot || needs_complex_shaping(&run.text, eff_dir, eff_bidi) {
+            let cached = resolve_run_cached(run, fonts);
+            let features = if has_ot {
+                build_hb_features(&run.style)
+            } else {
+                Vec::new()
+            };
+            if let Some(shaped) = shape_run_with_options(
                 &cached.raw_bytes,
                 cached.size_px,
                 &run.text,
@@ -991,6 +1603,10 @@ fn shape_and_reorder_line_runs(
                 eff_bidi,
                 run.style.letter_spacing,
                 run.style.word_spacing,
+                ShapeOptions {
+                    variation_wght: cached.variation_wght,
+                    features: &features,
+                },
             ) {
                 let pad_x = if run.inline_bg.is_some() {
                     run.inline_pad.left + run.inline_pad.right
@@ -1020,15 +1636,50 @@ fn shape_and_reorder_line_runs(
         return total_w;
     }
 
-    // Multi-run line: compute line-level UAX #9 BiDi levels, split runs at level boundaries,
-    // reorder via Rule L2, shape each directional run with HarfBuzz, and lay out X positions.
+    // Multi-run line: build UAX #9 line text with LRI/RLI/FSI..PDI isolate controls for
+    // `<bdi>` and inline `dir` spans so direction never leaks into adjacent numbers/punctuation.
     let total_bytes: usize = runs.iter().map(|r| r.text.len()).sum();
-    let mut line_text = String::with_capacity(total_bytes);
+    let mut line_text = String::with_capacity(total_bytes + runs.len() * 6);
     let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(runs.len());
+
+    let mut active_iso_group: Option<u32> = None;
     for r in runs.iter() {
+        let iso_prefix = isolate_prefix_for_run(r, block_direction);
+        let r_group = if r.bidi_group != 0 {
+            Some(r.bidi_group)
+        } else {
+            None
+        };
+
+        // Close previous isolate group if leaving it.
+        if active_iso_group.is_some() && active_iso_group != r_group {
+            line_text.push('\u{2069}'); // PDI
+            active_iso_group = None;
+        }
+
+        let mut close_immediately = false;
+        if active_iso_group.is_none() {
+            if let Some(prefix) = iso_prefix {
+                line_text.push(prefix);
+                if let Some(gid) = r_group {
+                    active_iso_group = Some(gid);
+                } else {
+                    close_immediately = true;
+                }
+            }
+        }
+
         let s = line_text.len();
         line_text.push_str(&r.text);
-        ranges.push((s, line_text.len()));
+        let e = line_text.len();
+        ranges.push((s, e));
+
+        if close_immediately {
+            line_text.push('\u{2069}'); // PDI
+        }
+    }
+    if active_iso_group.is_some() {
+        line_text.push('\u{2069}'); // PDI
     }
 
     let levels = compute_line_bidi_levels(&line_text, block_direction, block_unicode_bidi);
@@ -1091,9 +1742,7 @@ fn shape_and_reorder_line_runs(
     let mut total_w = 0.0f32;
     for (run, lvl) in &mut leveled {
         let is_rtl = (*lvl & 1) == 1;
-        let pad_x = if run.inline_bg.is_some() && run.text.trim().len() == run.text.len() {
-            run.inline_pad.left + run.inline_pad.right
-        } else if run.inline_bg.is_some() && !run.text.trim().is_empty() {
+        let pad_x = if run.inline_bg.is_some() && !run.text.trim().is_empty() {
             run.inline_pad.left + run.inline_pad.right
         } else {
             0.0
@@ -1103,20 +1752,25 @@ fn shape_and_reorder_line_runs(
         } else {
             block_unicode_bidi
         };
-        if is_rtl || needs_complex_shaping(&run.text, run.style.direction, eff_bidi) {
-            let cached = fonts.resolve_cached(
-                &run.style.font_family,
-                run.style.font_size,
-                run.style.font_weight,
-                run.style.font_italic,
-            );
-            if let Some(shaped) = shape_text_harfbuzz(
+        let has_ot = run.style.has_opentype_features();
+        if is_rtl || has_ot || needs_complex_shaping(&run.text, run.style.direction, eff_bidi) {
+            let cached = resolve_run_cached(run, fonts);
+            let features = if has_ot {
+                build_hb_features(&run.style)
+            } else {
+                Vec::new()
+            };
+            if let Some(shaped) = shape_text_harfbuzz_with_options(
                 &cached.raw_bytes,
                 cached.size_px,
                 &run.text,
                 is_rtl,
                 run.style.letter_spacing,
                 run.style.word_spacing,
+                ShapeOptions {
+                    variation_wght: cached.variation_wght,
+                    features: &features,
+                },
             ) {
                 let extra = if justify_extra_space > 0.0 && run.text == " " {
                     justify_extra_space
@@ -1128,12 +1782,7 @@ fn shape_and_reorder_line_runs(
             }
         } else if run.shaped.is_none() {
             // Re-measure split non-complex sub-run if it was split from a larger run.
-            let cached = fonts.resolve_cached(
-                &run.style.font_family,
-                run.style.font_size,
-                run.style.font_weight,
-                run.style.font_italic,
-            );
+            let cached = resolve_run_cached(run, fonts);
             let extra = if justify_extra_space > 0.0 && run.text == " " {
                 justify_extra_space
             } else {
@@ -1207,4 +1856,142 @@ pub fn layout_inline(
         block_white_space,
         fonts,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_frag(text: &str, style: ComputedStyle) -> InlineFragment {
+        InlineFragment {
+            text: text.to_string(),
+            style: Arc::new(style),
+            href: None,
+            anchor_id: None,
+            is_hard_break: false,
+            struct_node_id: None,
+            inline_bg: None,
+            inline_pad: EdgeSizes::default(),
+            inline_radius: 0.0,
+            bidi_group: 0,
+        }
+    }
+
+    #[test]
+    fn cjk_kinsoku_wrapping_and_keep_all() {
+        let fonts = FontRegistry::new();
+        let mut style = ComputedStyle::default();
+        style.font_size = 16.0;
+
+        // Japanese sentence with kinsoku non-starters (`。`, `、`, `」`) and non-ender (`「`).
+        let jp = "日本語の「テスト」文章です。長いテキストも折り返されます、はい。";
+        let layout = layout_inline(
+            &[make_frag(jp, style.clone())],
+            Some(90.0),
+            TextAlign::Left,
+            WhiteSpace::Normal,
+            &fonts,
+        );
+        assert!(
+            layout.lines.len() >= 3,
+            "Expected CJK paragraph to wrap into multiple lines, got {}",
+            layout.lines.len()
+        );
+        for line in &layout.lines {
+            let line_text: String = line.runs.iter().map(|r| r.text.as_str()).collect();
+            if let Some(first) = line_text.chars().next() {
+                assert!(
+                    !is_kinsoku_no_start(first),
+                    "Kinsoku non-starter '{}' must not start line '{}'",
+                    first,
+                    line_text
+                );
+            }
+            if let Some(last) = line_text.chars().last() {
+                assert!(
+                    !is_kinsoku_no_end(last),
+                    "Kinsoku non-ender '{}' must not end line '{}'",
+                    last,
+                    line_text
+                );
+            }
+        }
+
+        // `word-break: keep-all` keeps a CJK token intact (no mid-word token splits).
+        let mut keep_style = style;
+        keep_style.word_break = WordBreak::KeepAll;
+        let prep_keep = prepare_inline(vec![make_frag("日本語テスト", keep_style)], &fonts);
+        assert_eq!(prep_keep.tokens.len(), 1);
+    }
+
+    #[test]
+    fn soft_hyphen_invisible_when_unbroken_and_renders_hyphen_when_broken() {
+        let fonts = FontRegistry::new();
+        let mut style = ComputedStyle::default();
+        style.font_size = 16.0;
+        let word = "super\u{00AD}califragilistic";
+
+        // Wide box: fits on one line, soft hyphen is completely invisible.
+        let wide = layout_inline(
+            &[make_frag(word, style.clone())],
+            Some(400.0),
+            TextAlign::Left,
+            WhiteSpace::Normal,
+            &fonts,
+        );
+        assert_eq!(wide.lines.len(), 1);
+        let wide_text: String = wide.lines[0].runs.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(wide_text, "supercalifragilistic");
+
+        // Narrow box: breaks at `&shy;` and emits trailing `-` on line 1.
+        let narrow = layout_inline(
+            &[make_frag(word, style)],
+            Some(95.0),
+            TextAlign::Left,
+            WhiteSpace::Normal,
+            &fonts,
+        );
+        assert!(narrow.lines.len() >= 2);
+        let first_line: String = narrow.lines[0]
+            .runs
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect();
+        assert_eq!(first_line, "super-");
+        let second_line: String = narrow.lines[1]
+            .runs
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect();
+        assert!(second_line.starts_with("califragilistic") || second_line.starts_with("cali"));
+    }
+
+    #[test]
+    fn bdi_isolation_prevents_rtl_leaking_into_adjacent_numbers() {
+        let fonts = FontRegistry::new();
+        let base_style = ComputedStyle::default();
+        let mut bdi_style = ComputedStyle::default();
+        bdi_style.unicode_bidi = UnicodeBidi::Isolate;
+
+        let mut f_bdi = make_frag("שלום", bdi_style);
+        f_bdi.bidi_group = 1;
+        let frags = vec![
+            make_frag("User ", base_style.clone()),
+            f_bdi,
+            make_frag(": 3 points", base_style),
+        ];
+        let layout = layout_inline(
+            &frags,
+            Some(400.0),
+            TextAlign::Left,
+            WhiteSpace::Normal,
+            &fonts,
+        );
+        assert_eq!(layout.lines.len(), 1);
+        let runs = &layout.lines[0].runs;
+        let texts: Vec<&str> = runs.iter().map(|r| r.text.as_str()).collect();
+        // With FSI..PDI isolation, `: 3 points` stays LTR AFTER `שלום`, not dragged before it!
+        assert_eq!(texts, vec!["User ", "שלום", ": 3 points"]);
+        assert!(runs[0].x < runs[1].x && runs[1].x < runs[2].x);
+    }
 }

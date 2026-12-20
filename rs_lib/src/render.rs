@@ -82,7 +82,14 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
     let mut fonts = FontRegistry::new();
     for ff in &styled.font_faces {
         if let Some(b64) = &ff.data_base64 {
-            fonts.register_base64(&ff.family, ff.weight, ff.italic, b64);
+            fonts.register_base64_full(
+                &ff.family,
+                ff.weight,
+                ff.weight_max,
+                ff.italic,
+                ff.unicode_ranges.clone(),
+                b64,
+            );
         }
     }
     fonts.register_payloads(&req.custom_fonts);
@@ -859,9 +866,14 @@ fn paint_box(
                 let mut mp = Paint::default();
                 mp.set_anti_alias(true);
                 mp.set_color(b.style.color);
+                let marker_x = if b.style.direction == crate::css::Direction::Rtl {
+                    b.x + b.width + 6.0
+                } else {
+                    b.x - mw - 6.0
+                };
                 canvas.draw_str(
                     marker,
-                    Point::new(b.x - mw - 6.0, marker_y),
+                    Point::new(marker_x, marker_y),
                     &cached.font,
                     &mp,
                 );
@@ -1084,12 +1096,16 @@ fn paint_inline_run(
         }
     }
 
-    let cached = ctx.fonts.resolve_cached(
-        &run.style.font_family,
-        run.style.font_size,
-        run.style.font_weight,
-        run.style.font_italic,
-    );
+    let cached = if let Some(slot) = run.font_slot {
+        ctx.fonts.resolve_cached_slot(slot, run.style.font_size)
+    } else {
+        ctx.fonts.resolve_cached(
+            &run.style.font_family,
+            run.style.font_size,
+            run.style.font_weight,
+            run.style.font_italic,
+        )
+    };
 
     let mut text_paint = Paint::default();
     text_paint.set_anti_alias(true);
@@ -1105,25 +1121,83 @@ fn paint_inline_run(
     if let Some(shaped) = &run.shaped {
         if !shaped.glyphs.is_empty() {
             let mut builder = TextBlobBuilder::new();
-            let (glyphs, positions) =
-                builder.alloc_run_pos(&cached.font, shaped.glyphs.len(), None);
-            for (i, g) in shaped.glyphs.iter().enumerate() {
-                glyphs[i] = g.glyph_id;
-                positions[i] = Point::new(g.x_pos, g.y_pos);
+            let mut wrote_any = false;
+            for seg in &shaped.segments {
+                let gs = seg.glyph_start as usize;
+                let ge = seg.glyph_end as usize;
+                let ts = seg.text_start as usize;
+                let te = seg.text_end as usize;
+                if gs < ge
+                    && ge <= shaped.glyphs.len()
+                    && ts < te
+                    && te <= run.text.len()
+                    && run.text.is_char_boundary(ts)
+                    && run.text.is_char_boundary(te)
+                {
+                    let seg_glyphs = &shaped.glyphs[gs..ge];
+                    let seg_bytes = &run.text.as_bytes()[ts..te];
+                    let max_c = seg_bytes.len().saturating_sub(1) as u32;
+                    let (glyphs, positions, utf8_buf, clusters) = builder.alloc_run_text_pos(
+                        &cached.font,
+                        seg_glyphs.len(),
+                        seg_bytes.len(),
+                        None,
+                    );
+                    utf8_buf.copy_from_slice(seg_bytes);
+                    let mut prev_c = if seg.is_rtl { max_c } else { 0 };
+                    for (i, g) in seg_glyphs.iter().enumerate() {
+                        glyphs[i] = g.glyph_id;
+                        positions[i] = Point::new(g.x_pos, g.y_pos);
+                        let raw_c = g.cluster.saturating_sub(seg.text_start).min(max_c);
+                        let clamped_c = if seg.is_rtl {
+                            raw_c.min(prev_c)
+                        } else {
+                            raw_c.max(prev_c)
+                        };
+                        clusters[i] = clamped_c;
+                        prev_c = clamped_c;
+                    }
+                    wrote_any = true;
+                }
+            }
+            if !wrote_any {
+                let text_bytes = run.text.as_bytes();
+                let max_c = text_bytes.len().saturating_sub(1) as u32;
+                let (glyphs, positions, utf8_buf, clusters) = builder.alloc_run_text_pos(
+                    &cached.font,
+                    shaped.glyphs.len(),
+                    text_bytes.len(),
+                    None,
+                );
+                utf8_buf.copy_from_slice(text_bytes);
+                for (i, g) in shaped.glyphs.iter().enumerate() {
+                    glyphs[i] = g.glyph_id;
+                    positions[i] = Point::new(g.x_pos, g.y_pos);
+                    clusters[i] = g.cluster.min(max_c);
+                }
             }
             if let Some(blob) = builder.make() {
                 canvas.draw_text_blob(&blob, Point::new(draw_x, draw_y), &text_paint);
             }
         }
     } else if run.style.letter_spacing.abs() > 0.001 || run.style.word_spacing.abs() > 0.001 {
+        let text_bytes = run.text.as_bytes();
         let char_count = run.text.chars().count();
         let mut builder = TextBlobBuilder::new();
-        let (glyphs, xs) = builder.alloc_run_pos_h(&cached.font, char_count, draw_y, None);
+        let (glyphs, xs, utf8_buf, clusters) = builder.alloc_run_text_pos_h(
+            &cached.font,
+            char_count,
+            draw_y,
+            text_bytes.len(),
+            None,
+        );
+        utf8_buf.copy_from_slice(text_bytes);
         let mut cx = draw_x;
-        for (i, ch) in run.text.chars().enumerate() {
+        for (i, (byte_idx, ch)) in run.text.char_indices().enumerate() {
             let (gid, adv) = cached.char_glyph_and_width(ch);
             glyphs[i] = gid;
             xs[i] = cx;
+            clusters[i] = byte_idx as u32;
             cx += adv + run.style.letter_spacing;
             if ch == ' ' {
                 cx += run.style.word_spacing;

@@ -34,13 +34,22 @@ export interface CollectedAssets {
 interface FontFaceSpec {
   family: string;
   weight: number;
+  weightMax: number;
   italic: boolean;
+  unicodeRanges?: [number, number][];
   resolvedUrl: string;
 }
 
 const LINK_TAG_RE = /<link\b[^>]*>/gi;
 const IMG_TAG_RE = /<img\b[^>]*>/gi;
 const STYLE_TAG_RE = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+const SCRIPT_OR_STYLE_RE =
+  /<(script|style)\b[^>]*>[\s\S]*?<\/\1>|<!--[\s\S]*?-->/gi;
+const HTML_TAG_RE = /<[^>]+>/g;
+const CSS_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
+const CSS_CONTENT_STR_RE = /\bcontent\s*:\s*([^;{}]+)/gi;
+const CSS_QUOTED_STR_RE = /"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'/g;
+const NUMERIC_ENTITY_RE = /&#(?:x([0-9a-fA-F]+)|([0-9]+));/g;
 const ATTR_RE =
   /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 const FONT_FACE_RE = /@font-face\s*\{([^}]*)\}/gi;
@@ -292,22 +301,164 @@ async function runWithConcurrency<T, R>(
   return results;
 }
 
-function parseFontWeight(raw: string | undefined): number {
-  if (!raw) {
-    return 400;
-  }
-  const firstToken = raw.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
-  if (firstToken === "bold") {
+function parseSingleFontWeight(token: string): number | null {
+  const lower = token.toLowerCase();
+  if (lower === "bold") {
     return 700;
   }
-  if (firstToken === "normal") {
+  if (lower === "normal") {
     return 400;
   }
-  const parsed = Number.parseInt(firstToken, 10);
+  const parsed = Number.parseInt(lower, 10);
   if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 1000) {
     return parsed;
   }
-  return 400;
+  return null;
+}
+
+function parseFontWeightRange(raw: string | undefined): [number, number] {
+  if (!raw) {
+    return [400, 400];
+  }
+  const tokens = raw.trim().split(/\s+/).filter((t) => t.length > 0);
+  if (tokens.length === 0) {
+    return [400, 400];
+  }
+  const first = parseSingleFontWeight(tokens[0]);
+  if (first === null) {
+    return [400, 400];
+  }
+  if (tokens.length >= 2) {
+    const second = parseSingleFontWeight(tokens[1]);
+    if (second !== null) {
+      return first <= second ? [first, second] : [second, first];
+    }
+  }
+  return [first, first];
+}
+
+function stripCssComments(css: string): string {
+  return css.includes("/*") ? css.replace(CSS_COMMENT_RE, "") : css;
+}
+
+function parseUnicodeRanges(
+  raw: string | null,
+): [number, number][] | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  const ranges: [number, number][] = [];
+  for (const part of raw.split(",")) {
+    const tok = part.trim();
+    if (!/^u\+/i.test(tok)) {
+      continue;
+    }
+    const body = tok.slice(2).trim();
+    if (body.includes("?")) {
+      if (!/^[0-9a-fA-F?]{1,6}$/.test(body)) {
+        continue;
+      }
+      const start = Number.parseInt(body.replace(/\?/g, "0"), 16);
+      const end = Number.parseInt(body.replace(/\?/g, "F"), 16);
+      if (
+        Number.isFinite(start) && Number.isFinite(end) &&
+        start >= 0 && start <= end && end <= 0x10ffff
+      ) {
+        ranges.push([start, end]);
+      }
+    } else if (body.includes("-")) {
+      const dashIdx = body.indexOf("-");
+      const a = body.slice(0, dashIdx).trim();
+      const b = body.slice(dashIdx + 1).trim();
+      if (!/^[0-9a-fA-F]{1,6}$/.test(a) || !/^[0-9a-fA-F]{1,6}$/.test(b)) {
+        continue;
+      }
+      const start = Number.parseInt(a, 16);
+      const end = Number.parseInt(b, 16);
+      if (
+        Number.isFinite(start) && Number.isFinite(end) &&
+        start >= 0 && start <= end && end <= 0x10ffff
+      ) {
+        ranges.push([start, end]);
+      }
+    } else if (/^[0-9a-fA-F]{1,6}$/.test(body)) {
+      const cp = Number.parseInt(body, 16);
+      if (Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff) {
+        ranges.push([cp, cp]);
+      }
+    }
+  }
+  return ranges.length > 0 ? ranges : undefined;
+}
+
+function collectUsedCodepoints(
+  html: string,
+  cssBlocks: readonly string[],
+): Set<number> {
+  const used = new Set<number>();
+  const stripped = html
+    .replace(SCRIPT_OR_STYLE_RE, " ")
+    .replace(HTML_TAG_RE, " ");
+  const decoded = decodeHtmlEntities(stripped).replace(
+    NUMERIC_ENTITY_RE,
+    (_m, hex: string | undefined, dec: string | undefined) => {
+      const cp = hex !== undefined
+        ? Number.parseInt(hex, 16)
+        : Number.parseInt(dec ?? "", 10);
+      if (Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff) {
+        try {
+          return String.fromCodePoint(cp);
+        } catch {
+          return "";
+        }
+      }
+      return "";
+    },
+  );
+  for (const ch of decoded) {
+    const cp = ch.codePointAt(0);
+    if (cp !== undefined && cp > 0x1f) {
+      used.add(cp);
+    }
+  }
+  // Also include string literals from CSS `content:` declarations (pseudo-elements).
+  for (const css of cssBlocks) {
+    const clean = stripCssComments(css);
+    CSS_CONTENT_STR_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = CSS_CONTENT_STR_RE.exec(clean)) !== null) {
+      const val = m[1];
+      CSS_QUOTED_STR_RE.lastIndex = 0;
+      let qm: RegExpExecArray | null;
+      while ((qm = CSS_QUOTED_STR_RE.exec(val)) !== null) {
+        const s = qm[1] ?? qm[2] ?? "";
+        for (const ch of s) {
+          const cp = ch.codePointAt(0);
+          if (cp !== undefined && cp > 0x1f) {
+            used.add(cp);
+          }
+        }
+      }
+    }
+  }
+  return used;
+}
+
+function unicodeRangesOverlap(
+  ranges: readonly [number, number][],
+  used: ReadonlySet<number>,
+): boolean {
+  if (used.size === 0) {
+    return true;
+  }
+  for (const cp of used) {
+    for (let i = 0; i < ranges.length; i++) {
+      if (cp >= ranges[i][0] && cp <= ranges[i][1]) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function extractCssDeclaration(block: string, propName: string): string | null {
@@ -362,11 +513,12 @@ function extractFontFaceSpecs(
   confinementBaseUrl: string,
   security?: AssetSecurityOptions,
 ): FontFaceSpec[] {
+  const cleanCss = stripCssComments(css);
   const specs: FontFaceSpec[] = [];
   FONT_FACE_RE.lastIndex = 0;
   let blockMatch: RegExpExecArray | null;
 
-  while ((blockMatch = FONT_FACE_RE.exec(css)) !== null) {
+  while ((blockMatch = FONT_FACE_RE.exec(cleanCss)) !== null) {
     const body = blockMatch[1];
     const familyRaw = extractCssDeclaration(body, "font-family");
     const srcRaw = extractCssDeclaration(body, "src");
@@ -382,20 +534,20 @@ function extractFontFaceSpecs(
     const weightRaw = extractCssDeclaration(body, "font-weight") ?? undefined;
     const styleRaw = extractCssDeclaration(body, "font-style")?.toLowerCase() ??
       "";
-    const weight = parseFontWeight(weightRaw);
+    const [weight, weightMax] = parseFontWeightRange(weightRaw);
     const italic = styleRaw.includes("italic") || styleRaw.includes("oblique");
+    const unicodeRanges = parseUnicodeRanges(
+      extractCssDeclaration(body, "unicode-range"),
+    );
 
     const candidateUrls: string[] = [];
-    let inlineDataBase64: string | null = null;
     CSS_URL_RE.lastIndex = 0;
     let urlMatch: RegExpExecArray | null;
     while ((urlMatch = CSS_URL_RE.exec(srcRaw)) !== null) {
       const rawUrl = (urlMatch[1] ?? urlMatch[2] ?? urlMatch[3] ?? "").trim();
-      if (/^data:[^,]*;base64,/i.test(rawUrl)) {
-        const commaIdx = rawUrl.indexOf(",");
-        if (commaIdx !== -1 && inlineDataBase64 === null) {
-          inlineDataBase64 = rawUrl.slice(commaIdx + 1).trim();
-        }
+      // Inline `data:` font URLs inside `<style>` / `extraCss` are decoded
+      // natively by the Rust engine — skip them here to avoid double-decoding.
+      if (/^data:/i.test(rawUrl)) {
         continue;
       }
       const resolved = resolveAssetUrl(
@@ -409,21 +561,21 @@ function extractFontFaceSpecs(
       }
     }
 
-    if (candidateUrls.length === 0 && inlineDataBase64 === null) {
+    if (candidateUrls.length === 0) {
       continue;
     }
 
-    // Prefer TTF/OTF/WOFF2/WOFF (all natively supported in Rust/Skia via wuff).
-    const preferred = candidateUrls.length > 0
-      ? (candidateUrls.find((u) =>
-        /\.(ttf|otf|woff2|woff)(?:[?#]|$)/i.test(u)
-      ) ?? candidateUrls[0])
-      : `data:inline;base64,${inlineDataBase64}`;
+    // Prefer WOFF2/TTF/OTF/WOFF (all natively supported in Rust/Skia via wuff).
+    const preferred = candidateUrls.find((u) =>
+      /\.(woff2|ttf|otf|woff)(?:[?#]|$)/i.test(u)
+    ) ?? candidateUrls[0];
 
     specs.push({
       family,
       weight,
+      weightMax,
       italic,
+      ...(unicodeRanges !== undefined ? { unicodeRanges } : {}),
       resolvedUrl: preferred,
     });
   }
@@ -604,9 +756,10 @@ export async function collectRemoteAssets(
   // 4. Discover and fetch external @font-face fonts if waitForFonts is enabled.
   const customFonts: NormalizedCustomFont[] = [];
   if (waitForFonts !== false) {
+    const inlineCssBlocks = extractInlineStyleBlocks(html);
     const fontSpecs: FontFaceSpec[] = [];
 
-    for (const inlineCss of extractInlineStyleBlocks(html)) {
+    for (const inlineCss of inlineCssBlocks) {
       fontSpecs.push(
         ...extractFontFaceSpecs(inlineCss, baseUrl, baseUrl, security),
       );
@@ -621,16 +774,32 @@ export async function collectRemoteAssets(
     }
 
     if (fontSpecs.length > 0) {
+      // Only compute document codepoints when at least one remote @font-face
+      // specifies `unicode-range` so non-subsetted documents pay zero scan cost.
+      const hasRangeSubsets = fontSpecs.some((s) =>
+        s.unicodeRanges !== undefined && s.unicodeRanges.length > 0
+      );
+      const usedCodepoints = hasRangeSubsets
+        ? collectUsedCodepoints(html, [
+          ...inlineCssBlocks,
+          ...extraCss,
+          ...fetchedStylesheets.map((s) => s.css),
+        ])
+        : null;
+
+      const activeSpecs = usedCodepoints === null
+        ? fontSpecs
+        : fontSpecs.filter((spec) =>
+          !spec.unicodeRanges ||
+          spec.unicodeRanges.length === 0 ||
+          unicodeRangesOverlap(spec.unicodeRanges, usedCodepoints)
+        );
+
       const fontBytesByUrl = new Map<string, string>();
       const seenRemoteFonts = new Set<string>();
       const remoteFontUrls: string[] = [];
-      for (const spec of fontSpecs) {
-        if (spec.resolvedUrl.startsWith("data:inline;base64,")) {
-          fontBytesByUrl.set(
-            spec.resolvedUrl,
-            spec.resolvedUrl.slice("data:inline;base64,".length),
-          );
-        } else if (
+      for (const spec of activeSpecs) {
+        if (
           !seenRemoteFonts.has(spec.resolvedUrl) &&
           scheduledAssets < maxAssets
         ) {
@@ -662,13 +831,16 @@ export async function collectRemoteAssets(
       }
 
       const seenFontKeys = new Set<string>();
-      for (const spec of fontSpecs) {
+      for (const spec of activeSpecs) {
         const base64 = fontBytesByUrl.get(spec.resolvedUrl);
         if (!base64) {
           continue;
         }
+        const rangeKey = spec.unicodeRanges
+          ? spec.unicodeRanges.map(([a, b]) => `${a}-${b}`).join(",")
+          : "";
         const dedupKey =
-          `${spec.family}|${spec.weight}|${spec.italic}|${spec.resolvedUrl}`;
+          `${spec.family}|${spec.weight}-${spec.weightMax}|${spec.italic}|${rangeKey}|${spec.resolvedUrl}`;
         if (seenFontKeys.has(dedupKey)) {
           continue;
         }
@@ -676,8 +848,14 @@ export async function collectRemoteAssets(
         customFonts.push({
           family: spec.family,
           weight: spec.weight,
+          ...(spec.weightMax !== spec.weight
+            ? { weightMax: spec.weightMax }
+            : {}),
           italic: spec.italic,
           base64,
+          ...(spec.unicodeRanges !== undefined
+            ? { unicodeRanges: spec.unicodeRanges }
+            : {}),
         });
       }
     }

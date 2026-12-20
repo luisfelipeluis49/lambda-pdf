@@ -1,7 +1,8 @@
-use rustybuzz::{Direction as HbDirection, Face, UnicodeBuffer};
+use rustybuzz::ttf_parser::Tag;
+use rustybuzz::{Direction as HbDirection, Face, Feature, UnicodeBuffer};
 use unicode_bidi::{BidiInfo, Level};
 
-use crate::css::{Direction, UnicodeBidi};
+use crate::css::{ComputedStyle, Direction, FontKerning, FontVariantNumeric, UnicodeBidi};
 
 /// A single positioned glyph produced by HarfBuzz (`rustybuzz`) text shaping.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -17,16 +18,71 @@ pub struct ShapedGlyph {
     pub cluster: u32,
 }
 
+/// A single monotonic directional segment within a `ShapedRun`, allowing Skia PDF
+/// to emit accurate `ToUnicode` CMap / `/ActualText` entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShapedSegment {
+    pub glyph_start: u32,
+    pub glyph_end: u32,
+    pub text_start: u32,
+    pub text_end: u32,
+    pub is_rtl: bool,
+}
+
 /// Output of shaping a text run with HarfBuzz + UAX #9 BiDi.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShapedRun {
     pub glyphs: Vec<ShapedGlyph>,
+    pub segments: Vec<ShapedSegment>,
     pub advance_width: f32,
 }
 
+/// Optional variable-font coordinates and OpenType features passed into HarfBuzz shaping.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ShapeOptions<'a> {
+    pub variation_wght: Option<f32>,
+    pub features: &'a [Feature],
+}
+
+/// Builds a `rustybuzz::Feature` list from a `ComputedStyle`'s OpenType properties
+/// (`font-kerning`, `font-variant-numeric`, and `font-feature-settings`).
+pub fn build_hb_features(style: &ComputedStyle) -> Vec<Feature> {
+    if !style.has_opentype_features() {
+        return Vec::new();
+    }
+    let mut features = Vec::new();
+    match style.font_kerning {
+        FontKerning::None => features.push(Feature::new(Tag::from_bytes(b"kern"), 0, ..)),
+        FontKerning::Normal => features.push(Feature::new(Tag::from_bytes(b"kern"), 1, ..)),
+        FontKerning::Auto => {}
+    }
+    let fvn = style.font_variant_numeric.0;
+    if (fvn & FontVariantNumeric::TABULAR_NUMS) != 0 {
+        features.push(Feature::new(Tag::from_bytes(b"tnum"), 1, ..));
+    }
+    if (fvn & FontVariantNumeric::PROPORTIONAL_NUMS) != 0 {
+        features.push(Feature::new(Tag::from_bytes(b"pnum"), 1, ..));
+    }
+    if (fvn & FontVariantNumeric::LINING_NUMS) != 0 {
+        features.push(Feature::new(Tag::from_bytes(b"lnum"), 1, ..));
+    }
+    if (fvn & FontVariantNumeric::OLDSTYLE_NUMS) != 0 {
+        features.push(Feature::new(Tag::from_bytes(b"onum"), 1, ..));
+    }
+    if (fvn & FontVariantNumeric::SLASHED_ZERO) != 0 {
+        features.push(Feature::new(Tag::from_bytes(b"zero"), 1, ..));
+    }
+    if let Some(ref ffs) = style.font_feature_settings {
+        for &(tag, val) in ffs.iter() {
+            features.push(Feature::new(Tag::from_bytes(&tag), val, ..));
+        }
+    }
+    features
+}
+
 /// Returns `true` if a character belongs to an RTL script, complex shaping script
-/// (Indic, Thai, Lao, Tibetan, Myanmar, Khmer, etc.), BiDi control range, or
-/// combining mark block that requires HarfBuzz + UAX #9 BiDi shaping.
+/// (Indic, Thai, Lao, Tibetan, Myanmar, Khmer, etc.), BiDi control range, emoji
+/// sequence modifier/selector range, or combining mark block that requires HarfBuzz + UAX #9 BiDi shaping.
 #[inline]
 pub fn is_complex_char(ch: char) -> bool {
     let cp = ch as u32;
@@ -62,10 +118,18 @@ pub fn is_complex_char(ch: char) -> bool {
         | 0xAA60..=0xAA7F
         // Hebrew & Arabic Presentation Forms-A
         | 0xFB1D..=0xFDFF
+        // Variation Selectors (including emoji VS15/VS16)
+        | 0xFE00..=0xFE0F
         // Combining Half Marks
         | 0xFE20..=0xFE2F
         // Arabic Presentation Forms-B
         | 0xFE70..=0xFEFF
+        // Regional Indicator Symbols (emoji flag sequences)
+        | 0x1F1E6..=0x1F1FF
+        // Emoji Fitzpatrick Skin-Tone Modifiers
+        | 0x1F3FB..=0x1F3FF
+        // Unicode Tag characters (emoji subdivision flag sequences)
+        | 0xE0020..=0xE007F
     )
 }
 
@@ -87,10 +151,12 @@ pub fn needs_complex_shaping(
 }
 
 /// Shapes a single directional segment with an already-parsed `rustybuzz::Face`,
-/// appending positioned glyphs into `out_glyphs` and advancing `*cursor_x`.
+/// appending positioned glyphs into `out_glyphs`, recording its monotonic segment,
+/// and advancing `*cursor_x`.
 #[allow(clippy::too_many_arguments)]
 fn shape_segment_into(
     face: &Face<'_>,
+    features: &[Feature],
     scale: f32,
     text: &str,
     rtl: bool,
@@ -99,11 +165,13 @@ fn shape_segment_into(
     cluster_base: u32,
     cursor_x: &mut f32,
     out_glyphs: &mut Vec<ShapedGlyph>,
+    out_segments: &mut Vec<ShapedSegment>,
 ) {
     if text.is_empty() {
         return;
     }
 
+    let glyph_start = out_glyphs.len() as u32;
     let mut buffer = UnicodeBuffer::new();
     buffer.push_str(text);
     buffer.guess_segment_properties();
@@ -113,7 +181,7 @@ fn shape_segment_into(
         HbDirection::LeftToRight
     });
 
-    let glyph_buffer = rustybuzz::shape(face, &[], buffer);
+    let glyph_buffer = rustybuzz::shape(face, features, buffer);
     let infos = glyph_buffer.glyph_infos();
     let positions = glyph_buffer.glyph_positions();
 
@@ -148,6 +216,68 @@ fn shape_segment_into(
         *cursor_x += x_adv;
         cursor_y += y_adv;
     }
+
+    let glyph_end = out_glyphs.len() as u32;
+    if glyph_end > glyph_start {
+        out_segments.push(ShapedSegment {
+            glyph_start,
+            glyph_end,
+            text_start: cluster_base,
+            text_end: cluster_base + text.len() as u32,
+            is_rtl: rtl,
+        });
+    }
+}
+
+/// Shapes a single already-directional text run using HarfBuzz (`rustybuzz`),
+/// applying OpenType GSUB/GPOS features and optional variable-font `wght` coordinates.
+#[allow(clippy::too_many_arguments)]
+pub fn shape_text_harfbuzz_with_options(
+    font_bytes: &[u8],
+    size_px: f32,
+    text: &str,
+    rtl: bool,
+    letter_spacing: f32,
+    word_spacing: f32,
+    opts: ShapeOptions<'_>,
+) -> Option<ShapedRun> {
+    if text.is_empty() {
+        return Some(ShapedRun {
+            glyphs: Vec::new(),
+            segments: Vec::new(),
+            advance_width: 0.0,
+        });
+    }
+    let mut face = Face::from_slice(font_bytes, 0)?;
+    if let Some(wght) = opts.variation_wght {
+        face.set_variation(Tag::from_bytes(b"wght"), wght);
+    }
+    let upem = face.units_per_em() as f32;
+    if upem <= 0.0 {
+        return None;
+    }
+    let scale = size_px / upem;
+    let mut glyphs = Vec::new();
+    let mut segments = Vec::with_capacity(1);
+    let mut cursor_x = 0.0f32;
+    shape_segment_into(
+        &face,
+        opts.features,
+        scale,
+        text,
+        rtl,
+        letter_spacing,
+        word_spacing,
+        0,
+        &mut cursor_x,
+        &mut glyphs,
+        &mut segments,
+    );
+    Some(ShapedRun {
+        glyphs,
+        segments,
+        advance_width: cursor_x.max(0.0),
+    })
 }
 
 /// Shapes a single already-directional text run using HarfBuzz (`rustybuzz`),
@@ -161,40 +291,22 @@ pub fn shape_text_harfbuzz(
     letter_spacing: f32,
     word_spacing: f32,
 ) -> Option<ShapedRun> {
-    if text.is_empty() {
-        return Some(ShapedRun {
-            glyphs: Vec::new(),
-            advance_width: 0.0,
-        });
-    }
-    let face = Face::from_slice(font_bytes, 0)?;
-    let upem = face.units_per_em() as f32;
-    if upem <= 0.0 {
-        return None;
-    }
-    let scale = size_px / upem;
-    let mut glyphs = Vec::new();
-    let mut cursor_x = 0.0f32;
-    shape_segment_into(
-        &face,
-        scale,
+    shape_text_harfbuzz_with_options(
+        font_bytes,
+        size_px,
         text,
         rtl,
         letter_spacing,
         word_spacing,
-        0,
-        &mut cursor_x,
-        &mut glyphs,
-    );
-    Some(ShapedRun {
-        glyphs,
-        advance_width: cursor_x.max(0.0),
-    })
+        ShapeOptions::default(),
+    )
 }
 
 /// Shapes a text run with full UAX #9 BiDi resolution (`unicode-bidi`) and
-/// HarfBuzz (`rustybuzz`) shaping, honoring CSS `direction` and `unicode-bidi`.
-pub fn shape_run(
+/// HarfBuzz (`rustybuzz`) shaping, honoring CSS `direction`, `unicode-bidi`,
+/// variable font `wght` axis, and OpenType features.
+#[allow(clippy::too_many_arguments)]
+pub fn shape_run_with_options(
     font_bytes: &[u8],
     size_px: f32,
     text: &str,
@@ -202,21 +314,27 @@ pub fn shape_run(
     unicode_bidi: UnicodeBidi,
     letter_spacing: f32,
     word_spacing: f32,
+    opts: ShapeOptions<'_>,
 ) -> Option<ShapedRun> {
     if text.is_empty() {
         return Some(ShapedRun {
             glyphs: Vec::new(),
+            segments: Vec::new(),
             advance_width: 0.0,
         });
     }
 
-    let face = Face::from_slice(font_bytes, 0)?;
+    let mut face = Face::from_slice(font_bytes, 0)?;
+    if let Some(wght) = opts.variation_wght {
+        face.set_variation(Tag::from_bytes(b"wght"), wght);
+    }
     let upem = face.units_per_em() as f32;
     if upem <= 0.0 {
         return None;
     }
     let scale = size_px / upem;
     let mut glyphs = Vec::new();
+    let mut segments = Vec::with_capacity(2);
     let mut cursor_x = 0.0f32;
 
     // `bidi-override` / `isolate-override` force all characters in the run into the
@@ -228,6 +346,7 @@ pub fn shape_run(
         let rtl = direction == Direction::Rtl;
         shape_segment_into(
             &face,
+            opts.features,
             scale,
             text,
             rtl,
@@ -236,9 +355,11 @@ pub fn shape_run(
             0,
             &mut cursor_x,
             &mut glyphs,
+            &mut segments,
         );
         return Some(ShapedRun {
             glyphs,
+            segments,
             advance_width: cursor_x.max(0.0),
         });
     }
@@ -263,6 +384,7 @@ pub fn shape_run(
             let is_rtl = levels[run_range.start].is_rtl();
             shape_segment_into(
                 &face,
+                opts.features,
                 scale,
                 run_text,
                 is_rtl,
@@ -271,14 +393,64 @@ pub fn shape_run(
                 run_range.start as u32,
                 &mut cursor_x,
                 &mut glyphs,
+                &mut segments,
             );
         }
     }
 
     Some(ShapedRun {
         glyphs,
+        segments,
         advance_width: cursor_x.max(0.0),
     })
+}
+
+/// Shapes a text run with full UAX #9 BiDi resolution (`unicode-bidi`) and
+/// HarfBuzz (`rustybuzz`) shaping, honoring CSS `direction` and `unicode-bidi`.
+pub fn shape_run(
+    font_bytes: &[u8],
+    size_px: f32,
+    text: &str,
+    direction: Direction,
+    unicode_bidi: UnicodeBidi,
+    letter_spacing: f32,
+    word_spacing: f32,
+) -> Option<ShapedRun> {
+    shape_run_with_options(
+        font_bytes,
+        size_px,
+        text,
+        direction,
+        unicode_bidi,
+        letter_spacing,
+        word_spacing,
+        ShapeOptions::default(),
+    )
+}
+
+/// Measures the exact HarfBuzz-shaped advance width of `text` in CSS px.
+#[allow(clippy::too_many_arguments)]
+pub fn measure_shaped_width_with_options(
+    font_bytes: &[u8],
+    size_px: f32,
+    text: &str,
+    direction: Direction,
+    unicode_bidi: UnicodeBidi,
+    letter_spacing: f32,
+    word_spacing: f32,
+    opts: ShapeOptions<'_>,
+) -> Option<f32> {
+    shape_run_with_options(
+        font_bytes,
+        size_px,
+        text,
+        direction,
+        unicode_bidi,
+        letter_spacing,
+        word_spacing,
+        opts,
+    )
+    .map(|r| r.advance_width)
 }
 
 /// Measures the exact HarfBuzz-shaped advance width of `text` in CSS px.
@@ -291,7 +463,7 @@ pub fn measure_shaped_width(
     letter_spacing: f32,
     word_spacing: f32,
 ) -> Option<f32> {
-    shape_run(
+    measure_shaped_width_with_options(
         font_bytes,
         size_px,
         text,
@@ -299,8 +471,8 @@ pub fn measure_shaped_width(
         unicode_bidi,
         letter_spacing,
         word_spacing,
+        ShapeOptions::default(),
     )
-    .map(|r| r.advance_width)
 }
 
 /// Computes per-byte resolved UAX #9 BiDi embedding levels for a single line of text.
@@ -613,5 +785,47 @@ mod tests {
         .unwrap();
         assert!(!shaped.glyphs.is_empty());
         assert!(shaped.advance_width > 0.0);
+    }
+
+    #[test]
+    fn emoji_sequence_ranges_trigger_complex_shaping() {
+        assert!(is_complex_char('\u{FE0F}')); // VS16
+        assert!(is_complex_char('\u{1F1FA}')); // Regional Indicator U
+        assert!(is_complex_char('\u{1F3FD}')); // Medium Skin Tone
+        assert!(is_complex_char('\u{E0067}')); // Tag Latin Small Letter g
+        assert!(!is_complex_char('A'));
+    }
+
+    #[test]
+    fn opentype_feature_settings_and_font_variant_numeric_apply_in_harfbuzz() {
+        let mut style = ComputedStyle::default();
+        style.font_variant_numeric = FontVariantNumeric(
+            FontVariantNumeric::TABULAR_NUMS | FontVariantNumeric::SLASHED_ZERO,
+        );
+        style.font_feature_settings = Some(std::sync::Arc::from(vec![(*b"liga", 0)]));
+        let features = build_hb_features(&style);
+        assert_eq!(features.len(), 3);
+
+        // Disabling `liga` via `font-feature-settings: "liga" 0` splits OpenSans `fi` ligature into 2 glyphs!
+        let sans_bytes = embedded_sans_regular_bytes();
+        let shaped_no_liga = shape_text_harfbuzz_with_options(
+            &sans_bytes,
+            32.0,
+            "fi",
+            false,
+            0.0,
+            0.0,
+            ShapeOptions {
+                variation_wght: None,
+                features: &features,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            shaped_no_liga.glyphs.len(),
+            2,
+            "Expected `liga=0` to disable OpenSans 'fi' ligature"
+        );
+        assert_eq!(shaped_no_liga.segments.len(), 1);
     }
 }

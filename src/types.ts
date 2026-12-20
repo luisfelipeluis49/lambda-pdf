@@ -554,11 +554,18 @@ export interface CustomFontInput {
   data: Uint8Array;
 
   /**
-   * Numeric CSS font-weight (e.g. `400` for normal, `700` for bold).
+   * Numeric CSS font-weight (e.g. `400` for normal, `700` for bold), or the
+   * minimum weight of a variable font range.
    *
    * @defaultValue `400`
    */
   weight?: number;
+
+  /**
+   * Optional upper bound of a CSS variable font weight range (e.g. `900` for
+   * `font-weight: 100 900`). Defaults to `weight` when omitted.
+   */
+  weightMax?: number;
 
   /**
    * Whether this font face is italic.
@@ -566,6 +573,12 @@ export interface CustomFontInput {
    * @defaultValue `false`
    */
   italic?: boolean;
+
+  /**
+   * Optional inclusive Unicode codepoint ranges `[start, end]` matching CSS
+   * `@font-face` `unicode-range`. When omitted or empty, all codepoints match.
+   */
+  unicodeRanges?: [number, number][];
 }
 
 /**
@@ -574,12 +587,16 @@ export interface CustomFontInput {
 export interface NormalizedCustomFont {
   /** CSS font-family name. */
   family: string;
-  /** Numeric CSS font-weight. */
+  /** Numeric CSS font-weight (or minimum weight for variable fonts). */
   weight: number;
+  /** Optional maximum weight for variable font ranges (`font-weight: 100 900`). */
+  weightMax?: number;
   /** Whether the face is italic. */
   italic: boolean;
   /** Base64-encoded font bytes. */
   base64: string;
+  /** Optional inclusive Unicode codepoint ranges `[start, end]`. */
+  unicodeRanges?: [number, number][];
 }
 
 /**
