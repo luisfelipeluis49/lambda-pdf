@@ -517,6 +517,7 @@ pub fn finalize_paint_tree(b: &mut LaidOutBox) {
 
     // 4. Transform subtree AABB into parent coordinate space when CSS `transform` is present.
     if let Some(t) = &b.style.transform {
+        let (_tx, ty) = t.resolved_translate(b.width, b.height);
         let (x0, x1) = subtree_x_bounds(b);
         let cx = b.x + b.width * 0.5;
         let cy = b.y + b.height * 0.5;
@@ -527,7 +528,7 @@ pub fn finalize_paint_tree(b: &mut LaidOutBox) {
         for (px, py) in corners {
             let dx = (px - cx) * t.scale_x;
             let dy = (py - cy) * t.scale_y;
-            let ny = cy + t.translate_y + dx * sin_r + dy * cos_r;
+            let ny = cy + ty + dx * sin_r + dy * cos_r;
             tmin = tmin.min(ny);
             tmax = tmax.max(ny);
         }
@@ -802,8 +803,16 @@ fn collect_inline_fragment(
                 }
             }
             let inline_bg = sn.style.background_color;
-            let inline_pad = sn.style.padding;
-            let inline_radius = sn.style.border_radius[0];
+            let inline_pad = EdgeSizes {
+                top: sn.style.padding.top.resolve_px(0.0).unwrap_or(0.0).max(0.0),
+                right: sn.style.padding.right.resolve_px(0.0).unwrap_or(0.0).max(0.0),
+                bottom: sn.style.padding.bottom.resolve_px(0.0).unwrap_or(0.0).max(0.0),
+                left: sn.style.padding.left.resolve_px(0.0).unwrap_or(0.0).max(0.0),
+            };
+            let inline_radius = match sn.style.border_radius[0] {
+                Length::Px(v) => v,
+                _ => 0.0,
+            };
 
             let start_idx = out.len();
             collect_inline_fragments(
@@ -873,19 +882,30 @@ fn collect_inline_fragments_refs(
     }
 }
 
-fn to_taffy_dimension(len: Length) -> Dimension {
+fn to_taffy_dimension(len: Length, basis: f32) -> Dimension {
     match len {
         Length::Auto => auto(),
         Length::Px(v) => length(v),
         Length::Percent(p) => percent(p / 100.0),
+        Length::Calc { px, pct } => length((basis * (pct / 100.0) + px).max(0.0)),
     }
 }
 
-fn to_taffy_lpa(len: Length) -> LengthPercentageAuto {
+fn to_taffy_lpa(len: Length, basis: f32) -> LengthPercentageAuto {
     match len {
         Length::Auto => auto(),
         Length::Px(v) => length(v),
         Length::Percent(p) => percent(p / 100.0),
+        Length::Calc { px, pct } => length(basis * (pct / 100.0) + px),
+    }
+}
+
+fn to_taffy_lp(len: Length, basis: f32) -> LengthPercentage {
+    match len {
+        Length::Auto => length(0.0_f32),
+        Length::Px(v) => length(v.max(0.0)),
+        Length::Percent(p) => percent((p / 100.0).max(0.0)),
+        Length::Calc { px, pct } => length((basis * (pct / 100.0) + px).max(0.0)),
     }
 }
 
@@ -912,7 +932,7 @@ fn to_taffy_track(t: &GridTrack) -> TrackSizingFunction {
     }
 }
 
-fn computed_to_taffy_style(s: &ComputedStyle, is_root: bool) -> Style {
+fn computed_to_taffy_style(s: &ComputedStyle, is_root: bool, avail_w: f32, avail_h: f32) -> Style {
     let display = match s.display {
         Display::None => taffy::Display::None,
         Display::Flex | Display::InlineFlex => taffy::Display::Flex,
@@ -1015,29 +1035,29 @@ fn computed_to_taffy_style(s: &ComputedStyle, is_root: bool) -> Style {
             width: if is_root && matches!(s.width, Length::Auto) {
                 percent(1.0_f32)
             } else {
-                to_taffy_dimension(s.width)
+                to_taffy_dimension(s.width, avail_w)
             },
-            height: to_taffy_dimension(s.height),
+            height: to_taffy_dimension(s.height, avail_h),
         },
         min_size: Size {
-            width: to_taffy_dimension(s.min_width),
-            height: to_taffy_dimension(s.min_height),
+            width: to_taffy_dimension(s.min_width, avail_w),
+            height: to_taffy_dimension(s.min_height, avail_h),
         },
         max_size: Size {
-            width: to_taffy_dimension(s.max_width),
-            height: to_taffy_dimension(s.max_height),
+            width: to_taffy_dimension(s.max_width, avail_w),
+            height: to_taffy_dimension(s.max_height, avail_h),
         },
         margin: Rect {
-            top: to_taffy_lpa(s.margin.top),
-            right: to_taffy_lpa(s.margin.right),
-            bottom: to_taffy_lpa(s.margin.bottom),
-            left: to_taffy_lpa(s.margin.left),
+            top: to_taffy_lpa(s.margin.top, avail_w),
+            right: to_taffy_lpa(s.margin.right, avail_w),
+            bottom: to_taffy_lpa(s.margin.bottom, avail_w),
+            left: to_taffy_lpa(s.margin.left, avail_w),
         },
         padding: Rect {
-            top: length(s.padding.top),
-            right: length(s.padding.right),
-            bottom: length(s.padding.bottom),
-            left: length(s.padding.left),
+            top: to_taffy_lp(s.padding.top, avail_w),
+            right: to_taffy_lp(s.padding.right, avail_w),
+            bottom: to_taffy_lp(s.padding.bottom, avail_w),
+            left: to_taffy_lp(s.padding.left, avail_w),
         },
         border: Rect {
             top: length(s.border_top.width),
@@ -1046,10 +1066,10 @@ fn computed_to_taffy_style(s: &ComputedStyle, is_root: bool) -> Style {
             left: length(s.border_left.width),
         },
         inset: Rect {
-            top: to_taffy_lpa(s.top),
-            right: to_taffy_lpa(s.right),
-            bottom: to_taffy_lpa(s.bottom),
-            left: to_taffy_lpa(s.left),
+            top: to_taffy_lpa(s.top, avail_h),
+            right: to_taffy_lpa(s.right, avail_w),
+            bottom: to_taffy_lpa(s.bottom, avail_h),
+            left: to_taffy_lpa(s.left, avail_w),
         },
         flex_direction,
         flex_wrap,
@@ -1058,7 +1078,7 @@ fn computed_to_taffy_style(s: &ComputedStyle, is_root: bool) -> Style {
         align_self: s.align_self.map(map_align),
         flex_grow: s.flex_grow,
         flex_shrink: s.flex_shrink,
-        flex_basis: to_taffy_dimension(s.flex_basis),
+        flex_basis: to_taffy_dimension(s.flex_basis, avail_w),
         gap: Size {
             width: length(s.column_gap),
             height: length(s.row_gap),
@@ -1191,7 +1211,8 @@ fn build_taffy_tree<'a>(
         let th_end = engine.table_headers.len();
         let tw = table_box.width;
         let th = table_box.height;
-        let mut tstyle = computed_to_taffy_style(eff_style, is_root);
+        let mut tstyle =
+            computed_to_taffy_style(eff_style, is_root, available_width, engine.page_content_h);
         tstyle.size = Size {
             width: length(tw),
             height: length(th),
@@ -1243,7 +1264,8 @@ fn build_taffy_tree<'a>(
         } else {
             None
         };
-        let tstyle = computed_to_taffy_style(eff_style, is_root);
+        let tstyle =
+            computed_to_taffy_style(eff_style, is_root, available_width, engine.page_content_h);
         let pid = payloads.len();
         match media {
             Some(DecodedMedia::Svg(svg)) => {
@@ -1298,7 +1320,8 @@ fn build_taffy_tree<'a>(
             None
         };
         let parsed_svg = svg_xml.and_then(|xml| engine.decode_svg_xml(xml));
-        let tstyle = computed_to_taffy_style(eff_style, is_root);
+        let tstyle =
+            computed_to_taffy_style(eff_style, is_root, available_width, engine.page_content_h);
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::SvgLeaf {
             styled: make_styled_ref(style_override),
@@ -1319,7 +1342,8 @@ fn build_taffy_tree<'a>(
 
     // 3. Horizontal rule (`<hr>`)
     if tag == "hr" {
-        let mut tstyle = computed_to_taffy_style(eff_style, is_root);
+        let mut tstyle =
+            computed_to_taffy_style(eff_style, is_root, available_width, engine.page_content_h);
         if matches!(eff_style.height, Length::Auto) {
             tstyle.size.height = length(1.0_f32);
         }
@@ -1347,7 +1371,8 @@ fn build_taffy_tree<'a>(
             return None;
         }
         let prepared = prepare_inline(frags, engine.fonts);
-        let tstyle = computed_to_taffy_style(eff_style, false);
+        let tstyle =
+            computed_to_taffy_style(eff_style, false, available_width, engine.page_content_h);
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::InlineLeaf {
             styled: make_styled_ref(style_override),
@@ -1381,7 +1406,8 @@ fn build_taffy_tree<'a>(
             &mut my_struct_children,
         );
         let prepared = prepare_inline(frags, engine.fonts);
-        let tstyle = computed_to_taffy_style(eff_style, is_root);
+        let tstyle =
+            computed_to_taffy_style(eff_style, is_root, available_width, engine.page_content_h);
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::InlineLeaf {
             styled: make_styled_ref(style_override),
@@ -1474,12 +1500,7 @@ fn build_taffy_tree<'a>(
             bottom: Length::Px(0.0),
             left: Length::Px(0.0),
         };
-        anon_style.padding = EdgeSizes {
-            top: 0.0,
-            right: 0.0,
-            bottom: 0.0,
-            left: 0.0,
-        };
+        anon_style.padding = crate::css::EdgeLengths::default();
         anon_style.border_top.width = 0.0;
         anon_style.border_right.width = 0.0;
         anon_style.border_bottom.width = 0.0;
@@ -1492,7 +1513,7 @@ fn build_taffy_tree<'a>(
         anon_style.flex_shrink = if shrink_in_flex { 1.0 } else { 0.0 };
 
         let prepared = prepare_inline(frags, engine.fonts);
-        let tstyle = computed_to_taffy_style(&anon_style, false);
+        let tstyle = computed_to_taffy_style(&anon_style, false, child_avail_w, engine.page_content_h);
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::InlineLeaf {
             styled: StyledRef::Anon(Arc::new(anon_style)),
@@ -1607,7 +1628,7 @@ fn build_taffy_tree<'a>(
         row_style.max_width = Length::Auto;
         row_style.max_height = Length::Auto;
         row_style.margin = crate::css::EdgeLengths::default();
-        row_style.padding = EdgeSizes::default();
+        row_style.padding = crate::css::EdgeLengths::default();
         row_style.border_top.width = 0.0;
         row_style.border_right.width = 0.0;
         row_style.border_bottom.width = 0.0;
@@ -1620,7 +1641,7 @@ fn build_taffy_tree<'a>(
         row_style.row_gap = 0.0;
         row_style.column_gap = 0.0;
 
-        let tstyle = computed_to_taffy_style(&row_style, false);
+        let tstyle = computed_to_taffy_style(&row_style, false, child_avail_w, engine.page_content_h);
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::Container {
             styled: StyledRef::Anon(Arc::new(row_style)),
@@ -1698,7 +1719,8 @@ fn build_taffy_tree<'a>(
         eff_style,
     );
 
-    let tstyle = computed_to_taffy_style(eff_style, is_root);
+    let tstyle =
+        computed_to_taffy_style(eff_style, is_root, available_width, engine.page_content_h);
     let pid = payloads.len();
     payloads.push(TaffyNodePayload::Container {
         styled: make_styled_ref(style_override),
@@ -1734,9 +1756,12 @@ fn resolve_inner_width(s: &ComputedStyle, parent_w: f32) -> f32 {
     let outer = match s.width {
         Length::Px(v) => v,
         Length::Percent(p) => parent_w * (p / 100.0),
+        Length::Calc { px, pct } => (parent_w * (pct / 100.0) + px).max(0.0),
         Length::Auto => parent_w,
     };
-    (outer - s.padding.left - s.padding.right - s.border_left.width - s.border_right.width).max(1.0)
+    let pl = s.padding.left.resolve_px(parent_w).unwrap_or(0.0).max(0.0);
+    let pr = s.padding.right.resolve_px(parent_w).unwrap_or(0.0).max(0.0);
+    (outer - pl - pr - s.border_left.width - s.border_right.width).max(1.0)
 }
 
 fn measure_taffy_payload(
@@ -2395,6 +2420,7 @@ fn layout_table(
     let table_w = match table_node.style.width {
         Length::Px(v) => v.min(available_width).max(1.0),
         Length::Percent(p) => (available_width * p / 100.0).max(1.0),
+        Length::Calc { px, pct } => (available_width * (pct / 100.0) + px).max(1.0),
         Length::Auto => available_width,
     };
 
@@ -2409,9 +2435,38 @@ fn layout_table(
         return empty_box(table_node, 0.0, 0.0, table_w, 0.0);
     }
 
+    let tbl_pad_l = table_node
+        .style
+        .padding
+        .left
+        .resolve_px(available_width)
+        .unwrap_or(0.0)
+        .max(0.0);
+    let tbl_pad_r = table_node
+        .style
+        .padding
+        .right
+        .resolve_px(available_width)
+        .unwrap_or(0.0)
+        .max(0.0);
+    let tbl_pad_t = table_node
+        .style
+        .padding
+        .top
+        .resolve_px(available_width)
+        .unwrap_or(0.0)
+        .max(0.0);
+    let tbl_pad_b = table_node
+        .style
+        .padding
+        .bottom
+        .resolve_px(available_width)
+        .unwrap_or(0.0)
+        .max(0.0);
+
     let inner_table_w = (table_w
-        - table_node.style.padding.left
-        - table_node.style.padding.right
+        - tbl_pad_l
+        - tbl_pad_r
         - table_node.style.border_left.width
         - table_node.style.border_right.width
         - spacing * ((num_cols + 1) as f32))
@@ -2431,6 +2486,11 @@ fn layout_table(
                         let px = inner_table_w * (pct / 100.0);
                         explicit_px[pc.col_idx] =
                             Some(explicit_px[pc.col_idx].map_or(px, |p| p.max(px)));
+                    }
+                    Length::Calc { px, pct } => {
+                        let resolved = (inner_table_w * (pct / 100.0) + px).max(0.0);
+                        explicit_px[pc.col_idx] =
+                            Some(explicit_px[pc.col_idx].map_or(resolved, |p| p.max(resolved)));
                     }
                     Length::Auto => {}
                 }
@@ -2484,7 +2544,7 @@ fn layout_table(
         }
     }
 
-    let start_x = table_node.style.border_left.width + table_node.style.padding.left + spacing;
+    let start_x = table_node.style.border_left.width + tbl_pad_l + spacing;
     let mut col_x: Vec<f32> = Vec::with_capacity(num_cols);
     let mut cx = start_x;
     for &w in &col_widths {
@@ -2526,10 +2586,11 @@ fn layout_table(
 
             // Direct inline-only / empty cell fast path (avoids spinning up a TaffyTree per cell).
             let cs = &cell.style;
-            let pad_v = cs.padding.top
-                + cs.border_top.width
-                + cs.padding.bottom
-                + cs.border_bottom.width;
+            let c_pad_l = cs.padding.left.resolve_px(cell_w).unwrap_or(0.0).max(0.0);
+            let c_pad_r = cs.padding.right.resolve_px(cell_w).unwrap_or(0.0).max(0.0);
+            let c_pad_t = cs.padding.top.resolve_px(cell_w).unwrap_or(0.0).max(0.0);
+            let c_pad_b = cs.padding.bottom.resolve_px(cell_w).unwrap_or(0.0).max(0.0);
+            let pad_v = c_pad_t + cs.border_top.width + c_pad_b + cs.border_bottom.width;
             let fast_eligible = !matches!(
                 cs.display,
                 Display::Flex | Display::InlineFlex | Display::Grid
@@ -2543,10 +2604,10 @@ fn layout_table(
                 fast_eligible.then(|| cell_is_empty_or_inline_only(cell)).flatten()
             {
                 let w = cell_w.max(1.0);
-                let pad_l = cs.padding.left + cs.border_left.width;
-                let pad_t = cs.padding.top + cs.border_top.width;
-                let pad_r = cs.padding.right + cs.border_right.width;
-                let pad_b = cs.padding.bottom + cs.border_bottom.width;
+                let pad_l = c_pad_l + cs.border_left.width;
+                let pad_t = c_pad_t + cs.border_top.width;
+                let pad_r = c_pad_r + cs.border_right.width;
+                let pad_b = c_pad_b + cs.border_bottom.width;
                 let content_x = cell_x + pad_l;
                 let content_y = pad_t;
                 let content_w = (w - pad_l - pad_r).max(0.0);
@@ -2719,7 +2780,7 @@ fn layout_table(
     }
 
     // Pass 5: compute final row Y coordinates and position/stretch every cell across its spanned rows.
-    let mut cursor_y = table_node.style.border_top.width + table_node.style.padding.top + spacing;
+    let mut cursor_y = table_node.style.border_top.width + tbl_pad_t + spacing;
     let thead_start_y = cursor_y;
     let mut thead_end_y = cursor_y;
     let mut row_ys: Vec<f32> = Vec::with_capacity(num_rows);
@@ -2828,8 +2889,7 @@ fn layout_table(
     thead_boxes.extend(thead_spanning_cells);
     table_children.extend(body_spanning_cells);
 
-    let total_h =
-        cursor_y + table_node.style.padding.bottom + table_node.style.border_bottom.width;
+    let total_h = cursor_y + tbl_pad_b + table_node.style.border_bottom.width;
 
     // Wrap `thead` rows in a dedicated `table_header_id` container so the renderer
     // can cleanly replay the header on continuation pages!
@@ -2920,8 +2980,8 @@ fn cell_rowspan(sn: &StyledNode) -> usize {
 fn estimate_cell_max_width(cell: &StyledNode, fonts: &FontRegistry, scratch: &mut String) -> f32 {
     gather_plain_text(cell, scratch);
     let (w, _, _) = crate::inline::measure_text_width(scratch.trim(), &cell.style, fonts);
-    w + cell.style.padding.left
-        + cell.style.padding.right
+    w + cell.style.padding.left.resolve_px(0.0).unwrap_or(0.0).max(0.0)
+        + cell.style.padding.right.resolve_px(0.0).unwrap_or(0.0).max(0.0)
         + cell.style.border_left.width
         + cell.style.border_right.width
         + 4.0
@@ -3054,5 +3114,45 @@ mod tests {
 
         // Normal document flow only contains the <p> (height ~40 + body margins)
         assert!(out.total_height < 100.0);
+    }
+
+    #[test]
+    fn calc_percent_and_percentage_padding_resolve_accurately_in_layout() {
+        let html = r#"
+        <div style="width: 400px; padding: 0; margin: 0;">
+            <div class="calc-box" style="width: calc(100% - 24px); height: 20px;"></div>
+            <div style="display: flex; gap: 16px; width: 400px;">
+                <div class="col" style="flex: 0 0 calc(50% - 8px); height: 20px;"></div>
+                <div class="col" style="flex: 0 0 calc(50% - 8px); height: 20px;"></div>
+            </div>
+            <div class="pad-pct" style="padding: 10%; box-sizing: border-box; width: 200px; height: 100px;"></div>
+        </div>
+        "#;
+        let doc = parse_html(html);
+        let styled = compute_styles(&doc.body, &["body { margin: 0; }".to_string()], &test_ctx());
+        let fonts = FontRegistry::new();
+        let images = HashMap::new();
+        let mut cache = ImageCache::new();
+        let out = compute_layout_with_cache(
+            &styled.root,
+            500.0,
+            700.0,
+            &fonts,
+            &images,
+            "en",
+            false,
+            &mut cache,
+        );
+        let container = &out.root.children[0];
+        let calc_box = &container.children[0];
+        assert!((calc_box.width - 376.0).abs() < 0.5, "got {}", calc_box.width);
+
+        let flex_row = &container.children[1];
+        assert!((flex_row.children[0].width - 192.0).abs() < 0.5);
+        assert!((flex_row.children[1].width - 192.0).abs() < 0.5);
+
+        let pad_pct = &container.children[2];
+        // 10% of parent 400px = 40px padding on each side -> content_width = 200 - 80 = 120px
+        assert!((pad_pct.content_width - 120.0).abs() < 0.5, "got {}", pad_pct.content_width);
     }
 }

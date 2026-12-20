@@ -9,7 +9,7 @@ use skia_safe::{
 };
 
 use crate::css::{
-    compute_styles_owned, BackgroundImage, BackgroundRepeat, BackgroundSize, BorderSide,
+    compute_styles_owned_with_html, BackgroundImage, BackgroundRepeat, BackgroundSize, BorderSide,
     BorderStyle, ComputedStyle, GradientStop, Length, LinearGradient, ObjectFit, Overflow,
     PageRule, RadialGradient, RadialShape, RadialSize, StyleContext, StyledNode,
 };
@@ -56,7 +56,12 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         viewport_width_px: req.viewport_width_px.max(1.0),
         viewport_height_px: req.viewport_height_px.max(1.0),
     };
-    let styled = compute_styles_owned(parsed.body, &all_stylesheets, &style_ctx);
+    let styled = compute_styles_owned_with_html(
+        parsed.body,
+        parsed.html_element.as_ref(),
+        &all_stylesheets,
+        &style_ctx,
+    );
 
     // 3. Resolve page size & margins (honoring `preferCSSPageSize` + `@page`).
     let (page_w_px, page_h_px, margin_top, margin_right, margin_bottom, margin_left) =
@@ -618,18 +623,19 @@ impl PaintContext<'_> {
 
 #[inline]
 fn has_visible_border(style: &ComputedStyle) -> bool {
+    let cc = style.color;
     (style.border_top.width > 0.0
         && style.border_top.style != BorderStyle::None
-        && style.border_top.color.a() > 0)
+        && style.border_top.resolved_color(cc).a() > 0)
         || (style.border_right.width > 0.0
             && style.border_right.style != BorderStyle::None
-            && style.border_right.color.a() > 0)
+            && style.border_right.resolved_color(cc).a() > 0)
         || (style.border_bottom.width > 0.0
             && style.border_bottom.style != BorderStyle::None
-            && style.border_bottom.color.a() > 0)
+            && style.border_bottom.resolved_color(cc).a() > 0)
         || (style.border_left.width > 0.0
             && style.border_left.style != BorderStyle::None
-            && style.border_left.color.a() > 0)
+            && style.border_left.resolved_color(cc).a() > 0)
 }
 
 #[inline(never)]
@@ -674,9 +680,10 @@ fn paint_box(
     }
 
     if let Some(t) = &b.style.transform {
+        let (tx, ty) = t.resolved_translate(b.width, b.height);
         let cx = b.x + b.width * 0.5;
         let cy = b.y + b.height * 0.5;
-        canvas.translate((cx + t.translate_x, cy + t.translate_y));
+        canvas.translate((cx + tx, cy + ty));
         if t.rotate_deg.abs() > 0.001 {
             canvas.rotate(t.rotate_deg, None);
         }
@@ -702,7 +709,12 @@ fn paint_box(
     }
 
     let rect = Rect::from_xywh(b.x, b.y, b.width, b.height);
-    let has_radius = b.style.border_radius.iter().any(|&r| r > 0.1);
+    let has_radius = b.style.border_radius.iter().any(|r| match *r {
+        Length::Px(v) => v > 0.1,
+        Length::Percent(p) => p > 0.01,
+        Length::Calc { px, pct } => px > 0.1 || pct > 0.01,
+        Length::Auto => false,
+    });
     let mut cached_rrect: Option<RRect> = None;
     let get_rrect = |slot: &mut Option<RRect>| -> RRect {
         *slot.get_or_insert_with(|| make_rrect(rect, b.style.border_radius))
@@ -955,7 +967,7 @@ fn paint_box(
                 ctx.ensure_node_id(canvas, eff_id);
                 let mut paint = Paint::default();
                 paint.set_color(if b.style.border_top.width > 0.0 {
-                    b.style.border_top.color
+                    b.style.border_top.resolved_color(b.style.color)
                 } else {
                     Color::from_rgb(204, 204, 204)
                 });
@@ -1200,18 +1212,60 @@ fn emit_link_annotation(canvas: &Canvas, rect: Rect, href: &str) {
     }
 }
 
-fn make_rrect(rect: Rect, radii: [f32; 4]) -> RRect {
-    let max_r = (rect.width().min(rect.height()) * 0.5).max(0.0);
+fn make_rrect(rect: Rect, radii: [Length; 4]) -> RRect {
+    let w = rect.width().max(0.0);
+    let h = rect.height().max(0.0);
+    let mut rx = [0.0f32; 4];
+    let mut ry = [0.0f32; 4];
+    for i in 0..4 {
+        match radii[i] {
+            Length::Px(px) => {
+                let v = px.max(0.0);
+                rx[i] = v;
+                ry[i] = v;
+            }
+            Length::Percent(p) => {
+                let f = (p / 100.0).max(0.0);
+                rx[i] = w * f;
+                ry[i] = h * f;
+            }
+            Length::Calc { px, pct } => {
+                let f = pct / 100.0;
+                rx[i] = (w * f + px).max(0.0);
+                ry[i] = (h * f + px).max(0.0);
+            }
+            Length::Auto => {}
+        }
+    }
+    // CSS Backgrounds & Borders §5.5 overlapping curves reduction factor.
+    let mut scale = 1.0f32;
+    let top = rx[0] + rx[1];
+    let bot = rx[3] + rx[2];
+    let left = ry[0] + ry[3];
+    let right = ry[1] + ry[2];
+    if top > w && top > 0.0 {
+        scale = scale.min(w / top);
+    }
+    if bot > w && bot > 0.0 {
+        scale = scale.min(w / bot);
+    }
+    if left > h && left > 0.0 {
+        scale = scale.min(h / left);
+    }
+    if right > h && right > 0.0 {
+        scale = scale.min(h / right);
+    }
     let r = [
-        Vector::new(radii[0].min(max_r), radii[0].min(max_r)),
-        Vector::new(radii[1].min(max_r), radii[1].min(max_r)),
-        Vector::new(radii[2].min(max_r), radii[2].min(max_r)),
-        Vector::new(radii[3].min(max_r), radii[3].min(max_r)),
+        Vector::new(rx[0] * scale, ry[0] * scale),
+        Vector::new(rx[1] * scale, ry[1] * scale),
+        Vector::new(rx[2] * scale, ry[2] * scale),
+        Vector::new(rx[3] * scale, ry[3] * scale),
     ];
     RRect::new_rect_radii(rect, &r)
 }
 
 fn draw_borders(canvas: &Canvas, rect: Rect, has_radius: bool, style: &ComputedStyle) {
+    let cc = style.color;
     let sides = [
         style.border_top,
         style.border_right,
@@ -1220,12 +1274,13 @@ fn draw_borders(canvas: &Canvas, rect: Rect, has_radius: bool, style: &ComputedS
     ];
 
     // Fast path: uniform border across all 4 sides (supports border-radius cleanly!).
+    let c0 = sides[0].resolved_color(cc);
     let uniform = sides[0].width == sides[1].width
         && sides[1].width == sides[2].width
         && sides[2].width == sides[3].width
-        && sides[0].color == sides[1].color
-        && sides[1].color == sides[2].color
-        && sides[2].color == sides[3].color
+        && c0 == sides[1].resolved_color(cc)
+        && c0 == sides[2].resolved_color(cc)
+        && c0 == sides[3].resolved_color(cc)
         && sides[0].style == sides[1].style
         && sides[1].style == sides[2].style
         && sides[2].style == sides[3].style;
@@ -1239,7 +1294,7 @@ fn draw_borders(canvas: &Canvas, rect: Rect, has_radius: bool, style: &ComputedS
             (rect.width() - s.width).max(0.0),
             (rect.height() - s.width).max(0.0),
         );
-        let paint = make_border_paint(s);
+        let paint = make_border_paint(s, cc);
         if has_radius {
             let rr = make_rrect(inner, style.border_radius);
             canvas.draw_rrect(rr, &paint);
@@ -1253,34 +1308,38 @@ fn draw_borders(canvas: &Canvas, rect: Rect, has_radius: bool, style: &ComputedS
     draw_border_line(
         canvas,
         style.border_top,
+        cc,
         Point::new(rect.left, rect.top + style.border_top.width * 0.5),
         Point::new(rect.right, rect.top + style.border_top.width * 0.5),
     );
     draw_border_line(
         canvas,
         style.border_right,
+        cc,
         Point::new(rect.right - style.border_right.width * 0.5, rect.top),
         Point::new(rect.right - style.border_right.width * 0.5, rect.bottom),
     );
     draw_border_line(
         canvas,
         style.border_bottom,
+        cc,
         Point::new(rect.left, rect.bottom - style.border_bottom.width * 0.5),
         Point::new(rect.right, rect.bottom - style.border_bottom.width * 0.5),
     );
     draw_border_line(
         canvas,
         style.border_left,
+        cc,
         Point::new(rect.left + style.border_left.width * 0.5, rect.top),
         Point::new(rect.left + style.border_left.width * 0.5, rect.bottom),
     );
 }
 
-fn make_border_paint(side: BorderSide) -> Paint {
+fn make_border_paint(side: BorderSide, current_color: Color) -> Paint {
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
     paint.set_style(PaintStyle::Stroke);
-    paint.set_color(side.color);
+    paint.set_color(side.resolved_color(current_color));
     paint.set_stroke_width(side.width);
     match side.style {
         BorderStyle::Dashed => {
@@ -1300,11 +1359,20 @@ fn make_border_paint(side: BorderSide) -> Paint {
     paint
 }
 
-fn draw_border_line(canvas: &Canvas, side: BorderSide, p0: Point, p1: Point) {
-    if side.width <= 0.0 || side.style == BorderStyle::None || side.color.a() == 0 {
+fn draw_border_line(
+    canvas: &Canvas,
+    side: BorderSide,
+    current_color: Color,
+    p0: Point,
+    p1: Point,
+) {
+    if side.width <= 0.0
+        || side.style == BorderStyle::None
+        || side.resolved_color(current_color).a() == 0
+    {
         return;
     }
-    let paint = make_border_paint(side);
+    let paint = make_border_paint(side, current_color);
     canvas.draw_line(p0, p1, &paint);
 }
 
@@ -1358,6 +1426,7 @@ fn build_radial_gradient_shader(grad: &RadialGradient, rect: Rect) -> Option<Sha
         match len {
             Length::Px(px) => px,
             Length::Percent(p) => total * (p / 100.0),
+            Length::Calc { px, pct } => total * (pct / 100.0) + px,
             Length::Auto => total * 0.5,
         }
     };
@@ -1460,16 +1529,8 @@ fn draw_background_media(
             (nat_w * scale, nat_h * scale)
         }
         BackgroundSize::Explicit(lw, lh) => {
-            let w_opt = match lw {
-                Length::Px(px) => Some(px),
-                Length::Percent(p) => Some(box_w * (p / 100.0)),
-                Length::Auto => None,
-            };
-            let h_opt = match lh {
-                Length::Px(px) => Some(px),
-                Length::Percent(p) => Some(box_h * (p / 100.0)),
-                Length::Auto => None,
-            };
+            let w_opt = lw.resolve_px(box_w);
+            let h_opt = lh.resolve_px(box_h);
             match (w_opt, h_opt) {
                 (Some(w), Some(h)) => (w, h),
                 (Some(w), None) => (w, w * (nat_h / nat_w)),
@@ -1481,16 +1542,8 @@ fn draw_background_media(
     let draw_w = draw_w.max(0.5);
     let draw_h = draw_h.max(0.5);
 
-    let offset_x = match style.background_position.x {
-        Length::Px(px) => px,
-        Length::Percent(p) => (box_w - draw_w) * (p / 100.0),
-        Length::Auto => 0.0,
-    };
-    let offset_y = match style.background_position.y {
-        Length::Px(px) => px,
-        Length::Percent(p) => (box_h - draw_h) * (p / 100.0),
-        Length::Auto => 0.0,
-    };
+    let offset_x = style.background_position.x.resolve_px(box_w - draw_w).unwrap_or(0.0);
+    let offset_y = style.background_position.y.resolve_px(box_h - draw_h).unwrap_or(0.0);
     let origin_x = rect.left + offset_x;
     let origin_y = rect.top + offset_y;
 
@@ -1713,7 +1766,12 @@ fn prepare_margin_template(
         viewport_width_px: width,
         viewport_height_px: height,
     };
-    let styled = compute_styles_owned(parsed.body, &sheets, &ctx);
+    let styled = compute_styles_owned_with_html(
+        parsed.body,
+        parsed.html_element.as_ref(),
+        &sheets,
+        &ctx,
+    );
 
     if has_page_num {
         PreparedMarginTemplate::Dynamic(styled.root)

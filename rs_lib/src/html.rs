@@ -61,6 +61,7 @@ pub struct ParsedDocument {
     pub title: String,
     pub lang: String,
     pub styles: Vec<String>,
+    pub html_element: Option<ElementData>,
     pub body: DomNode,
 }
 
@@ -76,6 +77,7 @@ struct BuildState {
     styles: Vec<String>,
     lang: String,
     html_dir: Option<String>,
+    html_element: Option<ElementData>,
     title: String,
     extracted_styles: Vec<String>,
     extracted_titles: Vec<String>,
@@ -88,6 +90,7 @@ pub fn parse_html(input: &str) -> ParsedDocument {
         styles: Vec::new(),
         lang: String::new(),
         html_dir: None,
+        html_element: None,
         title: String::new(),
         extracted_styles: pre.styles,
         extracted_titles: pre.titles,
@@ -159,6 +162,7 @@ pub fn parse_html(input: &str) -> ParsedDocument {
         title: state.title,
         lang: state.lang,
         styles: state.styles,
+        html_element: state.html_element,
         body,
     }
 }
@@ -829,6 +833,9 @@ fn convert_tl_handle(
                 attrs,
                 svg_xml,
             };
+            if element.tag == "html" && state.html_element.is_none() {
+                state.html_element = Some(element.clone());
+            }
 
             let tag_children = tag.children();
             let raw_children = tag_children.top();
