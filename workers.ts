@@ -45,12 +45,14 @@ export {
 } from "./src/paper.ts";
 
 export type {
+  AssetSecurityOptions,
   CustomFontInput,
   FrameAddStyleTagOptions,
   GoToOptions,
   LaunchOptions,
   LowerCasePaperFormat,
   MediaFeature,
+  NetworkPolicy,
   PaperFormat,
   PDFMargin,
   PDFMetadata,

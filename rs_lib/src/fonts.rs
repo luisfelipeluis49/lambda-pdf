@@ -235,6 +235,20 @@ pub struct ResolvedFont {
     pub faux_italic: bool,
 }
 
+const MAX_CUSTOM_FONT_INPUT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_DECOMPRESSED_FONT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_CUSTOM_FONT_BASE64_LEN: usize = (MAX_CUSTOM_FONT_INPUT_BYTES / 3 + 1) * 4;
+
+fn validate_woff_sfnt_size(bytes: &[u8]) -> bool {
+    // Both WOFF 1.0 ("wOFf") and WOFF 2.0 ("wOF2") store big-endian u32
+    // `totalSfntSize` at byte offsets 16..20.
+    if bytes.len() < 20 {
+        return false;
+    }
+    let total_sfnt_size = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) as usize;
+    total_sfnt_size > 0 && total_sfnt_size <= MAX_DECOMPRESSED_FONT_BYTES
+}
+
 pub struct FontRegistry {
     custom: Vec<CustomFontEntry>,
     cache: RefCell<HashMap<FontCacheKey, Rc<CachedFont>>>,
@@ -256,9 +270,15 @@ impl FontRegistry {
 
     pub fn register_base64(&mut self, family: &str, weight: u16, italic: bool, b64: &str) {
         let decoded = if !b64.bytes().any(|b| b.is_ascii_whitespace()) {
+            if b64.len() > MAX_CUSTOM_FONT_BASE64_LEN {
+                return;
+            }
             base64::engine::general_purpose::STANDARD.decode(b64.as_bytes())
         } else {
             let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+            if clean.len() > MAX_CUSTOM_FONT_BASE64_LEN {
+                return;
+            }
             base64::engine::general_purpose::STANDARD.decode(clean.as_bytes())
         };
         if let Ok(bytes) = decoded {
@@ -267,17 +287,27 @@ impl FontRegistry {
     }
 
     pub fn register_bytes(&mut self, family: &str, weight: u16, italic: bool, bytes: &[u8]) {
+        if bytes.is_empty() || bytes.len() > MAX_CUSTOM_FONT_INPUT_BYTES {
+            return;
+        }
         // Automatically decompress WOFF2 ("wOF2") and WOFF1 ("wOFf") web fonts
         // into standard TrueType/OpenType bytes before loading into Skia.
+        // Guard against decompression bombs via header `totalSfntSize` (bytes 16..20).
         let owned_bytes: Vec<u8> = if bytes.len() >= 4 && &bytes[0..4] == b"wOF2" {
+            if !validate_woff_sfnt_size(bytes) {
+                return;
+            }
             match wuff::decompress_woff2(bytes) {
-                Ok(ttf) => ttf,
-                Err(_) => return,
+                Ok(ttf) if ttf.len() <= MAX_DECOMPRESSED_FONT_BYTES => ttf,
+                _ => return,
             }
         } else if bytes.len() >= 4 && &bytes[0..4] == b"wOFf" {
+            if !validate_woff_sfnt_size(bytes) {
+                return;
+            }
             match wuff::decompress_woff1(bytes) {
-                Ok(ttf) => ttf,
-                Err(_) => return,
+                Ok(ttf) if ttf.len() <= MAX_DECOMPRESSED_FONT_BYTES => ttf,
+                _ => return,
             }
         } else {
             bytes.to_vec()
@@ -545,5 +575,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn rejects_oversized_woff2_and_woff1_total_sfnt_size() {
+        let mut reg = FontRegistry::new();
+
+        // Crafted WOFF2 header with totalSfntSize = 64 MiB (> 32 MiB cap).
+        let mut woff2_bomb = vec![0u8; 48];
+        woff2_bomb[0..4].copy_from_slice(b"wOF2");
+        woff2_bomb[16..20].copy_from_slice(&(64u32 * 1024 * 1024).to_be_bytes());
+        assert!(!validate_woff_sfnt_size(&woff2_bomb));
+        reg.register_bytes("BombWoff2", 400, false, &woff2_bomb);
+        assert!(reg.custom.is_empty(), "oversized WOFF2 must be rejected");
+
+        // Crafted WOFF1 header with totalSfntSize = 100 MiB (> 32 MiB cap).
+        let mut woff1_bomb = vec![0u8; 44];
+        woff1_bomb[0..4].copy_from_slice(b"wOFf");
+        woff1_bomb[16..20].copy_from_slice(&(100u32 * 1024 * 1024).to_be_bytes());
+        assert!(!validate_woff_sfnt_size(&woff1_bomb));
+        reg.register_bytes("BombWoff1", 400, false, &woff1_bomb);
+        assert!(reg.custom.is_empty(), "oversized WOFF1 must be rejected");
+
+        // Truncated WOFF2 header (< 20 bytes) and zero totalSfntSize are also rejected.
+        assert!(!validate_woff_sfnt_size(b"wOF2\x00\x00"));
+        let mut zero_sfnt = vec![0u8; 48];
+        zero_sfnt[0..4].copy_from_slice(b"wOF2");
+        assert!(!validate_woff_sfnt_size(&zero_sfnt));
+
+        // Valid size within 32 MiB passes the header pre-check.
+        let mut ok_hdr = vec![0u8; 48];
+        ok_hdr[0..4].copy_from_slice(b"wOF2");
+        ok_hdr[16..20].copy_from_slice(&(1024u32 * 1024).to_be_bytes());
+        assert!(validate_woff_sfnt_size(&ok_hdr));
+
+        // Raw font > 16 MiB is rejected before touching Skia/wuff.
+        let oversized_raw = vec![0u8; MAX_CUSTOM_FONT_INPUT_BYTES + 1];
+        reg.register_bytes("TooBig", 400, false, &oversized_raw);
+        assert!(reg.custom.is_empty());
     }
 }

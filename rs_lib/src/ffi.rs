@@ -2,6 +2,8 @@ use std::cell::RefCell;
 
 use crate::render_pdf_from_json;
 
+const MAX_REQUEST_BYTES: usize = 64 * 1024 * 1024;
+
 #[derive(Default)]
 struct FfiState {
     result: Vec<u8>,
@@ -14,6 +16,9 @@ thread_local! {
 
 #[no_mangle]
 pub extern "C" fn lambda_pdf_alloc(size: usize) -> *mut u8 {
+    if size > MAX_REQUEST_BYTES {
+        return std::ptr::null_mut();
+    }
     let mut buf = Vec::<u8>::with_capacity(size);
     let ptr = buf.as_mut_ptr();
     std::mem::forget(buf);
@@ -34,6 +39,10 @@ pub unsafe extern "C" fn lambda_pdf_dealloc(ptr: *mut u8, size: usize) {
 pub unsafe extern "C" fn lambda_pdf_render(req_ptr: *const u8, req_len: usize) -> i32 {
     if req_ptr.is_null() || req_len == 0 {
         set_error("Empty render request buffer");
+        return 1;
+    }
+    if req_len > MAX_REQUEST_BYTES {
+        set_error("Render request exceeds maximum allowed size (64 MiB)");
         return 1;
     }
     let slice = std::slice::from_raw_parts(req_ptr, req_len);

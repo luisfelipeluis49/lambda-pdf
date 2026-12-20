@@ -48,16 +48,34 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y poppler-utils libfreetype-dev libfontconfig1-dev
 
       - name: Run native Rust unit tests
-        run: cargo test --manifest-path rs_lib/Cargo.toml
+        run: RUSTFLAGS="-D warnings" cargo test --lib -p lambda_pdf_rs
+
+      - name: Run native Rust unit tests (lite-fonts)
+        run: RUSTFLAGS="-D warnings" cargo test --lib -p lambda_pdf_rs --features lite-fonts
+
+      - name: Check native cdylib crate
+        run: RUSTFLAGS="-D warnings" cargo check --manifest-path native/Cargo.toml
 
       - name: Build Skia Wasm inline bundle
         run: deno task build
+
+      - name: Build lite Skia Wasm binary
+        run: deno task build:lite
+
+      - name: Build companion npm package
+        run: deno task build:npm
 
       - name: Verify formatting, linting, and type checking
         run: deno task check
 
       - name: Run Deno integration test suite
         run: deno task test
+
+      - name: Run Cloudflare Workers workerd integration test
+        run: deno task test:workers
+
+      - name: Run companion npm package + workerd lite verification
+        run: deno task test:npm
 
       - name: Run Node.js ESM smoke test
         run: node --test tests/node_smoke.test.mjs

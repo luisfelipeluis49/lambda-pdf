@@ -230,20 +230,30 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
     }
 }
 
+const MAX_IMAGE_DIM: u32 = 8192;
+const MAX_IMAGE_PIXELS: u64 = 25_000_000;
+const MAX_IMAGE_RASTER_BYTES: usize = 64 * 1024 * 1024;
+
 fn decode_image_bytes(bytes: &[u8]) -> Option<DecodedImage> {
     // 1. Try Skia's built-in encoded image decoders (PNG, JPEG, GIF) first:
     //    preserves compressed streams directly in PDF output.
     let data = Data::new_copy(bytes);
     if let Some(img) = Image::from_encoded(data) {
-        let w = img.width() as f32;
-        let h = img.height() as f32;
-        if w > 0.0 && h > 0.0 {
+        let w = img.width();
+        let h = img.height();
+        if w > 0
+            && h > 0
+            && (w as u32) <= MAX_IMAGE_DIM
+            && (h as u32) <= MAX_IMAGE_DIM
+            && (w as u64).saturating_mul(h as u64) <= MAX_IMAGE_PIXELS
+        {
             return Some(DecodedImage {
                 image: img,
-                natural_width: w,
-                natural_height: h,
+                natural_width: w as f32,
+                natural_height: h as f32,
             });
         }
+        return None;
     }
 
     // 2. Pure-Rust WebP decoder (`RIFF....WEBP`, VP8/VP8L/alpha) -> Skia RGBA raster.
@@ -251,40 +261,53 @@ fn decode_image_bytes(bytes: &[u8]) -> Option<DecodedImage> {
         if let Ok(mut decoder) = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)) {
             let (w, h) = decoder.dimensions();
             let has_alpha = decoder.has_alpha();
-            if w > 0 && h > 0 {
-                if let Some(buf_size) = decoder.output_buffer_size() {
-                    let mut raw = vec![0u8; buf_size];
-                    if decoder.read_image(&mut raw).is_ok() {
-                        let rgba: Vec<u8> = if has_alpha {
-                            raw
-                        } else {
-                            let mut out = Vec::with_capacity((w as usize) * (h as usize) * 4);
-                            for px in raw.chunks_exact(3) {
-                                out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            let pixels = (w as u64).saturating_mul(h as u64);
+            if w > 0
+                && h > 0
+                && w <= MAX_IMAGE_DIM
+                && h <= MAX_IMAGE_DIM
+                && pixels <= MAX_IMAGE_PIXELS
+            {
+                let rgba_bytes = (pixels as usize).saturating_mul(4);
+                if rgba_bytes <= MAX_IMAGE_RASTER_BYTES {
+                    if let Some(buf_size) = decoder.output_buffer_size() {
+                        if buf_size <= MAX_IMAGE_RASTER_BYTES {
+                            let mut raw = vec![0u8; buf_size];
+                            if decoder.read_image(&mut raw).is_ok() {
+                                let rgba: Vec<u8> = if has_alpha {
+                                    raw
+                                } else {
+                                    let mut out = Vec::with_capacity(rgba_bytes);
+                                    for px in raw.chunks_exact(3) {
+                                        out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                                    }
+                                    out
+                                };
+                                let alpha_type = if has_alpha {
+                                    AlphaType::Unpremul
+                                } else {
+                                    AlphaType::Opaque
+                                };
+                                let info = ImageInfo::new(
+                                    (w as i32, h as i32),
+                                    ColorType::RGBA8888,
+                                    alpha_type,
+                                    None,
+                                );
+                                let pixels_data = Data::new_copy(&rgba);
+                                let row_bytes = (w as usize) * 4;
+                                if let Some(img) = skia_safe::images::raster_from_data(
+                                    &info,
+                                    pixels_data,
+                                    row_bytes,
+                                ) {
+                                    return Some(DecodedImage {
+                                        image: img,
+                                        natural_width: w as f32,
+                                        natural_height: h as f32,
+                                    });
+                                }
                             }
-                            out
-                        };
-                        let alpha_type = if has_alpha {
-                            AlphaType::Unpremul
-                        } else {
-                            AlphaType::Opaque
-                        };
-                        let info = ImageInfo::new(
-                            (w as i32, h as i32),
-                            ColorType::RGBA8888,
-                            alpha_type,
-                            None,
-                        );
-                        let pixels = Data::new_copy(&rgba);
-                        let row_bytes = (w as usize) * 4;
-                        if let Some(img) =
-                            skia_safe::images::raster_from_data(&info, pixels, row_bytes)
-                        {
-                            return Some(DecodedImage {
-                                image: img,
-                                natural_width: w as f32,
-                                natural_height: h as f32,
-                            });
                         }
                     }
                 }

@@ -4816,20 +4816,58 @@ fn parse_transform(val: &str, fs: f32, root_fs: f32, vw: f32, vh: f32) -> Option
     found.then_some(t)
 }
 
+const MAX_GRID_REPEAT_DEPTH: usize = 2;
+const MAX_GRID_TRACKS: usize = 256;
+
 fn parse_grid_tracks(val: &str, fs: f32, root_fs: f32, vw: f32, vh: f32) -> Vec<GridTrack> {
-    if val.eq_ignore_ascii_case("none") {
-        return Vec::new();
-    }
     let mut out = Vec::new();
+    parse_grid_tracks_inner(val, fs, root_fs, vw, vh, 0, &mut out);
+    out
+}
+
+fn parse_grid_tracks_inner(
+    val: &str,
+    fs: f32,
+    root_fs: f32,
+    vw: f32,
+    vh: f32,
+    depth: usize,
+    out: &mut Vec<GridTrack>,
+) {
+    if val.eq_ignore_ascii_case("none") || out.len() >= MAX_GRID_TRACKS {
+        return;
+    }
     for tok in split_top_level_ws(val) {
+        if out.len() >= MAX_GRID_TRACKS {
+            break;
+        }
         if let Some(inner) = extract_func_arg(tok, "repeat") {
+            if depth >= MAX_GRID_REPEAT_DEPTH {
+                continue;
+            }
             let parts = split_top_level(inner, b',');
             if parts.len() >= 2 {
                 if let Ok(count) = parts[0].trim().parse::<usize>() {
                     let count = count.min(64);
-                    let repeated = parse_grid_tracks(parts[1].trim(), fs, root_fs, vw, vh);
-                    for _ in 0..count {
-                        out.extend(repeated.iter().cloned());
+                    let mut repeated = Vec::new();
+                    parse_grid_tracks_inner(
+                        parts[1].trim(),
+                        fs,
+                        root_fs,
+                        vw,
+                        vh,
+                        depth + 1,
+                        &mut repeated,
+                    );
+                    if !repeated.is_empty() {
+                        for _ in 0..count {
+                            let remaining = MAX_GRID_TRACKS.saturating_sub(out.len());
+                            if remaining == 0 {
+                                break;
+                            }
+                            let take = repeated.len().min(remaining);
+                            out.extend(repeated[..take].iter().cloned());
+                        }
                     }
                 }
             }
@@ -4837,7 +4875,6 @@ fn parse_grid_tracks(val: &str, fs: f32, root_fs: f32, vw: f32, vh: f32) -> Vec<
             out.push(track);
         }
     }
-    out
 }
 
 fn parse_single_grid_track(tok: &str, fs: f32, root_fs: f32, vw: f32, vh: f32) -> Option<GridTrack> {
@@ -6045,5 +6082,37 @@ mod tests {
         let bdo_text = &bdo.children[0];
         assert_eq!(bdo_text.style.direction, Direction::Rtl);
         assert_eq!(bdo_text.style.unicode_bidi, UnicodeBidi::BidiOverride);
+    }
+
+    #[test]
+    fn nested_grid_repeat_is_capped_without_oom() {
+        let deep = parse_grid_tracks(
+            "repeat(64, repeat(64, repeat(64, repeat(64, 1fr))))",
+            16.0,
+            16.0,
+            800.0,
+            600.0,
+        );
+        assert!(
+            deep.len() <= MAX_GRID_TRACKS,
+            "deeply nested repeat must be capped at <= {MAX_GRID_TRACKS}, got {}",
+            deep.len()
+        );
+
+        let two_level = parse_grid_tracks(
+            "repeat(64, repeat(64, 1fr))",
+            16.0,
+            16.0,
+            800.0,
+            600.0,
+        );
+        assert_eq!(
+            two_level.len(),
+            MAX_GRID_TRACKS,
+            "2-level repeat(64, repeat(64, 1fr)) should cap cleanly at {MAX_GRID_TRACKS}"
+        );
+
+        let normal = parse_grid_tracks("repeat(4, 1fr) 20px", 16.0, 16.0, 800.0, 600.0);
+        assert_eq!(normal.len(), 5);
     }
 }

@@ -185,6 +185,8 @@ export interface PageInitOptions {
   viewport?: Viewport | null;
   /** Initial default timeout in milliseconds (\`0\` disables timeout). */
   defaultTimeout?: number;
+  /** Default security and resource-limit policy for network and file asset fetches. */
+  security?: AssetSecurityOptions;
 }
 
 /**
@@ -354,7 +356,7 @@ async function main(): Promise<void> {
         "Lightweight, Puppeteer-compatible HTML-to-PDF rendering engine powered by Skia & WebAssembly. Zero Chromium binary — runs in AWS Lambda, Cloudflare Workers, Node.js, Deno, and Bun.",
       license: denoConfig.license ?? "MIT",
       type: "module",
-      sideEffects: false,
+      sideEffects: ["./mod.mjs", "./src/wasm.mjs"],
       engines: {
         node: ">=18.0.0",
       },

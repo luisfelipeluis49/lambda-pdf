@@ -64,9 +64,11 @@ async function verifyTypeDeclarations(): Promise<void> {
   try {
     const typeCheckSource = `
 import puppeteerDefault, {
+  type AssetSecurityOptions,
   Browser,
   createPDFStream,
   launch,
+  type NetworkPolicy,
   Page,
   PAPER_FORMATS_INCHES,
   PAPER_FORMATS_PT,
@@ -75,13 +77,21 @@ import puppeteerDefault, {
   type PDFOptions,
 } from "./${DIST_DIR}/mod.mjs";
 import workersDefault, {
+  type AssetSecurityOptions as WorkersAssetSecurityOptions,
   init,
   pdf as workersPdf,
   type PaperFormat,
 } from "./${DIST_DIR}/workers.mjs";
 import wasmModule from "./${DIST_DIR}/wasm.d.ts";
 
-const opts: PDFOptions = { format: "A4" satisfies PaperFormat, printBackground: true };
+const sec: AssetSecurityOptions = { blockPrivateIPs: true, maxRedirects: 3 };
+const netPolicy: NetworkPolicy = sec;
+const workersSec: WorkersAssetSecurityOptions = netPolicy;
+const opts: PDFOptions = {
+  format: "A4" satisfies PaperFormat,
+  printBackground: true,
+  security: workersSec,
+};
 const _checkMod: () => Promise<Uint8Array> = () => pdf("<h1>hi</h1>", opts);
 const _checkStream: () => Promise<ReadableStream<Uint8Array>> = () =>
   createPDFStream("<h1>hi</h1>", opts);
@@ -143,6 +153,64 @@ console.log(JSON.stringify({ bytes: bytes.byteLength, header }));
   );
 }
 
+async function verifyEsbuildTreeShakingLaunch(): Promise<void> {
+  const entrySource = `
+import { launch } from "./${DIST_DIR}/mod.mjs";
+
+const browser = await launch({ security: { blockPrivateIPs: true } });
+try {
+  const page = await browser.newPage();
+  await page.setContent("<h1>Tree-Shaken Launch Test</h1><p>esbuild bundle</p>");
+  const bytes = await page.pdf({ format: "A4", printBackground: true });
+  if (!(bytes instanceof Uint8Array)) throw new Error("Expected Uint8Array");
+  if (bytes.byteLength < 500) throw new Error("PDF too small: " + bytes.byteLength);
+  const header = new TextDecoder().decode(bytes.subarray(0, 5));
+  if (header !== "%PDF-") throw new Error("Invalid PDF header: " + header);
+  console.log(JSON.stringify({ bytes: bytes.byteLength, header }));
+} finally {
+  await browser.close();
+}
+`;
+
+  const bundled = await build({
+    stdin: {
+      contents: entrySource,
+      resolveDir: Deno.cwd(),
+      loader: "js",
+    },
+    bundle: true,
+    treeShaking: true,
+    minify: true,
+    format: "esm",
+    platform: "node",
+    target: "es2022",
+    write: false,
+  });
+
+  const tmpBundle = await Deno.makeTempFile({
+    dir: Deno.cwd(),
+    prefix: ".tmp_esbuild_treeshake_launch_",
+    suffix: ".mjs",
+  });
+  try {
+    await Deno.writeTextFile(tmpBundle, bundled.outputFiles[0].text);
+    const { stdout } = await runCmdCapture(["node", tmpBundle]);
+    const parsed = JSON.parse(stdout.trim()) as {
+      bytes: number;
+      header: string;
+    };
+    assert(
+      parsed.header === "%PDF-",
+      `Tree-shaken { launch } output header: ${parsed.header}`,
+    );
+    console.log(
+      `  esbuild tree-shake test: PASS ({ launch } -> ${parsed.bytes} bytes, ${parsed.header})`,
+    );
+  } finally {
+    await Deno.remove(tmpBundle).catch(() => {});
+  }
+}
+
 async function main(): Promise<void> {
   try {
     if (
@@ -168,10 +236,17 @@ async function main(): Promise<void> {
       name: string;
       version: string;
       type: string;
+      sideEffects?: unknown;
       exports: Record<string, unknown>;
     };
     assert(pkg.name === "@pdfs/lambda-pdf", `Unexpected pkg.name: ${pkg.name}`);
     assert(pkg.type === "module", `Unexpected pkg.type: ${pkg.type}`);
+    assert(
+      Array.isArray(pkg.sideEffects) &&
+        pkg.sideEffects.includes("./mod.mjs") &&
+        pkg.sideEffects.includes("./src/wasm.mjs"),
+      `Unexpected pkg.sideEffects: ${JSON.stringify(pkg.sideEffects)}`,
+    );
     assert(Boolean(pkg.exports["."]), "Missing '.' export");
     assert(Boolean(pkg.exports["./workers"]), "Missing './workers' export");
     assert(Boolean(pkg.exports["./wasm"]), "Missing './wasm' export");
@@ -184,6 +259,7 @@ async function main(): Promise<void> {
 
     await verifyTypeDeclarations();
     await verifyNodeEsm();
+    await verifyEsbuildTreeShakingLaunch();
 
     // Bundle dist/npm/workers.mjs with esbuild (browser platform, zero nodejs_compat).
     const bundled = await build({

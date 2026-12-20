@@ -7,12 +7,17 @@
 
 import {
   bytesToBase64,
+  DEFAULT_MAX_ASSET_BYTES,
+  DEFAULT_MAX_ASSETS,
+  DEFAULT_MAX_CONCURRENCY,
+  DEFAULT_MAX_TOTAL_ASSET_BYTES,
   fetchBytes,
-  fetchText,
   readFileBytes,
-  readTextFile,
+  validateAssetUrl,
 } from "./io.ts";
-import type { NormalizedCustomFont } from "./types.ts";
+import type { AssetSecurityOptions, NormalizedCustomFont } from "./types.ts";
+
+const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
 
 /**
  * External assets collected prior to Wasm PDF rendering.
@@ -71,7 +76,89 @@ function isRemoteOrFileUrl(url: string): boolean {
   return isHttpUrl(url) || url.startsWith("file://");
 }
 
-function resolveAssetUrl(rawRef: string, baseUrl: string): string | null {
+function canonicalizeFilePath(pathname: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  if (decoded.includes("\0") || decoded.includes("\\")) {
+    return null;
+  }
+  let prefix = "/";
+  let rest = decoded;
+  if (/^\/[A-Za-z]:\//.test(decoded)) {
+    prefix = `${decoded.slice(1, 3).toLowerCase()}/`;
+    rest = decoded.slice(3);
+  } else if (decoded.startsWith("/")) {
+    rest = decoded.slice(1);
+  }
+  const stack: string[] = [];
+  for (const seg of rest.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (stack.length > 0) stack.pop();
+      continue;
+    }
+    stack.push(seg);
+  }
+  return `${prefix}${stack.join("/")}`;
+}
+
+function isFileUrlConfinedToBase(targetUrl: string, baseUrl: string): boolean {
+  try {
+    const targetParsed = new URL(targetUrl);
+    const baseParsed = new URL(baseUrl);
+    if (targetParsed.protocol !== "file:" || baseParsed.protocol !== "file:") {
+      return false;
+    }
+    if (
+      targetParsed.hostname.toLowerCase() !== baseParsed.hostname.toLowerCase()
+    ) {
+      return false;
+    }
+    const targetPath = canonicalizeFilePath(targetParsed.pathname);
+    const baseDirUrl = new URL("./", baseParsed);
+    const baseDirPath = canonicalizeFilePath(baseDirUrl.pathname);
+    if (targetPath === null || baseDirPath === null) {
+      return false;
+    }
+    const normalizedDir = baseDirPath.endsWith("/")
+      ? baseDirPath
+      : `${baseDirPath}/`;
+    return targetPath.startsWith(normalizedDir);
+  } catch {
+    return false;
+  }
+}
+
+function isPermittedResolvedUrl(
+  resolved: string,
+  confinementBaseUrl: string,
+  security?: AssetSecurityOptions,
+): boolean {
+  if (resolved.startsWith("file://")) {
+    if (security?.allowFileAccess === false) {
+      return false;
+    }
+    if (security?.allowFileAccess === true) {
+      return validateAssetUrl(resolved, security);
+    }
+    // Default (`allowFileAccess` omitted): only permit same-directory assets of
+    // a page loaded via `page.goto("file://...")`.
+    return confinementBaseUrl.startsWith("file://") &&
+      isFileUrlConfinedToBase(resolved, confinementBaseUrl);
+  }
+  return validateAssetUrl(resolved, security);
+}
+
+function resolveAssetUrl(
+  rawRef: string,
+  baseUrl: string,
+  confinementBaseUrl: string,
+  security?: AssetSecurityOptions,
+): string | null {
   const trimmed = rawRef.trim();
   if (
     trimmed === "" ||
@@ -83,27 +170,31 @@ function resolveAssetUrl(rawRef: string, baseUrl: string): string | null {
     return null;
   }
 
-  const allowFile = baseUrl.startsWith("file://");
-
-  if (isHttpUrl(trimmed)) {
-    return trimmed;
+  let resolved: string;
+  if (isHttpUrl(trimmed) || trimmed.startsWith("file://")) {
+    try {
+      resolved = new URL(trimmed).href;
+    } catch {
+      return null;
+    }
+  } else {
+    if (!isRemoteOrFileUrl(baseUrl)) {
+      return null;
+    }
+    try {
+      resolved = new URL(trimmed, baseUrl).href;
+    } catch {
+      return null;
+    }
   }
-  if (trimmed.startsWith("file://")) {
-    return allowFile ? trimmed : null;
-  }
 
-  if (!isRemoteOrFileUrl(baseUrl)) {
+  if (!isRemoteOrFileUrl(resolved)) {
     return null;
   }
 
-  try {
-    const resolved = new URL(trimmed, baseUrl).href;
-    if (isHttpUrl(resolved)) return resolved;
-    if (resolved.startsWith("file://") && allowFile) return resolved;
-    return null;
-  } catch {
-    return null;
-  }
+  return isPermittedResolvedUrl(resolved, confinementBaseUrl, security)
+    ? resolved
+    : null;
 }
 
 function fileUrlToPath(fileUrl: string): string {
@@ -116,24 +207,89 @@ function fileUrlToPath(fileUrl: string): string {
   return pathname;
 }
 
-async function loadTextResource(
-  url: string,
-  signal?: AbortSignal,
-): Promise<string> {
-  if (url.startsWith("file://")) {
-    return await readTextFile(fileUrlToPath(url));
-  }
-  return await fetchText(url, signal);
+interface FetchBudget {
+  readonly maxAssetBytes: number;
+  readonly maxTotalAssetBytes: number;
+  usedBytes: number;
 }
 
 async function loadBinaryResource(
   url: string,
+  budget: FetchBudget,
   signal?: AbortSignal,
+  security?: AssetSecurityOptions,
 ): Promise<Uint8Array> {
-  if (url.startsWith("file://")) {
-    return await readFileBytes(fileUrlToPath(url));
+  const remaining = budget.maxTotalAssetBytes - budget.usedBytes;
+  if (remaining <= 0) {
+    throw new Error(
+      `Total asset byte budget (${budget.maxTotalAssetBytes} bytes) exhausted before fetching "${url}".`,
+    );
   }
-  return await fetchBytes(url, signal);
+  const perAssetCap = Math.min(budget.maxAssetBytes, remaining);
+
+  let bytes: Uint8Array;
+  if (url.startsWith("file://")) {
+    bytes = await readFileBytes(fileUrlToPath(url));
+    if (bytes.byteLength > perAssetCap) {
+      throw new Error(
+        `Local asset "${url}" exceeds maximum allowed size (${perAssetCap} bytes).`,
+      );
+    }
+  } else {
+    bytes = await fetchBytes(url, signal, {
+      ...security,
+      maxAssetBytes: perAssetCap,
+    });
+  }
+
+  if (budget.usedBytes + bytes.byteLength > budget.maxTotalAssetBytes) {
+    throw new Error(
+      `Total asset byte budget (${budget.maxTotalAssetBytes} bytes) exceeded while loading "${url}".`,
+    );
+  }
+  budget.usedBytes += bytes.byteLength;
+  return bytes;
+}
+
+async function loadTextResource(
+  url: string,
+  budget: FetchBudget,
+  signal?: AbortSignal,
+  security?: AssetSecurityOptions,
+): Promise<string> {
+  const bytes = await loadBinaryResource(url, budget, signal, security);
+  return utf8Decoder.decode(bytes);
+}
+
+async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  if (items.length === 0) {
+    return [];
+  }
+  const results = new Array<PromiseSettledResult<R>>(items.length);
+  const poolSize = Math.max(1, Math.min(limit, items.length));
+  let nextIdx = 0;
+
+  const runWorker = async (): Promise<void> => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= items.length) {
+        return;
+      }
+      try {
+        const value = await worker(items[idx]);
+        results[idx] = { status: "fulfilled", value };
+      } catch (reason) {
+        results[idx] = { status: "rejected", reason };
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: poolSize }, () => runWorker()));
+  return results;
 }
 
 function parseFontWeight(raw: string | undefined): number {
@@ -203,6 +359,8 @@ function stripCssQuotes(value: string): string {
 function extractFontFaceSpecs(
   css: string,
   cssBaseUrl: string,
+  confinementBaseUrl: string,
+  security?: AssetSecurityOptions,
 ): FontFaceSpec[] {
   const specs: FontFaceSpec[] = [];
   FONT_FACE_RE.lastIndex = 0;
@@ -240,7 +398,12 @@ function extractFontFaceSpecs(
         }
         continue;
       }
-      const resolved = resolveAssetUrl(rawUrl, cssBaseUrl);
+      const resolved = resolveAssetUrl(
+        rawUrl,
+        cssBaseUrl,
+        confinementBaseUrl,
+        security,
+      );
       if (resolved !== null) {
         candidateUrls.push(resolved);
       }
@@ -301,6 +464,7 @@ function throwIfAborted(signal?: AbortSignal): void {
  * @param baseUrl - Base URL used to resolve relative asset references.
  * @param waitForFonts - When `false`, skips fetching external `@font-face` fonts.
  * @param signal - Optional abort signal for timeout/cancellation.
+ * @param security - Optional security & resource-limit policy.
  */
 export async function collectRemoteAssets(
   html: string,
@@ -308,24 +472,49 @@ export async function collectRemoteAssets(
   baseUrl: string,
   waitForFonts: boolean,
   signal?: AbortSignal,
+  security?: AssetSecurityOptions,
 ): Promise<CollectedAssets> {
   throwIfAborted(signal);
+
+  const maxAssets = Math.max(
+    0,
+    Math.floor(security?.maxAssets ?? DEFAULT_MAX_ASSETS),
+  );
+  const maxConcurrency = Math.max(
+    1,
+    Math.floor(security?.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY),
+  );
+  const budget: FetchBudget = {
+    maxAssetBytes: Math.max(
+      0,
+      Math.floor(security?.maxAssetBytes ?? DEFAULT_MAX_ASSET_BYTES),
+    ),
+    maxTotalAssetBytes: Math.max(
+      0,
+      Math.floor(security?.maxTotalAssetBytes ?? DEFAULT_MAX_TOTAL_ASSET_BYTES),
+    ),
+    usedBytes: 0,
+  };
+  let scheduledAssets = 0;
 
   // 1. Discover external <link rel="stylesheet" href="..."> URLs (preserve order, deduplicate).
   const stylesheetUrls: string[] = [];
   const seenStylesheets = new Set<string>();
   LINK_TAG_RE.lastIndex = 0;
   let linkMatch: RegExpExecArray | null;
-  while ((linkMatch = LINK_TAG_RE.exec(html)) !== null) {
+  while (
+    scheduledAssets < maxAssets && (linkMatch = LINK_TAG_RE.exec(html)) !== null
+  ) {
     const attrs = parseTagAttributes(linkMatch[0]);
     const relTokens = (attrs.rel ?? "").toLowerCase().split(/\s+/);
     if (!relTokens.includes("stylesheet") || !attrs.href) {
       continue;
     }
-    const resolved = resolveAssetUrl(attrs.href, baseUrl);
+    const resolved = resolveAssetUrl(attrs.href, baseUrl, baseUrl, security);
     if (resolved !== null && !seenStylesheets.has(resolved)) {
       seenStylesheets.add(resolved);
       stylesheetUrls.push(resolved);
+      scheduledAssets++;
     }
   }
 
@@ -339,47 +528,67 @@ export async function collectRemoteAssets(
     if (!rawSrc) {
       continue;
     }
-    const resolved = resolveAssetUrl(rawSrc, baseUrl);
+    const resolved = resolveAssetUrl(rawSrc, baseUrl, baseUrl, security);
     if (resolved === null) {
       continue;
     }
     let refs = imageRefsByResolvedUrl.get(resolved);
     if (!refs) {
+      if (scheduledAssets >= maxAssets) {
+        continue;
+      }
       refs = new Set<string>();
       imageRefsByResolvedUrl.set(resolved, refs);
+      scheduledAssets++;
     }
     refs.add(rawSrc);
   }
 
-  // 3. Fetch stylesheets and images concurrently.
-  const stylesheetPromises = stylesheetUrls.map(async (url) => ({
-    url,
-    css: await loadTextResource(url, signal),
-  }));
+  // 3. Fetch stylesheets and images through a bounded concurrency pool.
+  type PrimaryTask =
+    | { kind: "stylesheet"; url: string }
+    | { kind: "image"; url: string };
+  const primaryTasks: PrimaryTask[] = [
+    ...stylesheetUrls.map((url): PrimaryTask => ({ kind: "stylesheet", url })),
+    ...Array.from(imageRefsByResolvedUrl.keys()).map((url): PrimaryTask => ({
+      kind: "image",
+      url,
+    })),
+  ];
 
-  const uniqueImageUrls = Array.from(imageRefsByResolvedUrl.keys());
-  const imagePromises = uniqueImageUrls.map(async (url) => ({
-    url,
-    base64: bytesToBase64(await loadBinaryResource(url, signal)),
-  }));
-
-  const [stylesheetResults, imageResults] = await Promise.all([
-    Promise.allSettled(stylesheetPromises),
-    Promise.allSettled(imagePromises),
-  ]);
+  const primaryResults = await runWithConcurrency(
+    primaryTasks,
+    maxConcurrency,
+    async (task) => {
+      throwIfAborted(signal);
+      if (task.kind === "stylesheet") {
+        return {
+          kind: "stylesheet" as const,
+          url: task.url,
+          css: await loadTextResource(task.url, budget, signal, security),
+        };
+      }
+      return {
+        kind: "image" as const,
+        url: task.url,
+        base64: bytesToBase64(
+          await loadBinaryResource(task.url, budget, signal, security),
+        ),
+      };
+    },
+  );
 
   throwIfAborted(signal);
 
   const fetchedStylesheets: Array<{ url: string; css: string }> = [];
-  for (const res of stylesheetResults) {
-    if (res.status === "fulfilled") {
-      fetchedStylesheets.push(res.value);
-    }
-  }
-
   const images: Record<string, string> = {};
-  for (const res of imageResults) {
-    if (res.status === "fulfilled") {
+  for (const res of primaryResults) {
+    if (res.status !== "fulfilled") {
+      continue;
+    }
+    if (res.value.kind === "stylesheet") {
+      fetchedStylesheets.push({ url: res.value.url, css: res.value.css });
+    } else {
       const { url, base64 } = res.value;
       const rawRefs = imageRefsByResolvedUrl.get(url);
       if (rawRefs && rawRefs.size > 0) {
@@ -398,17 +607,22 @@ export async function collectRemoteAssets(
     const fontSpecs: FontFaceSpec[] = [];
 
     for (const inlineCss of extractInlineStyleBlocks(html)) {
-      fontSpecs.push(...extractFontFaceSpecs(inlineCss, baseUrl));
+      fontSpecs.push(
+        ...extractFontFaceSpecs(inlineCss, baseUrl, baseUrl, security),
+      );
     }
     for (const css of extraCss) {
-      fontSpecs.push(...extractFontFaceSpecs(css, baseUrl));
+      fontSpecs.push(...extractFontFaceSpecs(css, baseUrl, baseUrl, security));
     }
     for (const sheet of fetchedStylesheets) {
-      fontSpecs.push(...extractFontFaceSpecs(sheet.css, sheet.url));
+      fontSpecs.push(
+        ...extractFontFaceSpecs(sheet.css, sheet.url, baseUrl, security),
+      );
     }
 
     if (fontSpecs.length > 0) {
       const fontBytesByUrl = new Map<string, string>();
+      const seenRemoteFonts = new Set<string>();
       const remoteFontUrls: string[] = [];
       for (const spec of fontSpecs) {
         if (spec.resolvedUrl.startsWith("data:inline;base64,")) {
@@ -416,16 +630,27 @@ export async function collectRemoteAssets(
             spec.resolvedUrl,
             spec.resolvedUrl.slice("data:inline;base64,".length),
           );
-        } else if (!fontBytesByUrl.has(spec.resolvedUrl)) {
+        } else if (
+          !seenRemoteFonts.has(spec.resolvedUrl) &&
+          scheduledAssets < maxAssets
+        ) {
+          seenRemoteFonts.add(spec.resolvedUrl);
           remoteFontUrls.push(spec.resolvedUrl);
+          scheduledAssets++;
         }
       }
-      const uniqueFontUrls = Array.from(new Set(remoteFontUrls));
-      const fontResults = await Promise.allSettled(
-        uniqueFontUrls.map(async (url) => ({
-          url,
-          base64: bytesToBase64(await loadBinaryResource(url, signal)),
-        })),
+      const fontResults = await runWithConcurrency(
+        remoteFontUrls,
+        maxConcurrency,
+        async (url) => {
+          throwIfAborted(signal);
+          return {
+            url,
+            base64: bytesToBase64(
+              await loadBinaryResource(url, budget, signal, security),
+            ),
+          };
+        },
       );
 
       throwIfAborted(signal);

@@ -31,14 +31,28 @@
  */
 
 import { ensureDefaultWasmLoader } from "./src/wasm.ts";
-import { Browser, launch } from "./src/browser.ts";
+import { Browser, launch as baseLaunch } from "./src/browser.ts";
 import { createPdfReadableStream } from "./src/io.ts";
 import { Page } from "./src/page.ts";
-import type { PDFOptions } from "./src/types.ts";
+import type { LaunchOptions, PDFOptions } from "./src/types.ts";
 
 ensureDefaultWasmLoader();
 
-export { Browser, launch, Page };
+export { Browser, Page };
+
+/**
+ * Launches a lightweight, Puppeteer-compatible {@link Browser} instance backed
+ * by WebAssembly and Skia (no Chromium binary required).
+ *
+ * Ensures the default WebAssembly loader is registered even when tree-shaking
+ * bundlers import only `{ launch }` from `@pdfs/lambda-pdf`.
+ *
+ * @param options - Optional Puppeteer-compatible launch options.
+ */
+export function launch(options?: LaunchOptions): Promise<Browser> {
+  ensureDefaultWasmLoader();
+  return baseLaunch(options);
+}
 
 export {
   hasNativeRenderer,
@@ -53,12 +67,14 @@ export {
 } from "./src/paper.ts";
 
 export type {
+  AssetSecurityOptions,
   CustomFontInput,
   FrameAddStyleTagOptions,
   GoToOptions,
   LaunchOptions,
   LowerCasePaperFormat,
   MediaFeature,
+  NetworkPolicy,
   PaperFormat,
   PDFMargin,
   PDFMetadata,

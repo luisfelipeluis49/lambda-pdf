@@ -59,6 +59,7 @@ jobs:
         run: |
           deno task check
           deno task test
+          deno task test:workers
           node --test tests/node_smoke.test.mjs
 
       - name: Publish @pdfs/lambda-pdf to JSR

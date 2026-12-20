@@ -21,6 +21,7 @@ import {
   validateScale,
 } from "./paper.ts";
 import type {
+  AssetSecurityOptions,
   CustomFontInput,
   FrameAddStyleTagOptions,
   GoToOptions,
@@ -47,6 +48,8 @@ export interface PageInitOptions {
   viewport?: Viewport | null;
   /** Initial default timeout in milliseconds (`0` disables timeout). */
   defaultTimeout?: number;
+  /** Default security and resource-limit policy for network and file asset fetches. */
+  security?: AssetSecurityOptions;
 }
 
 function createAbortError(signal?: AbortSignal): Error {
@@ -140,6 +143,7 @@ export class Page {
   private _extraCss: string[] = [];
   private _customFonts: NormalizedCustomFont[] = [];
   private _defaultTimeout: number;
+  private _security?: AssetSecurityOptions;
 
   /**
    * Creates a new `Page` instance.
@@ -161,6 +165,19 @@ export class Page {
       this._viewport = { ...DEFAULT_VIEWPORT };
     }
     this._defaultTimeout = options?.defaultTimeout ?? DEFAULT_TIMEOUT_MS;
+    this._security = options?.security ? { ...options.security } : undefined;
+  }
+
+  private _mergeSecurity(
+    override?: AssetSecurityOptions,
+  ): AssetSecurityOptions | undefined {
+    if (!override) {
+      return this._security;
+    }
+    if (!this._security) {
+      return override;
+    }
+    return { ...this._security, ...override };
   }
 
   private _assertOpen(): void {
@@ -182,6 +199,7 @@ export class Page {
       this._assertOpen();
       throwIfAborted(options?.signal);
       this._html = html;
+      this._url = "about:blank";
       return Promise.resolve();
     } catch (err) {
       return Promise.reject(err);
@@ -218,6 +236,12 @@ export class Page {
     }
 
     if (lower.startsWith("file://")) {
+      const security = this._mergeSecurity(options?.security);
+      if (security?.allowFileAccess === false) {
+        throw new Error(
+          `Blocked file:// navigation in Page.goto(): "${url}".`,
+        );
+      }
       const path = fileUrlToPath(trimmed);
       this._html = await readTextFile(path);
       this._url = trimmed;
@@ -225,13 +249,14 @@ export class Page {
     }
 
     if (lower.startsWith("http://") || lower.startsWith("https://")) {
+      const security = this._mergeSecurity(options?.security);
       const timeoutMs = options?.timeout ?? this._defaultTimeout;
       const { controller, cleanup } = createTimeoutController(
         timeoutMs,
         options?.signal,
       );
       try {
-        const html = await fetchText(trimmed, controller.signal);
+        const html = await fetchText(trimmed, controller.signal, security);
         throwIfAborted(controller.signal);
         this._html = html;
         this._url = trimmed;
@@ -261,9 +286,18 @@ export class Page {
       return;
     }
     if (options.url !== undefined) {
-      const css = await fetchText(options.url);
-      this._extraCss.push(css);
-      return;
+      const security = this._mergeSecurity(options.security);
+      const { controller, cleanup } = createTimeoutController(
+        this._defaultTimeout,
+      );
+      try {
+        const css = await fetchText(options.url, controller.signal, security);
+        throwIfAborted(controller.signal);
+        this._extraCss.push(css);
+        return;
+      } finally {
+        cleanup();
+      }
     }
     throw new TypeError(
       'Page.addStyleTag() requires one of "content", "path", or "url".',
@@ -462,12 +496,14 @@ export class Page {
         : "print";
 
       const waitForFonts = options.waitForFonts ?? true;
+      const security = this._mergeSecurity(options.security);
       const assets = await collectRemoteAssets(
         this._html,
         this._extraCss,
         this._url,
         waitForFonts,
         controller.signal,
+        security,
       );
 
       throwIfAborted(controller.signal);

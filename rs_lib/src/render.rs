@@ -690,6 +690,7 @@ fn paint_box(
     if !is_repeat_header {
         if let Some(anchor) = &b.anchor_id {
             if !anchor.is_empty()
+                && !anchor.as_bytes().contains(&0)
                 && (child_in_transform
                     || (b.y >= ctx.slice_top - 1.0 && b.y <= ctx.slice_bottom + 1.0))
             {
@@ -1154,21 +1155,48 @@ fn paint_inline_run(
     }
 }
 
-fn emit_link_annotation(canvas: &Canvas, rect: Rect, href: &str) {
+#[derive(Debug, PartialEq, Eq)]
+enum SanitizedLink<'a> {
+    Destination(&'a str),
+    Uri(&'a str),
+}
+
+fn has_safe_uri_scheme(s: &str) -> bool {
+    const SAFE_SCHEMES: &[&str] = &["http://", "https://", "mailto:", "tel:"];
+    SAFE_SCHEMES.iter().any(|scheme| {
+        s.len() >= scheme.len()
+            && s.is_char_boundary(scheme.len())
+            && s[..scheme.len()].eq_ignore_ascii_case(scheme)
+    })
+}
+
+fn sanitize_link_href(href: &str) -> Option<SanitizedLink<'_>> {
     let trimmed = href.trim();
-    if trimmed.is_empty() {
-        return;
+    if trimmed.is_empty() || trimmed.as_bytes().contains(&0) {
+        return None;
     }
     if let Some(dest) = trimmed.strip_prefix('#') {
-        if !dest.is_empty() {
+        return (!dest.is_empty()).then_some(SanitizedLink::Destination(dest));
+    }
+    if has_safe_uri_scheme(trimmed) {
+        return Some(SanitizedLink::Uri(trimmed));
+    }
+    None
+}
+
+fn emit_link_annotation(canvas: &Canvas, rect: Rect, href: &str) {
+    match sanitize_link_href(href) {
+        Some(SanitizedLink::Destination(dest)) => {
             let mut cstr = dest.as_bytes().to_vec();
             cstr.push(0);
             canvas.annotate_link_to_destination(rect, &Data::new_copy(&cstr));
         }
-    } else {
-        let mut cstr = trimmed.as_bytes().to_vec();
-        cstr.push(0);
-        canvas.annotate_rect_with_url(rect, &Data::new_copy(&cstr));
+        Some(SanitizedLink::Uri(uri)) => {
+            let mut cstr = uri.as_bytes().to_vec();
+            cstr.push(0);
+            canvas.annotate_rect_with_url(rect, &Data::new_copy(&cstr));
+        }
+        None => {}
     }
 }
 
@@ -1947,5 +1975,55 @@ mod tests {
             !raw.contains("/Title (P)"),
             "paragraph tag names should not appear as outline titles"
         );
+    }
+
+    #[test]
+    fn dangerous_link_schemes_and_nul_bytes_are_filtered() {
+        assert_eq!(
+            sanitize_link_href("https://example.com/docs"),
+            Some(SanitizedLink::Uri("https://example.com/docs"))
+        );
+        assert_eq!(
+            sanitize_link_href("HTTP://example.com"),
+            Some(SanitizedLink::Uri("HTTP://example.com"))
+        );
+        assert_eq!(
+            sanitize_link_href("mailto:support@example.com"),
+            Some(SanitizedLink::Uri("mailto:support@example.com"))
+        );
+        assert_eq!(
+            sanitize_link_href("tel:+15551234567"),
+            Some(SanitizedLink::Uri("tel:+15551234567"))
+        );
+        assert_eq!(
+            sanitize_link_href("#section-2"),
+            Some(SanitizedLink::Destination("section-2"))
+        );
+
+        assert_eq!(sanitize_link_href("javascript:alert(1)"), None);
+        assert_eq!(sanitize_link_href("JaVaScRiPt:alert(1)"), None);
+        assert_eq!(sanitize_link_href("file:///etc/passwd"), None);
+        assert_eq!(sanitize_link_href("data:text/html,<script>alert(1)</script>"), None);
+        assert_eq!(sanitize_link_href("vbscript:msgbox(1)"), None);
+        assert_eq!(sanitize_link_href("https://example.com/\0evil"), None);
+        assert_eq!(sanitize_link_href("#bad\0anchor"), None);
+
+        let req = RenderRequest {
+            html: r#"<html><body>
+                <p><a href="javascript:alert(1)">XSS</a></p>
+                <p><a href="file:///etc/passwd">Local</a></p>
+                <p><a href="data:text/html,hi">Data</a></p>
+                <p><a href="vbscript:evil">VB</a></p>
+                <p><a href="https://safe.example.com/ok">Safe</a></p>
+            </body></html>"#
+                .to_string(),
+            ..RenderRequest::default()
+        };
+        let bytes = render_document(&req).expect("render should succeed");
+        let raw = String::from_utf8_lossy(&bytes);
+        assert!(raw.contains("https://safe.example.com/ok"), "safe URI must be preserved");
+        assert!(!raw.contains("javascript:alert"), "javascript: URI must be stripped");
+        assert!(!raw.contains("file:///etc/passwd"), "file: URI must be stripped");
+        assert!(!raw.contains("vbscript:evil"), "vbscript: URI must be stripped");
     }
 }

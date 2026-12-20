@@ -5,7 +5,7 @@
  */
 
 import { Page } from "./page.ts";
-import type { LaunchOptions, Viewport } from "./types.ts";
+import type { AssetSecurityOptions, LaunchOptions, Viewport } from "./types.ts";
 
 const DEFAULT_VIEWPORT: Readonly<Viewport> = { width: 800, height: 600 };
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -19,6 +19,7 @@ export class Browser {
   private _pages: Set<Page> = new Set();
   private _defaultViewport: Viewport | null;
   private _defaultTimeout: number;
+  private _security?: AssetSecurityOptions;
 
   /**
    * Creates a new `Browser` instance.
@@ -30,6 +31,7 @@ export class Browser {
       ? { ...DEFAULT_VIEWPORT }
       : options.defaultViewport;
     this._defaultTimeout = options?.timeout ?? DEFAULT_TIMEOUT_MS;
+    this._security = options?.security ? { ...options.security } : undefined;
   }
 
   /**
@@ -56,6 +58,7 @@ export class Browser {
     const page = new Page({
       viewport: this._defaultViewport,
       defaultTimeout: this._defaultTimeout,
+      security: this._security,
     });
     this._pages.add(page);
     return Promise.resolve(page);

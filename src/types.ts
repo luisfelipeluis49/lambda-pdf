@@ -86,6 +86,88 @@ export interface PDFMargin {
 }
 
 /**
+ * Security and resource-limit policy governing network and filesystem asset
+ * fetches performed during `Page.goto()`, `Page.addStyleTag()`, and
+ * `Page.pdf()`.
+ */
+export interface AssetSecurityOptions {
+  /**
+   * Allow outbound HTTP(S) network fetches for remote stylesheets, images,
+   * fonts, and `Page.goto("http(s)://...")`.
+   *
+   * @defaultValue `true`
+   */
+  allowNetwork?: boolean;
+
+  /**
+   * Allow reading local `file://` subresources. When omitted (`undefined`),
+   * `file://` subresources are permitted only for same-directory assets of a
+   * page navigated via `Page.goto("file://...")`. Pass `true` to allow
+   * `file://` access explicitly, or `false` to disable all `file://` reads.
+   *
+   * @defaultValue `false`
+   */
+  allowFileAccess?: boolean;
+
+  /**
+   * Block requests targeting loopback, RFC 1918 private networks, link-local
+   * ranges, cloud metadata endpoints (`169.254.169.254`, `fd00:ec2::254`,
+   * `metadata.google.internal`), `.local`, and `.internal` hostnames.
+   *
+   * @defaultValue `true`
+   */
+  blockPrivateIPs?: boolean;
+
+  /**
+   * Optional explicit hostname allowlist (case-insensitive, e.g.
+   * `["127.0.0.1"]` or `["assets.example.com"]`). Overrides `blockPrivateIPs`
+   * for explicitly listed hosts and restricts fetches to listed hosts.
+   */
+  allowedHosts?: readonly string[];
+
+  /**
+   * Maximum number of HTTP redirects to follow per request.
+   *
+   * @defaultValue `3`
+   */
+  maxRedirects?: number;
+
+  /**
+   * Maximum response body size in bytes for a single fetched asset.
+   *
+   * @defaultValue `10485760` (10 MiB)
+   */
+  maxAssetBytes?: number;
+
+  /**
+   * Maximum cumulative bytes fetched across all subresources in a single render.
+   *
+   * @defaultValue `26214400` (25 MiB)
+   */
+  maxTotalAssetBytes?: number;
+
+  /**
+   * Maximum number of external subresources (stylesheets, images, fonts)
+   * fetched during a single render.
+   *
+   * @defaultValue `50`
+   */
+  maxAssets?: number;
+
+  /**
+   * Maximum number of concurrent subresource fetches.
+   *
+   * @defaultValue `6`
+   */
+  maxConcurrency?: number;
+}
+
+/**
+ * Alias for {@link AssetSecurityOptions}.
+ */
+export type NetworkPolicy = AssetSecurityOptions;
+
+/**
  * Extended PDF document metadata and PDF/A conformance options.
  */
 export interface PDFMetadata {
@@ -253,6 +335,12 @@ export interface PDFOptions {
    * and optional PDF/A-2b conformance flag.
    */
   metadata?: PDFMetadata;
+
+  /**
+   * Optional security and resource-limit policy for external asset fetches
+   * during PDF rendering.
+   */
+  security?: AssetSecurityOptions;
 }
 
 /**
@@ -310,6 +398,12 @@ export interface GoToOptions extends WaitForOptions {
    * Referrer policy header value.
    */
   referrerPolicy?: string;
+
+  /**
+   * Optional security and resource-limit policy overriding the page default
+   * for this navigation.
+   */
+  security?: AssetSecurityOptions;
 }
 
 /**
@@ -335,6 +429,12 @@ export interface FrameAddStyleTagOptions {
    * Raw CSS content to be injected into the frame.
    */
   content?: string;
+
+  /**
+   * Optional security and resource-limit policy overriding the page default
+   * when fetching a stylesheet via `url`.
+   */
+  security?: AssetSecurityOptions;
 }
 
 /**
@@ -426,6 +526,12 @@ export interface LaunchOptions {
    * Sets the viewport for each page. Pass `null` to disable default viewport.
    */
   defaultViewport?: Viewport | null;
+
+  /**
+   * Default security and resource-limit policy inherited by every {@link Page}
+   * created by this browser.
+   */
+  security?: AssetSecurityOptions;
 
   /**
    * Additional Puppeteer launch options accepted for drop-in compatibility.
