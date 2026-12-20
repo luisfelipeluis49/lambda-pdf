@@ -66,6 +66,7 @@ async function verifyTypeDeclarations(): Promise<void> {
 import puppeteerDefault, {
   type AssetSecurityOptions,
   Browser,
+  type CookieParam,
   createPDFStream,
   launch,
   type NetworkPolicy,
@@ -74,29 +75,58 @@ import puppeteerDefault, {
   PAPER_FORMATS_PT,
   PAPER_FORMATS_PX,
   pdf,
+  type PDFAttachment,
+  type PDFEncryptionOptions,
+  type PDFMetadata,
   type PDFOptions,
+  type PDFSignCallback,
+  type RenderWarning,
 } from "./${DIST_DIR}/mod.mjs";
 import workersDefault, {
   type AssetSecurityOptions as WorkersAssetSecurityOptions,
+  type CookieParam as WorkersCookieParam,
   init,
   pdf as workersPdf,
   type PaperFormat,
+  type RenderWarning as WorkersRenderWarning,
 } from "./${DIST_DIR}/workers.mjs";
 import wasmModule from "./${DIST_DIR}/wasm.d.ts";
 
 const sec: AssetSecurityOptions = { blockPrivateIPs: true, maxRedirects: 3 };
 const netPolicy: NetworkPolicy = sec;
 const workersSec: WorkersAssetSecurityOptions = netPolicy;
+const att: PDFAttachment = { name: "factur-x.xml", data: "<xml/>", mimeType: "text/xml", relationship: "Alternative" };
+const enc: PDFEncryptionOptions = { userPassword: "u", ownerPassword: "o", permissions: { printing: "highResolution", copying: true } };
+const meta: PDFMetadata = { title: "Doc", pdfa: "3b", pdfua: true };
+const signer: PDFSignCallback = (digest: Uint8Array) => digest;
+const cookie: CookieParam = { name: "sid", value: "abc", domain: "example.com", path: "/" };
+const _wCookie: WorkersCookieParam = cookie;
+const onWarning = (w: RenderWarning): void => { const _ww: WorkersRenderWarning = w; void _ww; };
 const opts: PDFOptions = {
   format: "A4" satisfies PaperFormat,
   printBackground: true,
+  imageQuality: 85,
+  maxImageDpi: 150,
+  metadata: meta,
+  attachments: [att],
+  encryption: enc,
+  sign: signer,
   security: workersSec,
+  onWarning,
 };
 const _checkMod: () => Promise<Uint8Array> = () => pdf("<h1>hi</h1>", opts);
 const _checkStream: () => Promise<ReadableStream<Uint8Array>> = () =>
   createPDFStream("<h1>hi</h1>", opts);
-const _checkLaunch: () => Promise<Browser> = () => launch();
-const _checkPage: Page = new Page();
+const _checkLaunch: () => Promise<Browser> = () => launch({ onWarning });
+const _checkPage: Page = new Page({ onWarning });
+const _checkPageMethods = async (b: Browser, p: Page): Promise<boolean> => {
+  p.setDefaultNavigationTimeout(10_000);
+  await p.setExtraHTTPHeaders({ Authorization: "Bearer tok" });
+  await p.setUserAgent("CustomUA/1.0");
+  await p.setCookie(cookie);
+  await p.setJavaScriptEnabled(false);
+  return b.isConnected();
+};
 const _checkDefault: typeof puppeteerDefault.pdf = pdf;
 const _checkWorkersInit: (m: WebAssembly.Module) => void = init;
 const _checkWasm: WebAssembly.Module = wasmModule;
@@ -108,10 +138,12 @@ void [
   PAPER_FORMATS_INCHES,
   PAPER_FORMATS_PT,
   PAPER_FORMATS_PX,
+  _wCookie,
   _checkMod,
   _checkStream,
   _checkLaunch,
   _checkPage,
+  _checkPageMethods,
   _checkDefault,
   _checkWorkersInit,
   _checkWorkers,

@@ -7,6 +7,24 @@
 
 import type { AssetSecurityOptions } from "./types.ts";
 
+/**
+ * Optional HTTP headers and referrer configuration forwarded to `fetch()`.
+ */
+export interface FetchRequestOptions {
+  /** Additional HTTP headers (e.g. from `page.setExtraHTTPHeaders` or `setUserAgent`). */
+  headers?: Record<string, string>;
+  /** Optional `Referer` header value (takes precedence over `headers`). */
+  referer?: string;
+  /** Optional `ReferrerPolicy` value forwarded to `fetch()`. */
+  referrerPolicy?: string;
+  /**
+   * Optional per-URL header resolver invoked for each request and redirect
+   * target (used to attach matching `Cookie` headers without leaking cookies
+   * across hosts).
+   */
+  resolveHeaders?: (targetUrl: string) => Record<string, string> | undefined;
+}
+
 /** Default maximum HTTP redirects followed per fetch. */
 export const DEFAULT_MAX_REDIRECTS: number = 3;
 
@@ -498,11 +516,64 @@ function isGoogleFontsCssUrl(url: string): boolean {
 const IMAGE_ACCEPT_HEADER =
   "image/webp,image/png,image/jpeg,image/svg+xml,image/gif,*/*;q=0.8";
 
+const VALID_REFERRER_POLICIES: ReadonlySet<string> = new Set([
+  "",
+  "no-referrer",
+  "no-referrer-when-downgrade",
+  "origin",
+  "origin-when-cross-origin",
+  "same-origin",
+  "strict-origin",
+  "strict-origin-when-cross-origin",
+  "unsafe-url",
+]);
+
+function setHeaderCaseInsensitive(
+  target: Record<string, string>,
+  key: string,
+  value: string,
+): void {
+  const lower = key.toLowerCase();
+  for (const existing of Object.keys(target)) {
+    if (existing.toLowerCase() === lower) {
+      delete target[existing];
+    }
+  }
+  target[key] = value;
+}
+
+function hasHeaderCaseInsensitive(
+  target: Record<string, string>,
+  key: string,
+): boolean {
+  const lower = key.toLowerCase();
+  for (const existing of Object.keys(target)) {
+    if (existing.toLowerCase() === lower) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getHeaderCaseInsensitive(
+  target: Record<string, string>,
+  key: string,
+): string | undefined {
+  const lower = key.toLowerCase();
+  for (const existing of Object.keys(target)) {
+    if (existing.toLowerCase() === lower) {
+      return target[existing];
+    }
+  }
+  return undefined;
+}
+
 async function fetchBoundedBytes(
   url: string,
   signal?: AbortSignal,
   security?: AssetSecurityOptions,
-  extraHeaders?: Record<string, string>,
+  defaultHeaders?: Record<string, string>,
+  requestOptions?: FetchRequestOptions,
 ): Promise<Uint8Array> {
   const networkPolicy: AssetSecurityOptions = {
     ...security,
@@ -524,16 +595,59 @@ async function fetchBoundedBytes(
     );
   }
 
-  for (let redirectCount = 0;; redirectCount++) {
-    let headers: Record<string, string> | undefined = extraHeaders
-      ? { ...extraHeaders }
+  const normalizedReferrerPolicy = requestOptions?.referrerPolicy !== undefined
+    ? requestOptions.referrerPolicy.trim().toLowerCase()
+    : undefined;
+  const referrerPolicy: ReferrerPolicy | undefined =
+    normalizedReferrerPolicy !== undefined &&
+      VALID_REFERRER_POLICIES.has(normalizedReferrerPolicy)
+      ? (normalizedReferrerPolicy as ReferrerPolicy)
       : undefined;
-    if (isGoogleFontsCssUrl(currentUrl)) {
-      headers = { ...(headers ?? {}), "User-Agent": MODERN_BROWSER_USER_AGENT };
+
+  for (let redirectCount = 0;; redirectCount++) {
+    const headers: Record<string, string> = {};
+    if (defaultHeaders) {
+      for (const [k, v] of Object.entries(defaultHeaders)) {
+        setHeaderCaseInsensitive(headers, k, v);
+      }
     }
+    if (requestOptions?.headers) {
+      for (const [k, v] of Object.entries(requestOptions.headers)) {
+        setHeaderCaseInsensitive(headers, k, v);
+      }
+    }
+    if (requestOptions?.resolveHeaders) {
+      const perUrlHeaders = requestOptions.resolveHeaders(currentUrl);
+      if (perUrlHeaders) {
+        for (const [k, v] of Object.entries(perUrlHeaders)) {
+          if (k.toLowerCase() === "cookie") {
+            const existingCookie = getHeaderCaseInsensitive(headers, "cookie");
+            const combined = existingCookie ? `${existingCookie}; ${v}` : v;
+            setHeaderCaseInsensitive(headers, "Cookie", combined);
+          } else {
+            setHeaderCaseInsensitive(headers, k, v);
+          }
+        }
+      }
+    }
+    if (requestOptions?.referer !== undefined) {
+      setHeaderCaseInsensitive(headers, "Referer", requestOptions.referer);
+    }
+    if (
+      isGoogleFontsCssUrl(currentUrl) &&
+      !hasHeaderCaseInsensitive(headers, "user-agent")
+    ) {
+      setHeaderCaseInsensitive(
+        headers,
+        "User-Agent",
+        MODERN_BROWSER_USER_AGENT,
+      );
+    }
+    const hasHeaders = Object.keys(headers).length > 0;
     const res = await fetch(currentUrl, {
       redirect: "manual",
-      ...(headers ? { headers } : {}),
+      ...(hasHeaders ? { headers } : {}),
+      ...(referrerPolicy !== undefined ? { referrerPolicy } : {}),
       ...(signal ? { signal } : {}),
     });
 
@@ -586,8 +700,15 @@ export async function fetchText(
   url: string,
   signal?: AbortSignal,
   security?: AssetSecurityOptions,
+  requestOptions?: FetchRequestOptions,
 ): Promise<string> {
-  const bytes = await fetchBoundedBytes(url, signal, security);
+  const bytes = await fetchBoundedBytes(
+    url,
+    signal,
+    security,
+    undefined,
+    requestOptions,
+  );
   return utf8Decoder.decode(bytes);
 }
 
@@ -599,10 +720,15 @@ export async function fetchBytes(
   url: string,
   signal?: AbortSignal,
   security?: AssetSecurityOptions,
+  requestOptions?: FetchRequestOptions,
 ): Promise<Uint8Array> {
-  return await fetchBoundedBytes(url, signal, security, {
-    Accept: IMAGE_ACCEPT_HEADER,
-  });
+  return await fetchBoundedBytes(
+    url,
+    signal,
+    security,
+    { Accept: IMAGE_ACCEPT_HEADER },
+    requestOptions,
+  );
 }
 
 const BASE64_ALPHABET =
@@ -617,14 +743,53 @@ const BASE64_DECODE_TABLE: Uint8Array = (() => {
   return table;
 })();
 
+interface NodeBufferConstructorLike {
+  from(
+    arrayBuffer: ArrayBufferLike,
+    byteOffset?: number,
+    length?: number,
+  ): { toString(encoding: "base64"): string };
+}
+
 /**
- * Encodes a `Uint8Array` into a standard RFC 4648 base64 string using chunked
- * assembly (safe for large buffers without spread-argument stack overflows).
+ * Encodes a `Uint8Array` into a standard RFC 4648 base64 string using native
+ * runtime encoders (`Buffer.from(...).toString("base64")` on Node.js/Bun,
+ * ES2025 `Uint8Array.prototype.toBase64()` on Deno/modern V8) with a chunked
+ * pure-JS fallback safe for large buffers.
  */
 export function bytesToBase64(bytes: Uint8Array): string {
   const len = bytes.length;
   if (len === 0) {
     return "";
+  }
+
+  const nodeBuffer = (globalThis as { Buffer?: NodeBufferConstructorLike })
+    .Buffer;
+  if (typeof nodeBuffer?.from === "function") {
+    return nodeBuffer
+      .from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      .toString("base64");
+  }
+
+  const modernBytes = bytes as { toBase64?: () => string };
+  if (typeof modernBytes.toBase64 === "function") {
+    return modernBytes.toBase64();
+  }
+
+  if (typeof globalThis.btoa === "function") {
+    // 12,288 bytes = exact multiple of 3 (no intermediate `=` padding) and safe
+    // below JS engine call-stack argument limits for String.fromCharCode.apply.
+    const step = 12_288;
+    const parts: string[] = [];
+    for (let offset = 0; offset < len; offset += step) {
+      const slice = bytes.subarray(offset, Math.min(offset + step, len));
+      parts.push(
+        globalThis.btoa(
+          String.fromCharCode.apply(null, slice as unknown as number[]),
+        ),
+      );
+    }
+    return parts.join("");
   }
 
   // Process in 3072-byte chunks (multiple of 3) to keep intermediate strings small.

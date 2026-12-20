@@ -176,72 +176,101 @@ pub fn compute_page_slices_with_heights<F: Fn(usize) -> f32>(
         .map(|c| (c.y_top, c.y_bottom))
         .collect();
 
-    // Honor `break-after: avoid` / `page-break-after: avoid` by gluing each such candidate
-    // to the earliest following non-empty candidate so headings are never orphaned at page bottom.
+    let mut has_break_after_avoid = false;
+    let mut has_break_before_avoid = false;
     for c in candidates {
-        if c.break_after != BreakValue::Avoid || c.y_bottom <= c.y_top + 0.1 {
+        if c.y_bottom <= c.y_top + 0.1 {
             continue;
         }
-        let mut best_next: Option<(f32, f32)> = None;
-        for next in candidates {
-            if next.y_bottom <= next.y_top + 0.1 || next.y_top < c.y_bottom - 0.5 {
+        if c.break_after == BreakValue::Avoid {
+            has_break_after_avoid = true;
+        }
+        if c.break_before == BreakValue::Avoid {
+            has_break_before_avoid = true;
+        }
+    }
+
+    // Honor `break-after: avoid` / `page-break-after: avoid` by gluing each such candidate
+    // to the earliest following non-empty candidate so headings are never orphaned at page bottom.
+    // Sorted binary search turns the previous O(H * N) scan into O((N + H) log N).
+    if has_break_after_avoid {
+        let mut next_pool: Vec<(f32, f32)> = candidates
+            .iter()
+            .filter(|n| {
+                n.y_bottom > n.y_top + 0.1
+                    && (n.keep_together || n.break_after == BreakValue::Avoid)
+            })
+            .map(|n| (n.y_top, n.y_bottom))
+            .collect();
+        next_pool.sort_by(|a, b| {
+            a.0.partial_cmp(&b.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        });
+
+        for c in candidates {
+            if c.break_after != BreakValue::Avoid || c.y_bottom <= c.y_top + 0.1 {
                 continue;
             }
-            if !(next.keep_together || next.break_after == BreakValue::Avoid) {
-                continue;
-            }
-            let cand_pair = (next.y_top, next.y_bottom);
-            best_next = match best_next {
-                None => Some(cand_pair),
-                Some(prev) => {
-                    if cand_pair.0 + 0.25 < prev.0
-                        || ((cand_pair.0 - prev.0).abs() <= 0.25 && cand_pair.1 < prev.1)
-                    {
-                        Some(cand_pair)
-                    } else {
-                        Some(prev)
+            let min_top = c.y_bottom - 0.5;
+            let idx = next_pool.partition_point(|&(top, _)| top < min_top);
+            if idx < next_pool.len() {
+                let mut best = next_pool[idx];
+                for &cand in &next_pool[idx + 1..] {
+                    if cand.0 > best.0 + 0.25 {
+                        break;
+                    }
+                    if cand.1 < best.1 {
+                        best = cand;
                     }
                 }
-            };
-        }
-        if let Some((_, next_bottom)) = best_next {
-            if next_bottom > c.y_bottom + 0.1 {
-                atomics.push((c.y_top, next_bottom));
+                if best.1 > c.y_bottom + 0.1 {
+                    atomics.push((c.y_top, best.1));
+                }
             }
         }
     }
 
     // Honor `break-before: avoid` / `page-break-before: avoid` by gluing each such candidate
     // to the latest preceding non-empty candidate so it stays attached to the element before it.
-    for c in candidates {
-        if c.break_before != BreakValue::Avoid || c.y_bottom <= c.y_top + 0.1 {
-            continue;
-        }
-        let mut best_prev: Option<(f32, f32)> = None;
-        for prev in candidates {
-            if prev.y_bottom <= prev.y_top + 0.1 || prev.y_bottom > c.y_top + 0.5 {
+    // Sorted binary search turns the previous O(H * N) scan into O((N + H) log N).
+    if has_break_before_avoid {
+        let mut prev_pool: Vec<(f32, f32)> = candidates
+            .iter()
+            .filter(|p| {
+                p.y_bottom > p.y_top + 0.1
+                    && (p.keep_together || p.break_before == BreakValue::Avoid)
+            })
+            .map(|p| (p.y_top, p.y_bottom))
+            .collect();
+        prev_pool.sort_by(|a, b| {
+            a.1.partial_cmp(&b.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        });
+
+        for c in candidates {
+            if c.break_before != BreakValue::Avoid || c.y_bottom <= c.y_top + 0.1 {
                 continue;
             }
-            if !(prev.keep_together || prev.break_before == BreakValue::Avoid) {
-                continue;
-            }
-            let cand_pair = (prev.y_top, prev.y_bottom);
-            best_prev = match best_prev {
-                None => Some(cand_pair),
-                Some(old) => {
-                    if cand_pair.1 > old.1 + 0.25
-                        || ((cand_pair.1 - old.1).abs() <= 0.25 && cand_pair.0 > old.0)
-                    {
-                        Some(cand_pair)
-                    } else {
-                        Some(old)
+            let max_bottom = c.y_top + 0.5;
+            let end = prev_pool.partition_point(|&(_, bottom)| bottom <= max_bottom);
+            if end > 0 {
+                let mut best = prev_pool[end - 1];
+                let mut j = end - 1;
+                while j > 0 {
+                    j -= 1;
+                    let cand = prev_pool[j];
+                    if cand.1 < best.1 - 0.25 {
+                        break;
+                    }
+                    if cand.0 > best.0 {
+                        best = cand;
                     }
                 }
-            };
-        }
-        if let Some((prev_top, _)) = best_prev {
-            if prev_top < c.y_top - 0.1 {
-                atomics.push((prev_top, c.y_bottom));
+                if best.0 < c.y_top - 0.1 {
+                    atomics.push((best.0, c.y_bottom));
+                }
             }
         }
     }
@@ -252,26 +281,50 @@ pub fn compute_page_slices_with_heights<F: Fn(usize) -> f32>(
             .then_with(|| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
     });
 
+    // Sort table header descriptors by `table_top` for monotonic O(1) amortized lookup per page.
+    let mut sorted_tables: Vec<&RepeatableTableHeader> = table_headers.iter().collect();
+    if sorted_tables.len() > 1 {
+        sorted_tables.sort_by(|a, b| {
+            a.table_top
+                .partial_cmp(&b.table_top)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+
     let mut slices: Vec<PageSlice> = Vec::new();
     let mut cursor_y: f32 = 0.0;
     let max_pages = 2000usize;
     let mut fb_idx: usize = 0;
     let mut start_idx: usize = 0;
+    let mut table_min_idx: usize = 0;
 
     while slices.len() < max_pages {
         let page_h = page_height_for_idx(slices.len()).max(1.0);
 
+        // Advance monotonic table cursor past tables completely above `cursor_y`.
+        while table_min_idx < sorted_tables.len()
+            && sorted_tables[table_min_idx].table_bottom <= cursor_y + 0.5
+        {
+            table_min_idx += 1;
+        }
+
         // Check if we're continuing inside a table that has a repeatable `<thead>`.
-        let active_header = if cursor_y > 0.5 {
-            table_headers
-                .iter()
-                .find(|th| {
-                    th.thead_height > 0.5
-                        && cursor_y >= th.thead_top + th.thead_height - 0.5
-                        && cursor_y < th.table_bottom - 0.5
-                        && th.thead_height < page_h * 0.5
-                })
-                .cloned()
+        let active_header = if cursor_y > 0.5 && table_min_idx < sorted_tables.len() {
+            let mut found: Option<RepeatableTableHeader> = None;
+            for &th in &sorted_tables[table_min_idx..] {
+                if th.table_top > cursor_y + 0.5 {
+                    break;
+                }
+                if th.thead_height > 0.5
+                    && cursor_y >= th.thead_top + th.thead_height - 0.5
+                    && cursor_y < th.table_bottom - 0.5
+                    && th.thead_height < page_h * 0.5
+                {
+                    found = Some(th.clone());
+                    break;
+                }
+            }
+            found
         } else {
             None
         };
@@ -280,16 +333,26 @@ pub fn compute_page_slices_with_heights<F: Fn(usize) -> f32>(
         let base_usable_h = (page_h - header_h).max(1.0);
 
         // Check if this page cuts through a table that has a repeatable `<tfoot>` on a later page.
-        let candidate_footer = table_headers
-            .iter()
-            .find(|th| {
-                th.tfoot_height > 0.5
+        let candidate_footer = if table_min_idx < sorted_tables.len() {
+            let page_bottom_limit = cursor_y + base_usable_h - 0.5;
+            let mut found: Option<RepeatableTableHeader> = None;
+            for &th in &sorted_tables[table_min_idx..] {
+                if th.table_top >= page_bottom_limit {
+                    break;
+                }
+                if th.tfoot_height > 0.5
                     && th.tfoot_height < (base_usable_h * 0.5)
-                    && th.table_top < cursor_y + base_usable_h - 0.5
                     && cursor_y < th.tfoot_top - 0.5
                     && cursor_y + base_usable_h < th.table_bottom - 0.5
-            })
-            .cloned();
+                {
+                    found = Some(th.clone());
+                    break;
+                }
+            }
+            found
+        } else {
+            None
+        };
 
         let footer_h = candidate_footer
             .as_ref()

@@ -46,6 +46,7 @@ export {
 
 export type {
   AssetSecurityOptions,
+  CookieParam,
   CustomFontInput,
   FrameAddStyleTagOptions,
   GoToOptions,
@@ -64,6 +65,9 @@ export type {
   PdfOptions,
   PDFSignCallback,
   PuppeteerLifeCycleEvent,
+  RenderWarning,
+  RenderWarningCallback,
+  RenderWarningCode,
   Viewport,
   WaitForOptions,
 } from "./src/types.ts";

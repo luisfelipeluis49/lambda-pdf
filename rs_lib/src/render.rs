@@ -191,7 +191,16 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         .unwrap_or("@pdfs/lambda-pdf")
         .to_string();
     metadata.pdf_a = pdfa_level.is_enabled();
-    metadata.raster_dpi = Some(150.0);
+    // Vector text, paths, SVG, and native raster images are unaffected by `raster_dpi`.
+    // Only Skia PDF rasterization fallbacks (notably `MaskFilter::blur` box-shadows) use it:
+    // 96 DPI (matching CSS px) cuts shadow blur CPU + PNG encode work by ~2.4x vs 150 DPI
+    // while keeping shadows visually crisp; honor explicit higher `maxImageDpi` up to 150 DPI.
+    metadata.raster_dpi = Some(
+        req.max_image_dpi
+            .filter(|&d| d.is_finite() && d > 0.0)
+            .map(|d| d.clamp(72.0, 150.0))
+            .unwrap_or(96.0),
+    );
     if let Some(q) = req.image_quality {
         metadata.encoding_quality = Some(q.clamp(1, 101));
     }

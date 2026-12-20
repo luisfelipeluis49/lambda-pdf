@@ -863,39 +863,56 @@ fn convert_tl_handle(
 
 /// Normalizes implicitly-closed HTML5 elements (`<p>`, `<li>`, `<tr>`, `<td>`,
 /// `<th>`, `<thead>`, `<tbody>`, `<tfoot>`, `<dt>`, `<dd>`, `<option>`, etc.)
-/// that `tl` may nest inside one another.
+/// that `tl` may nest inside one another in a single O(N) pass.
 fn normalize_siblings(nodes: &mut Vec<DomNode>) {
-    let mut i = 0;
-    while i < nodes.len() {
-        match &mut nodes[i].kind {
+    let mut any_hoist = false;
+    for node in nodes.iter_mut() {
+        match &mut node.kind {
             DomNodeKind::Element(_) => {
-                normalize_siblings(&mut nodes[i].children);
-                let split_idx = {
-                    let DomNodeKind::Element(ref el) = nodes[i].kind else {
-                        unreachable!()
-                    };
-                    let tag = el.tag.as_str();
-                    nodes[i].children.iter().position(|child| {
-                        matches!(
-                            &child.kind,
-                            DomNodeKind::Element(c_el) if is_implicit_closer(tag, &c_el.tag)
-                        )
-                    })
-                };
-                if let Some(split_idx) = split_idx {
-                    let hoisted = nodes[i].children.split_off(split_idx);
-                    let count = hoisted.len();
-                    nodes.splice(i + 1..i + 1, hoisted);
-                    i += 1 + count;
-                    continue;
+                normalize_siblings(&mut node.children);
+                if !any_hoist {
+                    if let DomNodeKind::Element(ref el) = node.kind {
+                        let tag = el.tag.as_str();
+                        if node.children.iter().any(|child| {
+                            matches!(
+                                &child.kind,
+                                DomNodeKind::Element(c_el) if is_implicit_closer(tag, &c_el.tag)
+                            )
+                        }) {
+                            any_hoist = true;
+                        }
+                    }
                 }
             }
             DomNodeKind::Text(_) => {
-                nodes[i].children.clear();
+                node.children.clear();
             }
         }
-        i += 1;
     }
+    if !any_hoist {
+        return;
+    }
+
+    let old = std::mem::take(nodes);
+    let mut out = Vec::with_capacity(old.len());
+    for mut node in old {
+        if let DomNodeKind::Element(ref el) = node.kind {
+            let tag = el.tag.as_str();
+            if let Some(split_idx) = node.children.iter().position(|child| {
+                matches!(
+                    &child.kind,
+                    DomNodeKind::Element(c_el) if is_implicit_closer(tag, &c_el.tag)
+                )
+            }) {
+                let hoisted = node.children.split_off(split_idx);
+                out.push(node);
+                out.extend(hoisted);
+                continue;
+            }
+        }
+        out.push(node);
+    }
+    *nodes = out;
 }
 
 fn is_implicit_closer(open_tag: &str, next_tag: &str) -> bool {

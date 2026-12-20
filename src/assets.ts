@@ -12,10 +12,16 @@ import {
   DEFAULT_MAX_CONCURRENCY,
   DEFAULT_MAX_TOTAL_ASSET_BYTES,
   fetchBytes,
+  type FetchRequestOptions,
   readFileBytes,
   validateAssetUrl,
 } from "./io.ts";
-import type { AssetSecurityOptions, NormalizedCustomFont } from "./types.ts";
+import type {
+  AssetSecurityOptions,
+  NormalizedCustomFont,
+  RenderWarning,
+  RenderWarningCallback,
+} from "./types.ts";
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
 
@@ -165,11 +171,51 @@ function isPermittedResolvedUrl(
   return validateAssetUrl(resolved, security);
 }
 
+type AssetKind = "stylesheet" | "image" | "font";
+
+interface WarningSink {
+  emit(warning: RenderWarning): void;
+}
+
+function createWarningSink(callback?: RenderWarningCallback): WarningSink {
+  const seen = new Set<string>();
+  return {
+    emit(warning: RenderWarning): void {
+      if (!callback) {
+        return;
+      }
+      const key = `${warning.code}|${warning.kind ?? ""}|${warning.url ?? ""}`;
+      if (seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+      callback(warning);
+    },
+  };
+}
+
+function classifyFetchErrorCode(
+  message: string,
+): "asset_blocked" | "asset_budget_exceeded" | "asset_fetch_failed" {
+  if (message.startsWith("Blocked ")) {
+    return "asset_blocked";
+  }
+  if (
+    message.includes("exceeds maximum allowed size") ||
+    message.includes("Total asset byte budget")
+  ) {
+    return "asset_budget_exceeded";
+  }
+  return "asset_fetch_failed";
+}
+
 function resolveAssetUrl(
   rawRef: string,
   baseUrl: string,
   confinementBaseUrl: string,
   security?: AssetSecurityOptions,
+  kind?: AssetKind,
+  warnings?: WarningSink,
 ): string | null {
   const trimmed = rawRef.trim();
   if (
@@ -204,9 +250,18 @@ function resolveAssetUrl(
     return null;
   }
 
-  return isPermittedResolvedUrl(resolved, confinementBaseUrl, security)
-    ? resolved
-    : null;
+  if (!isPermittedResolvedUrl(resolved, confinementBaseUrl, security)) {
+    warnings?.emit({
+      code: "asset_blocked",
+      ...(kind !== undefined ? { kind } : {}),
+      url: resolved,
+      message: `Blocked ${
+        kind ?? "external"
+      } asset "${resolved}" by AssetSecurityOptions.`,
+    });
+    return null;
+  }
+  return resolved;
 }
 
 function fileUrlToPath(fileUrl: string): string {
@@ -230,6 +285,7 @@ async function loadBinaryResource(
   budget: FetchBudget,
   signal?: AbortSignal,
   security?: AssetSecurityOptions,
+  requestOptions?: FetchRequestOptions,
 ): Promise<Uint8Array> {
   const remaining = budget.maxTotalAssetBytes - budget.usedBytes;
   if (remaining <= 0) {
@@ -248,10 +304,15 @@ async function loadBinaryResource(
       );
     }
   } else {
-    bytes = await fetchBytes(url, signal, {
-      ...security,
-      maxAssetBytes: perAssetCap,
-    });
+    bytes = await fetchBytes(
+      url,
+      signal,
+      {
+        ...security,
+        maxAssetBytes: perAssetCap,
+      },
+      requestOptions,
+    );
   }
 
   if (budget.usedBytes + bytes.byteLength > budget.maxTotalAssetBytes) {
@@ -268,8 +329,15 @@ async function loadTextResource(
   budget: FetchBudget,
   signal?: AbortSignal,
   security?: AssetSecurityOptions,
+  requestOptions?: FetchRequestOptions,
 ): Promise<string> {
-  const bytes = await loadBinaryResource(url, budget, signal, security);
+  const bytes = await loadBinaryResource(
+    url,
+    budget,
+    signal,
+    security,
+    requestOptions,
+  );
   return utf8Decoder.decode(bytes);
 }
 
@@ -515,6 +583,7 @@ function extractFontFaceSpecs(
   cssBaseUrl: string,
   confinementBaseUrl: string,
   security?: AssetSecurityOptions,
+  warnings?: WarningSink,
 ): FontFaceSpec[] {
   const cleanCss = stripCssComments(css);
   const specs: FontFaceSpec[] = [];
@@ -558,6 +627,8 @@ function extractFontFaceSpecs(
         cssBaseUrl,
         confinementBaseUrl,
         security,
+        "font",
+        warnings,
       );
       if (resolved !== null) {
         candidateUrls.push(resolved);
@@ -709,9 +780,12 @@ export async function collectRemoteAssets(
   signal?: AbortSignal,
   security?: AssetSecurityOptions,
   extraHtmlFragments?: readonly string[],
+  requestOptions?: FetchRequestOptions,
+  onWarning?: RenderWarningCallback,
 ): Promise<CollectedAssets> {
   throwIfAborted(signal);
 
+  const warnings = createWarningSink(onWarning);
   const maxAssets = Math.max(
     0,
     Math.floor(security?.maxAssets ?? DEFAULT_MAX_ASSETS),
@@ -738,16 +812,31 @@ export async function collectRemoteAssets(
   const seenStylesheets = new Set<string>();
   LINK_TAG_RE.lastIndex = 0;
   let linkMatch: RegExpExecArray | null;
-  while (
-    scheduledAssets < maxAssets && (linkMatch = LINK_TAG_RE.exec(html)) !== null
-  ) {
+  while ((linkMatch = LINK_TAG_RE.exec(html)) !== null) {
     const attrs = parseTagAttributes(linkMatch[0]);
     const relTokens = (attrs.rel ?? "").toLowerCase().split(/\s+/);
     if (!relTokens.includes("stylesheet") || !attrs.href) {
       continue;
     }
-    const resolved = resolveAssetUrl(attrs.href, baseUrl, baseUrl, security);
+    const resolved = resolveAssetUrl(
+      attrs.href,
+      baseUrl,
+      baseUrl,
+      security,
+      "stylesheet",
+      warnings,
+    );
     if (resolved !== null && !seenStylesheets.has(resolved)) {
+      if (scheduledAssets >= maxAssets) {
+        warnings.emit({
+          code: "asset_budget_exceeded",
+          kind: "stylesheet",
+          url: resolved,
+          message:
+            `Skipped stylesheet "${resolved}": exceeded maxAssets limit (${maxAssets}).`,
+        });
+        continue;
+      }
       seenStylesheets.add(resolved);
       stylesheetUrls.push(resolved);
       scheduledAssets++;
@@ -762,13 +851,27 @@ export async function collectRemoteAssets(
     if (!rawRef) {
       return;
     }
-    const resolved = resolveAssetUrl(rawRef, refBaseUrl, baseUrl, security);
+    const resolved = resolveAssetUrl(
+      rawRef,
+      refBaseUrl,
+      baseUrl,
+      security,
+      "image",
+      warnings,
+    );
     if (resolved === null) {
       return;
     }
     let refs = imageRefsByResolvedUrl.get(resolved);
     if (!refs) {
       if (scheduledAssets >= maxAssets) {
+        warnings.emit({
+          code: "asset_budget_exceeded",
+          kind: "image",
+          url: resolved,
+          message:
+            `Skipped image "${resolved}": exceeded maxAssets limit (${maxAssets}).`,
+        });
         return;
       }
       refs = new Set<string>();
@@ -864,14 +967,26 @@ export async function collectRemoteAssets(
         return {
           kind: "stylesheet" as const,
           url: task.url,
-          css: await loadTextResource(task.url, budget, signal, security),
+          css: await loadTextResource(
+            task.url,
+            budget,
+            signal,
+            security,
+            requestOptions,
+          ),
         };
       }
       return {
         kind: "image" as const,
         url: task.url,
         base64: bytesToBase64(
-          await loadBinaryResource(task.url, budget, signal, security),
+          await loadBinaryResource(
+            task.url,
+            budget,
+            signal,
+            security,
+            requestOptions,
+          ),
         ),
       };
     },
@@ -882,8 +997,19 @@ export async function collectRemoteAssets(
   const fetchedStylesheets: Array<{ url: string; css: string }> = [];
   const images: Record<string, string> = {};
   const fetchedImageByUrl = new Map<string, string>();
-  for (const res of primaryResults) {
+  for (let i = 0; i < primaryResults.length; i++) {
+    const res = primaryResults[i];
     if (res.status !== "fulfilled") {
+      const task = primaryTasks[i];
+      const msg = res.reason instanceof Error
+        ? res.reason.message
+        : String(res.reason);
+      warnings.emit({
+        code: classifyFetchErrorCode(msg),
+        kind: task.kind,
+        url: task.url,
+        message: msg,
+      });
       continue;
     }
     if (res.value.kind === "stylesheet") {
@@ -907,7 +1033,14 @@ export async function collectRemoteAssets(
     const cssBgRefs = new Map<string, Set<string>>();
     for (const sheet of fetchedStylesheets) {
       for (const rawUrl of extractCssBackgroundImageUrls(sheet.css)) {
-        const resolved = resolveAssetUrl(rawUrl, sheet.url, baseUrl, security);
+        const resolved = resolveAssetUrl(
+          rawUrl,
+          sheet.url,
+          baseUrl,
+          security,
+          "image",
+          warnings,
+        );
         if (resolved === null) continue;
         const cachedB64 = fetchedImageByUrl.get(resolved);
         if (cachedB64 !== undefined) {
@@ -916,7 +1049,16 @@ export async function collectRemoteAssets(
         }
         let refs = cssBgRefs.get(resolved);
         if (!refs) {
-          if (scheduledAssets >= maxAssets) continue;
+          if (scheduledAssets >= maxAssets) {
+            warnings.emit({
+              code: "asset_budget_exceeded",
+              kind: "image",
+              url: resolved,
+              message:
+                `Skipped image "${resolved}": exceeded maxAssets limit (${maxAssets}).`,
+            });
+            continue;
+          }
           refs = new Set<string>();
           cssBgRefs.set(resolved, refs);
           scheduledAssets++;
@@ -925,21 +1067,29 @@ export async function collectRemoteAssets(
       }
     }
     if (cssBgRefs.size > 0) {
+      const bgUrls = Array.from(cssBgRefs.keys());
       const bgResults = await runWithConcurrency(
-        Array.from(cssBgRefs.keys()),
+        bgUrls,
         maxConcurrency,
         async (url) => {
           throwIfAborted(signal);
           return {
             url,
             base64: bytesToBase64(
-              await loadBinaryResource(url, budget, signal, security),
+              await loadBinaryResource(
+                url,
+                budget,
+                signal,
+                security,
+                requestOptions,
+              ),
             ),
           };
         },
       );
       throwIfAborted(signal);
-      for (const res of bgResults) {
+      for (let i = 0; i < bgResults.length; i++) {
+        const res = bgResults[i];
         if (res.status === "fulfilled") {
           const { url, base64 } = res.value;
           const rawRefs = cssBgRefs.get(url);
@@ -948,6 +1098,16 @@ export async function collectRemoteAssets(
               images[rawRef] = base64;
             }
           }
+        } else {
+          const msg = res.reason instanceof Error
+            ? res.reason.message
+            : String(res.reason);
+          warnings.emit({
+            code: classifyFetchErrorCode(msg),
+            kind: "image",
+            url: bgUrls[i],
+            message: msg,
+          });
         }
       }
     }
@@ -960,15 +1120,29 @@ export async function collectRemoteAssets(
 
     for (const inlineCss of inlineCssBlocks) {
       fontSpecs.push(
-        ...extractFontFaceSpecs(inlineCss, baseUrl, baseUrl, security),
+        ...extractFontFaceSpecs(
+          inlineCss,
+          baseUrl,
+          baseUrl,
+          security,
+          warnings,
+        ),
       );
     }
     for (const css of extraCss) {
-      fontSpecs.push(...extractFontFaceSpecs(css, baseUrl, baseUrl, security));
+      fontSpecs.push(
+        ...extractFontFaceSpecs(css, baseUrl, baseUrl, security, warnings),
+      );
     }
     for (const sheet of fetchedStylesheets) {
       fontSpecs.push(
-        ...extractFontFaceSpecs(sheet.css, sheet.url, baseUrl, security),
+        ...extractFontFaceSpecs(
+          sheet.css,
+          sheet.url,
+          baseUrl,
+          security,
+          warnings,
+        ),
       );
     }
 
@@ -998,10 +1172,17 @@ export async function collectRemoteAssets(
       const seenRemoteFonts = new Set<string>();
       const remoteFontUrls: string[] = [];
       for (const spec of activeSpecs) {
-        if (
-          !seenRemoteFonts.has(spec.resolvedUrl) &&
-          scheduledAssets < maxAssets
-        ) {
+        if (!seenRemoteFonts.has(spec.resolvedUrl)) {
+          if (scheduledAssets >= maxAssets) {
+            warnings.emit({
+              code: "asset_budget_exceeded",
+              kind: "font",
+              url: spec.resolvedUrl,
+              message:
+                `Skipped font "${spec.resolvedUrl}": exceeded maxAssets limit (${maxAssets}).`,
+            });
+            continue;
+          }
           seenRemoteFonts.add(spec.resolvedUrl);
           remoteFontUrls.push(spec.resolvedUrl);
           scheduledAssets++;
@@ -1015,7 +1196,13 @@ export async function collectRemoteAssets(
           return {
             url,
             base64: bytesToBase64(
-              await loadBinaryResource(url, budget, signal, security),
+              await loadBinaryResource(
+                url,
+                budget,
+                signal,
+                security,
+                requestOptions,
+              ),
             ),
           };
         },
@@ -1023,9 +1210,20 @@ export async function collectRemoteAssets(
 
       throwIfAborted(signal);
 
-      for (const res of fontResults) {
+      for (let i = 0; i < fontResults.length; i++) {
+        const res = fontResults[i];
         if (res.status === "fulfilled") {
           fontBytesByUrl.set(res.value.url, res.value.base64);
+        } else {
+          const msg = res.reason instanceof Error
+            ? res.reason.message
+            : String(res.reason);
+          warnings.emit({
+            code: classifyFetchErrorCode(msg),
+            kind: "font",
+            url: remoteFontUrls[i],
+            message: msg,
+          });
         }
       }
 

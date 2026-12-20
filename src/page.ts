@@ -10,6 +10,7 @@ import {
   base64ToBytes,
   bytesToBase64,
   createPdfReadableStream,
+  type FetchRequestOptions,
   fetchText,
   readTextFile,
   writeFileBytes,
@@ -22,6 +23,7 @@ import {
 } from "./paper.ts";
 import type {
   AssetSecurityOptions,
+  CookieParam,
   CustomFontInput,
   FrameAddStyleTagOptions,
   GoToOptions,
@@ -34,6 +36,7 @@ import type {
   PDFEncryptionOptions,
   PDFOptions,
   PDFSignCallback,
+  RenderWarningCallback,
   Viewport,
   WaitForOptions,
 } from "./types.ts";
@@ -193,6 +196,67 @@ export interface PageInitOptions {
   defaultTimeout?: number;
   /** Default security and resource-limit policy for network and file asset fetches. */
   security?: AssetSecurityOptions;
+  /** Default non-fatal diagnostic callback for warnings emitted by this page. */
+  onWarning?: RenderWarningCallback;
+}
+
+interface StoredCookie {
+  name: string;
+  value: string;
+  domain: string | null;
+  hostOnly: boolean;
+  path: string;
+  secure: boolean;
+  expires?: number;
+}
+
+function normalizeCookieDomain(raw: string): string {
+  return raw.trim().replace(/^\.+/, "").toLowerCase();
+}
+
+function cookieMatchesUrl(cookie: StoredCookie, targetUrl: string): boolean {
+  if (
+    cookie.expires !== undefined &&
+    cookie.expires !== -1 &&
+    cookie.expires * 1000 <= Date.now()
+  ) {
+    return false;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return false;
+  }
+  if (cookie.secure && parsed.protocol !== "https:") {
+    return false;
+  }
+  if (cookie.domain !== null) {
+    const reqHost = parsed.hostname.toLowerCase();
+    if (cookie.hostOnly) {
+      if (reqHost !== cookie.domain) {
+        return false;
+      }
+    } else if (
+      reqHost !== cookie.domain && !reqHost.endsWith(`.${cookie.domain}`)
+    ) {
+      return false;
+    }
+  }
+  const cookiePath = cookie.path || "/";
+  if (cookiePath !== "/") {
+    const reqPath = parsed.pathname || "/";
+    if (reqPath !== cookiePath) {
+      const prefix = cookiePath.endsWith("/") ? cookiePath : `${cookiePath}/`;
+      if (!reqPath.startsWith(prefix)) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 function createAbortError(signal?: AbortSignal): Error {
@@ -286,7 +350,12 @@ export class Page {
   private _extraCss: string[] = [];
   private _customFonts: NormalizedCustomFont[] = [];
   private _defaultTimeout: number;
+  private _defaultNavigationTimeout: number | null = null;
   private _security?: AssetSecurityOptions;
+  private _onWarning?: RenderWarningCallback;
+  private _extraHeaders: Record<string, string> = {};
+  private _userAgent: string | null = null;
+  private _cookies: StoredCookie[] = [];
 
   /**
    * Creates a new `Page` instance.
@@ -309,6 +378,66 @@ export class Page {
     }
     this._defaultTimeout = options?.defaultTimeout ?? DEFAULT_TIMEOUT_MS;
     this._security = options?.security ? { ...options.security } : undefined;
+    this._onWarning = options?.onWarning;
+  }
+
+  private _buildCookieHeader(targetUrl: string): string | undefined {
+    if (this._cookies.length === 0) {
+      return undefined;
+    }
+    const pairs: string[] = [];
+    for (const cookie of this._cookies) {
+      if (cookieMatchesUrl(cookie, targetUrl)) {
+        pairs.push(`${cookie.name}=${cookie.value}`);
+      }
+    }
+    return pairs.length > 0 ? pairs.join("; ") : undefined;
+  }
+
+  private _buildFetchRequestOptions(
+    overrides?: { referer?: string; referrerPolicy?: string },
+  ): FetchRequestOptions | undefined {
+    const hasExtra = Object.keys(this._extraHeaders).length > 0;
+    const hasUa = this._userAgent !== null;
+    const hasCookies = this._cookies.length > 0;
+    const hasReferer = overrides?.referer !== undefined;
+    const hasReferrerPolicy = overrides?.referrerPolicy !== undefined;
+
+    if (
+      !hasExtra && !hasUa && !hasCookies && !hasReferer && !hasReferrerPolicy
+    ) {
+      return undefined;
+    }
+
+    const headers: Record<string, string> = { ...this._extraHeaders };
+    if (this._userAgent !== null) {
+      // Remove any existing case-variant of User-Agent so setUserAgent wins cleanly.
+      for (const k of Object.keys(headers)) {
+        if (k.toLowerCase() === "user-agent") {
+          delete headers[k];
+        }
+      }
+      headers["User-Agent"] = this._userAgent;
+    }
+
+    const hasHeaders = Object.keys(headers).length > 0;
+    return {
+      ...(hasHeaders ? { headers } : {}),
+      ...(hasReferer ? { referer: overrides!.referer } : {}),
+      ...(hasReferrerPolicy
+        ? { referrerPolicy: overrides!.referrerPolicy }
+        : {}),
+      ...(hasCookies
+        ? {
+          resolveHeaders: (
+            targetUrl: string,
+          ): Record<string, string> | undefined => {
+            const cookieHeader = this._buildCookieHeader(targetUrl);
+            return cookieHeader ? { Cookie: cookieHeader } : undefined;
+          },
+        }
+        : {}),
+    };
   }
 
   private _mergeSecurity(
@@ -393,13 +522,24 @@ export class Page {
 
     if (lower.startsWith("http://") || lower.startsWith("https://")) {
       const security = this._mergeSecurity(options?.security);
-      const timeoutMs = options?.timeout ?? this._defaultTimeout;
+      const timeoutMs = options?.timeout ??
+        this._defaultNavigationTimeout ??
+        this._defaultTimeout;
+      const requestOptions = this._buildFetchRequestOptions({
+        referer: options?.referer,
+        referrerPolicy: options?.referrerPolicy,
+      });
       const { controller, cleanup } = createTimeoutController(
         timeoutMs,
         options?.signal,
       );
       try {
-        const html = await fetchText(trimmed, controller.signal, security);
+        const html = await fetchText(
+          trimmed,
+          controller.signal,
+          security,
+          requestOptions,
+        );
         throwIfAborted(controller.signal);
         this._html = html;
         this._url = trimmed;
@@ -430,11 +570,17 @@ export class Page {
     }
     if (options.url !== undefined) {
       const security = this._mergeSecurity(options.security);
+      const requestOptions = this._buildFetchRequestOptions();
       const { controller, cleanup } = createTimeoutController(
         this._defaultTimeout,
       );
       try {
-        const css = await fetchText(options.url, controller.signal, security);
+        const css = await fetchText(
+          options.url,
+          controller.signal,
+          security,
+          requestOptions,
+        );
         throwIfAborted(controller.signal);
         this._extraCss.push(css);
         return;
@@ -575,6 +721,157 @@ export class Page {
   }
 
   /**
+   * Changes the default maximum navigation time in milliseconds for
+   * {@link Page.goto}. Pass `0` to disable navigation timeouts.
+   *
+   * @param timeout - Navigation timeout in milliseconds.
+   */
+  setDefaultNavigationTimeout(timeout: number): void {
+    if (
+      typeof timeout !== "number" || !Number.isFinite(timeout) || timeout < 0
+    ) {
+      throw new RangeError(
+        `Invalid navigation timeout "${timeout}": expected a finite non-negative number.`,
+      );
+    }
+    this._defaultNavigationTimeout = timeout;
+  }
+
+  /**
+   * Configures extra HTTP headers sent on every HTTP(S) request initiated by
+   * this page (`goto()`, `addStyleTag({ url })`, and remote subresource fetches
+   * during `pdf()`).
+   *
+   * Replaces any previously set extra headers, matching Puppeteer semantics.
+   *
+   * @param headers - Map of HTTP header names to string values.
+   */
+  setExtraHTTPHeaders(headers: Record<string, string>): Promise<void> {
+    try {
+      this._assertOpen();
+      const next: Record<string, string> = {};
+      for (const [key, value] of Object.entries(headers)) {
+        if (typeof value !== "string") {
+          throw new TypeError(
+            `Expected value of header "${key}" to be String, but "${typeof value}" is found.`,
+          );
+        }
+        next[key] = value;
+      }
+      this._extraHeaders = next;
+      return Promise.resolve();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  }
+
+  /**
+   * Sets the `User-Agent` header sent on HTTP(S) requests initiated by this
+   * page (`goto()`, `addStyleTag({ url })`, and remote subresource fetches).
+   *
+   * @param userAgent - Specific `User-Agent` string to send.
+   */
+  setUserAgent(userAgent: string): Promise<void> {
+    try {
+      this._assertOpen();
+      this._userAgent = userAgent;
+      return Promise.resolve();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  }
+
+  /**
+   * Stores one or more cookies on this page so matching HTTP(S) requests
+   * (`goto()`, `addStyleTag({ url })`, and subresource fetches) include them
+   * via the `Cookie` request header.
+   *
+   * @param cookies - Cookies to set or update.
+   */
+  setCookie(...cookies: CookieParam[]): Promise<void> {
+    try {
+      this._assertOpen();
+      for (const cookie of cookies) {
+        if (!cookie || typeof cookie.name !== "string" || cookie.name === "") {
+          throw new TypeError("Cookie name must be a non-empty string.");
+        }
+        let domain: string | null = null;
+        let hostOnly = false;
+        const path = cookie.path ?? "/";
+        let secure = cookie.secure ?? false;
+
+        if (cookie.domain !== undefined && cookie.domain.trim() !== "") {
+          domain = normalizeCookieDomain(cookie.domain);
+          hostOnly = !cookie.domain.trim().startsWith(".");
+        } else {
+          const sourceUrl = cookie.url ??
+            (this._url.startsWith("http://") ||
+                this._url.startsWith("https://")
+              ? this._url
+              : undefined);
+          if (sourceUrl) {
+            const parsed = new URL(sourceUrl);
+            domain = parsed.hostname.toLowerCase();
+            hostOnly = true;
+            if (cookie.secure === undefined && parsed.protocol === "https:") {
+              secure = false;
+            }
+          }
+        }
+
+        const stored: StoredCookie = {
+          name: cookie.name,
+          value: String(cookie.value ?? ""),
+          domain,
+          hostOnly,
+          path,
+          secure,
+          ...(cookie.expires !== undefined ? { expires: cookie.expires } : {}),
+        };
+
+        const existingIdx = this._cookies.findIndex((c) =>
+          c.name === stored.name &&
+          c.domain === stored.domain &&
+          c.path === stored.path
+        );
+        if (existingIdx !== -1) {
+          this._cookies[existingIdx] = stored;
+        } else {
+          this._cookies.push(stored);
+        }
+      }
+      return Promise.resolve();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  }
+
+  /**
+   * Puppeteer compatibility method for toggling JavaScript execution.
+   *
+   * Passing `false` is a clean no-op (JavaScript is never executed). Passing
+   * `true` invokes `onWarning` with code `"javascript_unsupported"` explaining
+   * that `@pdfs/lambda-pdf` renders HTML/CSS statically with Skia.
+   *
+   * @param enabled - Whether JavaScript execution was requested.
+   */
+  setJavaScriptEnabled(enabled: boolean): Promise<void> {
+    try {
+      this._assertOpen();
+      if (enabled) {
+        this._onWarning?.({
+          code: "javascript_unsupported",
+          message:
+            "page.setJavaScriptEnabled(true) was called, but @pdfs/lambda-pdf renders HTML/CSS statically with Skia and does not execute client-side JavaScript. Pre-render dynamic markup on the server before calling setContent() or pdf().",
+        });
+      }
+      return Promise.resolve();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  }
+
+  /**
    * Returns the full HTML contents of the page.
    */
   content(): Promise<string> {
@@ -683,6 +980,8 @@ export class Page {
 
       const waitForFonts = options.waitForFonts ?? true;
       const security = this._mergeSecurity(options.security);
+      const onWarning = options.onWarning ?? this._onWarning;
+      const requestOptions = this._buildFetchRequestOptions();
       const extraHtmlFragments: string[] = [];
       if (options.displayHeaderFooter) {
         if (options.headerTemplate) {
@@ -700,6 +999,8 @@ export class Page {
         controller.signal,
         security,
         extraHtmlFragments,
+        requestOptions,
+        onWarning,
       );
 
       throwIfAborted(controller.signal);
@@ -812,6 +1113,9 @@ export class Page {
     this._extraCss = [];
     this._customFonts = [];
     this._mediaFeatures = [];
+    this._extraHeaders = {};
+    this._userAgent = null;
+    this._cookies = [];
     return Promise.resolve();
   }
 

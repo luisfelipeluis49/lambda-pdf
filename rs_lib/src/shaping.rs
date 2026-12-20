@@ -229,6 +229,66 @@ fn shape_segment_into(
     }
 }
 
+/// Parses a `rustybuzz::Face` once with optional variable `wght` coordinate applied
+/// so callers shaping multiple runs of the same font on a line avoid redundant SFNT parsing.
+pub fn create_hb_face<'a>(font_bytes: &'a [u8], variation_wght: Option<f32>) -> Option<Face<'a>> {
+    let mut face = Face::from_slice(font_bytes, 0)?;
+    if let Some(wght) = variation_wght {
+        face.set_variation(Tag::from_bytes(b"wght"), wght);
+    }
+    if face.units_per_em() == 0 {
+        return None;
+    }
+    Some(face)
+}
+
+/// Shapes a single already-directional text run using a pre-parsed `rustybuzz::Face`,
+/// applying OpenType GSUB/GPOS features without re-parsing the font binary.
+#[allow(clippy::too_many_arguments)]
+pub fn shape_text_with_face(
+    face: &Face<'_>,
+    size_px: f32,
+    text: &str,
+    rtl: bool,
+    letter_spacing: f32,
+    word_spacing: f32,
+    features: &[Feature],
+) -> Option<ShapedRun> {
+    if text.is_empty() {
+        return Some(ShapedRun {
+            glyphs: Vec::new(),
+            segments: Vec::new(),
+            advance_width: 0.0,
+        });
+    }
+    let upem = face.units_per_em() as f32;
+    if upem <= 0.0 {
+        return None;
+    }
+    let scale = size_px / upem;
+    let mut glyphs = Vec::new();
+    let mut segments = Vec::with_capacity(1);
+    let mut cursor_x = 0.0f32;
+    shape_segment_into(
+        face,
+        features,
+        scale,
+        text,
+        rtl,
+        letter_spacing,
+        word_spacing,
+        0,
+        &mut cursor_x,
+        &mut glyphs,
+        &mut segments,
+    );
+    Some(ShapedRun {
+        glyphs,
+        segments,
+        advance_width: cursor_x.max(0.0),
+    })
+}
+
 /// Shapes a single already-directional text run using HarfBuzz (`rustybuzz`),
 /// applying OpenType GSUB/GPOS features and optional variable-font `wght` coordinates.
 #[allow(clippy::too_many_arguments)]
@@ -248,36 +308,16 @@ pub fn shape_text_harfbuzz_with_options(
             advance_width: 0.0,
         });
     }
-    let mut face = Face::from_slice(font_bytes, 0)?;
-    if let Some(wght) = opts.variation_wght {
-        face.set_variation(Tag::from_bytes(b"wght"), wght);
-    }
-    let upem = face.units_per_em() as f32;
-    if upem <= 0.0 {
-        return None;
-    }
-    let scale = size_px / upem;
-    let mut glyphs = Vec::new();
-    let mut segments = Vec::with_capacity(1);
-    let mut cursor_x = 0.0f32;
-    shape_segment_into(
+    let face = create_hb_face(font_bytes, opts.variation_wght)?;
+    shape_text_with_face(
         &face,
-        opts.features,
-        scale,
+        size_px,
         text,
         rtl,
         letter_spacing,
         word_spacing,
-        0,
-        &mut cursor_x,
-        &mut glyphs,
-        &mut segments,
-    );
-    Some(ShapedRun {
-        glyphs,
-        segments,
-        advance_width: cursor_x.max(0.0),
-    })
+        opts.features,
+    )
 }
 
 /// Shapes a single already-directional text run using HarfBuzz (`rustybuzz`),

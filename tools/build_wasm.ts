@@ -238,7 +238,12 @@ async function main(): Promise<void> {
     "wasm32-unknown-emscripten",
   ];
   if (!debug) cargoArgs.push("--release");
-  if (lite) cargoArgs.push("--features", "lite-fonts");
+  if (lite) {
+    cargoArgs.push("--features", "lite-fonts");
+    if (!debug) {
+      cargoArgs.push("--config", 'profile.release.opt-level="z"');
+    }
+  }
 
   await runCmd(cargoArgs, env);
 
@@ -255,7 +260,11 @@ async function main(): Promise<void> {
       await runCmd(
         [
           wasmOptBin,
-          "-Os",
+          "-Oz",
+          "--merge-similar-functions",
+          "--strip-debug",
+          "--strip-producers",
+          "--vacuum",
           "--enable-simd",
           "--enable-bulk-memory",
           "--enable-nontrapping-float-to-int",

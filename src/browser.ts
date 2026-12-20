@@ -5,7 +5,12 @@
  */
 
 import { Page } from "./page.ts";
-import type { AssetSecurityOptions, LaunchOptions, Viewport } from "./types.ts";
+import type {
+  AssetSecurityOptions,
+  LaunchOptions,
+  RenderWarningCallback,
+  Viewport,
+} from "./types.ts";
 
 const DEFAULT_VIEWPORT: Readonly<Viewport> = { width: 800, height: 600 };
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -20,6 +25,7 @@ export class Browser {
   private _defaultViewport: Viewport | null;
   private _defaultTimeout: number;
   private _security?: AssetSecurityOptions;
+  private _onWarning?: RenderWarningCallback;
 
   /**
    * Creates a new `Browser` instance.
@@ -32,12 +38,20 @@ export class Browser {
       : options.defaultViewport;
     this._defaultTimeout = options?.timeout ?? DEFAULT_TIMEOUT_MS;
     this._security = options?.security ? { ...options.security } : undefined;
+    this._onWarning = options?.onWarning;
   }
 
   /**
    * Indicates that the browser is still open and connected.
    */
   get connected(): boolean {
+    return this._connected;
+  }
+
+  /**
+   * Puppeteer-compatible method indicating whether the browser is connected.
+   */
+  isConnected(): boolean {
     return this._connected;
   }
 
@@ -59,6 +73,7 @@ export class Browser {
       viewport: this._defaultViewport,
       defaultTimeout: this._defaultTimeout,
       security: this._security,
+      onWarning: this._onWarning,
     });
     this._pages.add(page);
     return Promise.resolve(page);

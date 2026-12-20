@@ -187,6 +187,8 @@ export interface PageInitOptions {
   defaultTimeout?: number;
   /** Default security and resource-limit policy for network and file asset fetches. */
   security?: AssetSecurityOptions;
+  /** Default non-fatal diagnostic callback for warnings emitted by this page. */
+  onWarning?: RenderWarningCallback;
 }
 
 /**
@@ -205,6 +207,11 @@ export declare class Page {
   viewport(): Viewport | null;
   setDefaultTimeout(timeout: number): void;
   getDefaultTimeout(): number;
+  setDefaultNavigationTimeout(timeout: number): void;
+  setExtraHTTPHeaders(headers: Record<string, string>): Promise<void>;
+  setUserAgent(userAgent: string): Promise<void>;
+  setCookie(...cookies: CookieParam[]): Promise<void>;
+  setJavaScriptEnabled(enabled: boolean): Promise<void>;
   content(): Promise<string>;
   title(): Promise<string>;
   url(): string;
@@ -222,6 +229,7 @@ export declare class Page {
 export declare class Browser {
   constructor(options?: LaunchOptions);
   get connected(): boolean;
+  isConnected(): boolean;
   newPage(): Promise<Page>;
   pages(): Promise<Page[]>;
   close(): Promise<void>;

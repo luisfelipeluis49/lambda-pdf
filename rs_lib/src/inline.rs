@@ -9,9 +9,9 @@ use crate::css::{
 };
 use crate::fonts::{CachedFont, FontRegistry, ResolvedFontSlot, TextFontRuns};
 use crate::shaping::{
-    build_hb_features, compute_line_bidi_levels, measure_shaped_width_with_options,
-    needs_complex_shaping, reorder_bidi_levels, shape_run_with_options,
-    shape_text_harfbuzz_with_options, ShapeOptions, ShapedRun,
+    build_hb_features, compute_line_bidi_levels, create_hb_face, measure_shaped_width_with_options,
+    needs_complex_shaping, reorder_bidi_levels, shape_run_with_options, shape_text_with_face,
+    ShapeOptions, ShapedRun,
 };
 
 /// A flattened inline text or break fragment collected from an inline formatting context.
@@ -1739,14 +1739,13 @@ fn shape_and_reorder_line_runs(
 
     reorder_bidi_levels(&mut leveled);
 
-    let mut total_w = 0.0f32;
-    for (run, lvl) in &mut leveled {
+    // Pre-resolve unique fonts needed for HarfBuzz shaping on this line so `Face::from_slice`
+    // parses each font's SFNT/GSUB/GPOS tables at most ONCE per line instead of once per word.
+    let mut run_face_indices: Vec<Option<(usize, f32)>> = Vec::with_capacity(leveled.len());
+    let mut unique_fonts: Vec<(ResolvedFontSlot, Option<u32>, std::rc::Rc<CachedFont>)> =
+        Vec::new();
+    for (run, lvl) in &leveled {
         let is_rtl = (*lvl & 1) == 1;
-        let pad_x = if run.inline_bg.is_some() && !run.text.trim().is_empty() {
-            run.inline_pad.left + run.inline_pad.right
-        } else {
-            0.0
-        };
         let eff_bidi = if run.style.unicode_bidi != UnicodeBidi::Normal {
             run.style.unicode_bidi
         } else {
@@ -1755,30 +1754,63 @@ fn shape_and_reorder_line_runs(
         let has_ot = run.style.has_opentype_features();
         if is_rtl || has_ot || needs_complex_shaping(&run.text, run.style.direction, eff_bidi) {
             let cached = resolve_run_cached(run, fonts);
+            let var_bits = cached.variation_wght.map(f32::to_bits);
+            let slot = cached.slot;
+            let size_px = cached.size_px;
+            let idx = if let Some(pos) = unique_fonts
+                .iter()
+                .position(|(s, v, _)| *s == slot && *v == var_bits)
+            {
+                pos
+            } else {
+                let pos = unique_fonts.len();
+                unique_fonts.push((slot, var_bits, cached));
+                pos
+            };
+            run_face_indices.push(Some((idx, size_px)));
+        } else {
+            run_face_indices.push(None);
+        }
+    }
+
+    let parsed_faces: Vec<Option<rustybuzz::Face<'_>>> = unique_fonts
+        .iter()
+        .map(|(_, _, cached)| create_hb_face(&cached.raw_bytes, cached.variation_wght))
+        .collect();
+
+    let mut total_w = 0.0f32;
+    for ((run, lvl), face_info) in leveled.iter_mut().zip(run_face_indices.into_iter()) {
+        let is_rtl = (*lvl & 1) == 1;
+        let pad_x = if run.inline_bg.is_some() && !run.text.trim().is_empty() {
+            run.inline_pad.left + run.inline_pad.right
+        } else {
+            0.0
+        };
+        if let Some((face_idx, size_px)) = face_info {
+            let has_ot = run.style.has_opentype_features();
             let features = if has_ot {
                 build_hb_features(&run.style)
             } else {
                 Vec::new()
             };
-            if let Some(shaped) = shape_text_harfbuzz_with_options(
-                &cached.raw_bytes,
-                cached.size_px,
-                &run.text,
-                is_rtl,
-                run.style.letter_spacing,
-                run.style.word_spacing,
-                ShapeOptions {
-                    variation_wght: cached.variation_wght,
-                    features: &features,
-                },
-            ) {
-                let extra = if justify_extra_space > 0.0 && run.text == " " {
-                    justify_extra_space
-                } else {
-                    0.0
-                };
-                run.width = shaped.advance_width + pad_x + extra;
-                run.shaped = Some(shaped);
+            if let Some(Some(face)) = parsed_faces.get(face_idx) {
+                if let Some(shaped) = shape_text_with_face(
+                    face,
+                    size_px,
+                    &run.text,
+                    is_rtl,
+                    run.style.letter_spacing,
+                    run.style.word_spacing,
+                    &features,
+                ) {
+                    let extra = if justify_extra_space > 0.0 && run.text == " " {
+                        justify_extra_space
+                    } else {
+                        0.0
+                    };
+                    run.width = shaped.advance_width + pad_x + extra;
+                    run.shaped = Some(shaped);
+                }
             }
         } else if run.shaped.is_none() {
             // Re-measure split non-complex sub-run if it was split from a larger run.

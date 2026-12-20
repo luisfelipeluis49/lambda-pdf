@@ -271,6 +271,60 @@ export type PDFSignCallback = (
 ) => Uint8Array | Promise<Uint8Array>;
 
 /**
+ * Cookie descriptor accepted by {@link Page.setCookie}.
+ */
+export interface CookieParam {
+  /** Cookie name. */
+  name: string;
+  /** Cookie value. */
+  value: string;
+  /** Optional request URL from which cookie `domain` and `path` are derived. */
+  url?: string;
+  /** Optional domain scope (e.g. `"example.com"` or `".example.com"`). */
+  domain?: string;
+  /** Optional path scope (defaults to `"/"`). */
+  path?: string;
+  /** Whether the cookie should only be sent over `https:` connections. */
+  secure?: boolean;
+  /** Accepted for Puppeteer compatibility. */
+  httpOnly?: boolean;
+  /** Accepted for Puppeteer compatibility. */
+  sameSite?: "Strict" | "Lax" | "None";
+  /** Optional expiration timestamp in Unix seconds (`-1` or omitted = session). */
+  expires?: number;
+}
+
+/**
+ * Machine-readable warning codes emitted via {@link RenderWarningCallback}.
+ */
+export type RenderWarningCode =
+  | "asset_blocked"
+  | "asset_fetch_failed"
+  | "asset_budget_exceeded"
+  | "javascript_unsupported";
+
+/**
+ * Structured non-fatal diagnostic emitted during asset fetching or page
+ * configuration (for example, blocked SSRF URLs, failed remote fetches, or
+ * calling `page.setJavaScriptEnabled(true)`).
+ */
+export interface RenderWarning {
+  /** Machine-readable warning category. */
+  code: RenderWarningCode;
+  /** Human-readable description of the warning. */
+  message: string;
+  /** Optional asset kind when the warning relates to a subresource. */
+  kind?: "stylesheet" | "image" | "font" | "navigation";
+  /** Optional URL associated with the warning. */
+  url?: string;
+}
+
+/**
+ * Optional callback invoked whenever a non-fatal render warning occurs.
+ */
+export type RenderWarningCallback = (warning: RenderWarning) => void;
+
+/**
  * Valid options to configure PDF generation via `Page.pdf()`.
  */
 export interface PDFOptions {
@@ -457,6 +511,14 @@ export interface PDFOptions {
    * signature bytes into `/Contents` without shifting byte offsets.
    */
   sign?: PDFSignCallback;
+
+  /**
+   * Optional diagnostic callback invoked whenever a non-fatal render warning
+   * occurs (such as a failed remote asset fetch or a URL blocked by
+   * {@link AssetSecurityOptions}). Overrides `LaunchOptions.onWarning` for
+   * this render call when provided.
+   */
+  onWarning?: RenderWarningCallback;
 }
 
 /**
@@ -648,6 +710,13 @@ export interface LaunchOptions {
    * created by this browser.
    */
   security?: AssetSecurityOptions;
+
+  /**
+   * Default diagnostic callback inherited by every {@link Page} created by
+   * this browser for non-fatal warnings (failed or blocked asset fetches,
+   * `page.setJavaScriptEnabled(true)`, etc.).
+   */
+  onWarning?: RenderWarningCallback;
 
   /**
    * Additional Puppeteer launch options accepted for drop-in compatibility.

@@ -369,6 +369,22 @@ fn ranges_cover_printable_ascii(ranges: &[(u32, u32)]) -> bool {
 pub struct FontRegistry {
     custom: Vec<CustomFontEntry>,
     cache: RefCell<HashMap<FontCacheKey, Rc<CachedFont>>>,
+    slot_cache: RefCell<HashMap<u64, (Vec<String>, u16, bool, ResolvedFontSlot)>>,
+}
+
+#[inline]
+fn hash_slot_query(families: &[String], weight: u16, italic: bool) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for fam in families {
+        for &b in fam.as_bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h ^= (weight as u64) | ((italic as u64) << 16);
+    h.wrapping_mul(0x100000001b3)
 }
 
 impl Default for FontRegistry {
@@ -382,6 +398,7 @@ impl FontRegistry {
         Self {
             custom: Vec::new(),
             cache: RefCell::new(HashMap::new()),
+            slot_cache: RefCell::new(HashMap::new()),
         }
     }
 
@@ -507,6 +524,7 @@ impl FontRegistry {
                 covers_all_ascii_range,
             });
             self.cache.borrow_mut().clear();
+            self.slot_cache.borrow_mut().clear();
         }
     }
 
@@ -727,6 +745,28 @@ impl FontRegistry {
     }
 
     fn pick_slot(&self, families: &[String], weight: u16, italic: bool) -> ResolvedFontSlot {
+        let query_hash = hash_slot_query(families, weight, italic);
+        if let Some((cached_fams, cached_w, cached_it, slot)) =
+            self.slot_cache.borrow().get(&query_hash)
+        {
+            if *cached_w == weight && *cached_it == italic && cached_fams.as_slice() == families {
+                return *slot;
+            }
+        }
+
+        let resolved = self.pick_slot_uncached(families, weight, italic);
+        self.slot_cache
+            .borrow_mut()
+            .insert(query_hash, (families.to_vec(), weight, italic, resolved));
+        resolved
+    }
+
+    fn pick_slot_uncached(
+        &self,
+        families: &[String],
+        weight: u16,
+        italic: bool,
+    ) -> ResolvedFontSlot {
         if !self.custom.is_empty() {
             for fam in families {
                 let trimmed = trim_family_name(fam);
