@@ -2,9 +2,10 @@
 
 > Puppeteer-compatible HTML/CSS-to-PDF rendering engine powered by Rust and Google Skia (`skia-safe` 0.91.0) compiled to WebAssembly (`wasm32-unknown-emscripten`, `-sNO_FILESYSTEM=1`, zero Chromium binary, zero OS font dependencies).
 
-- **Live Documentation:** http://luis-silva.me/lambda-pdf/docs.html
-- **Benchmark Report:** http://luis-silva.me/lambda-pdf/benchmarks.html
-- **Raw Benchmark JSON:** http://luis-silva.me/lambda-pdf/data/results.json
+- **Live Documentation:** https://luis-silva.me/lambda-pdf/docs.html
+- **Live Browser Playground:** https://luis-silva.me/lambda-pdf/playground.html (100% client-side Skia WebAssembly, zero backend)
+- **Benchmark Report:** https://luis-silva.me/lambda-pdf/benchmarks.html
+- **Raw Benchmark JSON:** https://luis-silva.me/lambda-pdf/data/results.json
 - **JSR Package:** https://jsr.io/@pdfs/lambda-pdf
 - **GitHub Repository:** https://github.com/luisfelipeluis49/lambda-pdf
 - **Migration Skill:** https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md

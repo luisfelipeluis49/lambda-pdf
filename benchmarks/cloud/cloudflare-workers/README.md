@@ -7,10 +7,10 @@ with **zero `nodejs_compat`** and **zero Chromium**.
 Both static WebAssembly bundles fit under Cloudflare Workers' **3.000 MiB Free
 Plan** compressed upload cap:
 
-| Bundle                         | Import specifier             | Compressed upload | Free Plan headroom |
-| ------------------------------ | ---------------------------- | ----------------- | ------------------ |
-| **Full** (Sans + Serif + Mono) | `@pdfs/lambda-pdf/wasm`      | ~2.91 MiB gzip    | ~90 KB             |
-| **Lite** (Sans Regular + Bold) | `@pdfs/lambda-pdf/wasm-lite` | ~2.51 MiB gzip    | ~500 KB            |
+| Bundle                         | Import specifier                  | Compressed upload | Free Plan headroom |
+| ------------------------------ | --------------------------------- | ----------------- | ------------------ |
+| **Full** (Sans + Serif + Mono) | `@pdfs/lambda-pdf/wasm.wasm`      | ~2.82 MiB gzip    | ~181 KB            |
+| **Lite** (Sans Regular + Bold) | `@pdfs/lambda-pdf/wasm-lite.wasm` | ~2.48 MiB gzip    | ~536 KB            |
 
 ## Endpoints
 

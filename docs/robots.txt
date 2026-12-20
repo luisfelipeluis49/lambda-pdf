@@ -1,5 +1,5 @@
 # Search engines, social link-preview crawlers, and AI agents are explicitly welcomed.
-# LLMs-Txt: http://luis-silva.me/lambda-pdf/llms.txt
+# LLMs-Txt: https://luis-silva.me/lambda-pdf/llms.txt
 
 User-agent: *
 Allow: /
@@ -43,4 +43,4 @@ Allow: /
 User-agent: facebookexternalhit
 Allow: /
 
-Sitemap: http://luis-silva.me/lambda-pdf/sitemap.xml
+Sitemap: https://luis-silva.me/lambda-pdf/sitemap.xml

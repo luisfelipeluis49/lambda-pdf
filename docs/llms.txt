@@ -6,19 +6,20 @@ Key capabilities: drop-in `puppeteer.launch()` / `page.pdf()` + functional `pdf(
 
 ## Core Documentation
 
-- [Full AI-Agent Reference (llms-full.txt)](http://luis-silva.me/lambda-pdf/llms-full.txt): Self-contained Markdown reference with install commands, AWS Lambda / GCP / Azure / Cloudflare Workers / Puppeteer drop-in examples, full `PDFOptions` & `Browser`/`Page` API reference, enterprise PDF features, v0.8.7 benchmarks, and migration checklist.
-- [Developer Documentation](http://luis-silva.me/lambda-pdf/docs.html): Complete interactive guide covering installation, serverless deployment, API reference, fonts/RTL/CJK, Tailwind CSS v3/v4, vector SVG, PDF/A-3b, PDF/UA-1, AES-256, PAdES, security policy, and tradeoffs.
-- [Project Overview](http://luis-silva.me/lambda-pdf/): High-level overview, head-to-head metrics vs Puppeteer, cost comparison, and visual diff showcase.
+- [Full AI-Agent Reference (llms-full.txt)](https://luis-silva.me/lambda-pdf/llms-full.txt): Self-contained Markdown reference with install commands, AWS Lambda / GCP / Azure / Cloudflare Workers / Puppeteer drop-in examples, full `PDFOptions` & `Browser`/`Page` API reference, enterprise PDF features, v0.8.7 benchmarks, and migration checklist.
+- [Developer Documentation](https://luis-silva.me/lambda-pdf/docs.html): Complete interactive guide covering installation, serverless deployment, API reference, fonts/RTL/CJK, Tailwind CSS v3/v4, vector SVG, PDF/A-3b, PDF/UA-1, AES-256, PAdES, security policy, and tradeoffs.
+- [Project Overview](https://luis-silva.me/lambda-pdf/): High-level overview, head-to-head metrics vs Puppeteer, cost comparison, and visual diff showcase.
+- [Live Browser Playground](https://luis-silva.me/lambda-pdf/playground.html): Zero-backend, 100% client-side HTML-to-PDF playground running `@pdfs/lambda-pdf` Skia WebAssembly directly in your browser with 6 presets and interactive Puppeteer `PDFOptions`.
 
 ## Benchmarks & Machine-Readable Data
 
-- [v0.8.7 Benchmark Report](http://luis-silva.me/lambda-pdf/benchmarks.html): Full reproducible benchmarks comparing `@pdfs/lambda-pdf` against Puppeteer, `@sparticuz/chromium`, Playwright, Browserless, PDFShift, and DocRaptor across 6 complexity tiers, 5 AWS Lambda memory tiers, cold starts, and Cloudflare Workers `workerd`.
-- [Raw Benchmark Data (results.json)](http://luis-silva.me/lambda-pdf/data/results.json): Machine-readable JSON dataset backing all latency, throughput, PSS memory, AWS Lambda tier, Cloudflare Workers, visual SSIM, and cost-model metrics.
+- [v0.8.7 Benchmark Report](https://luis-silva.me/lambda-pdf/benchmarks.html): Full reproducible benchmarks comparing `@pdfs/lambda-pdf` against Puppeteer, `@sparticuz/chromium`, Playwright, Browserless, PDFShift, and DocRaptor across 6 complexity tiers, 5 AWS Lambda memory tiers, cold starts, and Cloudflare Workers `workerd`.
+- [Raw Benchmark Data (results.json)](https://luis-silva.me/lambda-pdf/data/results.json): Machine-readable JSON dataset backing all latency, throughput, PSS memory, AWS Lambda tier, Cloudflare Workers, visual SSIM, and cost-model metrics.
 
 ## Migration & Agent Skills
 
 - [Puppeteer Migration Skill (SKILL.md)](https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md): Ready-to-use agent skill to audit and migrate a repository from Puppeteer / `@sparticuz/chromium` to `@pdfs/lambda-pdf` in one prompt.
-- [Migration Skill Guide](http://luis-silva.me/lambda-pdf/docs.html#migration-skill): Instructions for installing the migration skill in Claude Code, Cursor, Antigravity, or Codex.
+- [Migration Skill Guide](https://luis-silva.me/lambda-pdf/docs.html#migration-skill): Instructions for installing the migration skill in Claude Code, Cursor, Antigravity, or Codex.
 
 ## Package & Source
 

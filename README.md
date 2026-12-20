@@ -260,6 +260,10 @@ deno publish --dry-run --allow-dirty                    # Verify JSR package & s
 
 This repository includes GitHub Actions workflows in `.github/workflows/ci.yml`, `.github/workflows/publish.yml` (OIDC trusted publishing to [`https://jsr.io/@pdfs/lambda-pdf`](https://jsr.io/@pdfs/lambda-pdf)), `.github/workflows/publish-npm.yml` (companion npm package with native `./wasm` & `./wasm-lite` exports), and `.github/workflows/pages.yml` (GitHub Pages deployment). Every push/tag builds the Wasm bundle, enforces the `< 18 MB` JSR ceiling, `<= 120 KB` max Wasm function guard, and `< 3.000 MiB` Cloudflare Workers Free Plan upload cap, and runs Rust, Deno, `workerd`, and Node.js tests.
 
+## Support
+
+<a href="https://buymecompute.dev/support/#eyJ2ZXJzaW9uIjoyLCJuYW1lIjoiTHXDrXMiLCJmb3IiOiJJZ25pcyIsImJhZGdlIjp7InByZXNldCI6ImdhbGxlcnkiLCJ0ZXh0IjoiQnV5IG1lIGNvbXB1dGUiLCJiYWNrZ3JvdW5kIjoiIzI4NDllYyIsImluayI6IiNmZmZmZmYiLCJzaGFwZSI6InBpbGwiLCJkZXB0aCI6ZmFsc2UsImdhbGxlcnkiOiJjcHUifSwibWV0aG9kcyI6W3sidHlwZSI6ImJtYWMiLCJ2YWx1ZSI6Imh0dHBzOi8vYnV5bWVhY29mZmVlLmNvbS9sdWlzZmVsaXBlbHVpczQ5In1dfQ"><img src="https://buymecompute.dev/gallery/6x/cpu.png" alt="Buy Me Compute (cpu badge)" width="194" height="195" /></a>
+
 ## License
 
 MIT — see [`LICENSE`](./LICENSE). Embedded font licenses are documented in [`assets/fonts/LICENSES.txt`](./assets/fonts/LICENSES.txt).

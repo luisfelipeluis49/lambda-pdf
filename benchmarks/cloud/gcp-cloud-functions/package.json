@@ -1,0 +1,11 @@
+{
+  "name": "lambda-pdf-gcp-bench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.mjs",
+  "dependencies": {
+    "@google-cloud/functions-framework": "^3.4.5",
+    "@pdfs/lambda-pdf": "file:../../../dist/npm"
+  }
+}

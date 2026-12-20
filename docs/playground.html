@@ -1,0 +1,1270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live HTML-to-PDF Playground — @pdfs/lambda-pdf (Client-Side Skia Wasm)</title>
+  <meta name="description" content="Try @pdfs/lambda-pdf live in your browser. Zero backend, 100% client-side Rust + Google Skia WebAssembly HTML-to-PDF playground with 6 presets and full Puppeteer PDFOptions.">
+  <link rel="canonical" href="https://luis-silva.me/lambda-pdf/playground.html">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <meta name="theme-color" content="#faf9f5">
+  <link rel="alternate" type="text/markdown" href="./llms.txt" title="LLM &amp; Agent Index">
+  <link rel="alternate" type="text/markdown" href="./llms-full.txt" title="Full Documentation for AI Agents">
+
+  <meta property="og:site_name" content="@pdfs/lambda-pdf">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://luis-silva.me/lambda-pdf/playground.html">
+  <meta property="og:title" content="@pdfs/lambda-pdf — Live In-Browser HTML-to-PDF Playground">
+  <meta property="og:description" content="Edit HTML/CSS, tweak Puppeteer page.pdf() options, and render real vector PDFs in ~20 ms directly inside your browser via Skia WebAssembly — zero server calls.">
+  <meta property="og:image" content="https://luis-silva.me/lambda-pdf/assets/og-playground.png">
+  <meta property="og:image:secure_url" content="https://luis-silva.me/lambda-pdf/assets/og-playground.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="@pdfs/lambda-pdf Live HTML-to-PDF Playground running Rust + Google Skia WebAssembly 100% client-side with zero backend calls">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:url" content="https://luis-silva.me/lambda-pdf/playground.html">
+  <meta name="twitter:title" content="@pdfs/lambda-pdf — Live In-Browser HTML-to-PDF Playground">
+  <meta name="twitter:description" content="Edit HTML/CSS, tweak Puppeteer page.pdf() options, and render real vector PDFs in ~20 ms directly inside your browser via Skia WebAssembly — zero server calls.">
+  <meta name="twitter:image" content="https://luis-silva.me/lambda-pdf/assets/og-playground.png">
+  <meta name="twitter:image:alt" content="@pdfs/lambda-pdf Live HTML-to-PDF Playground running Rust + Google Skia WebAssembly 100% client-side with zero backend calls">
+
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
+  <link rel="manifest" href="./site.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap">
+  <link rel="stylesheet" href="./styles.css">
+  <style>
+    /* Scoped styles for the Live HTML-to-PDF Playground */
+    .pg-container {
+      width: 100%;
+      max-width: calc(1380px + var(--gutter) * 2);
+      margin: 0 auto;
+      padding: 0 var(--gutter);
+    }
+
+    .pg-hero {
+      padding: clamp(24px, 3.2vw, 38px) 0 clamp(18px, 2.4vw, 26px);
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .pg-hero-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 14px 28px;
+    }
+
+    .pg-hero-copy {
+      min-width: 0;
+      max-width: 780px;
+    }
+
+    .pg-hero .hero-kicker {
+      margin-bottom: 12px;
+    }
+
+    .pg-hero h1 {
+      font-size: clamp(1.9rem, 3.4vw, 2.85rem);
+      line-height: 1.06;
+      max-width: none;
+    }
+
+    .pg-hero-lede {
+      margin: 10px 0 0;
+      font-size: clamp(0.95rem, 1.25vw, 1.04rem);
+      color: var(--ink-2);
+      line-height: 1.55;
+      max-width: 68ch;
+    }
+
+    .pg-engine-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--rule-2);
+      background: var(--card);
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: var(--ink-2);
+      white-space: nowrap;
+      flex: none;
+    }
+
+    .pg-engine-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--slate-2);
+      flex: none;
+    }
+    .pg-engine-dot[data-state="loading"] {
+      background: var(--accent-2);
+      animation: pgPulse 1.1s ease-in-out infinite;
+    }
+    .pg-engine-dot[data-state="ready"] {
+      background: var(--pass);
+    }
+    .pg-engine-dot[data-state="error"] {
+      background: var(--fail);
+    }
+
+    @keyframes pgPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    /* Preset selector strip */
+    .pg-presets-bar {
+      padding: 16px 0;
+      border-bottom: 1px solid var(--rule);
+      background: var(--paper-2);
+    }
+
+    .pg-presets-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+    }
+
+    .pg-presets-label {
+      font-family: var(--font-mono);
+      font-size: var(--fs-xs);
+      color: var(--ink-3);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      white-space: nowrap;
+    }
+
+    .pg-presets-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .pg-preset-btn {
+      font: inherit;
+      font-size: 0.82rem;
+      font-weight: 500;
+      background: var(--card);
+      color: var(--ink-2);
+      border: 1px solid var(--rule-2);
+      border-radius: 999px;
+      padding: 6px 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: border-color 0.14s, color 0.14s, background 0.14s;
+      max-width: 100%;
+    }
+    .pg-preset-btn:hover {
+      color: var(--ink);
+      border-color: var(--ink-3);
+    }
+    .pg-preset-btn[aria-pressed="true"] {
+      background: var(--ink);
+      color: var(--ink-inverse);
+      border-color: var(--ink);
+    }
+    .pg-preset-tag {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      opacity: 0.72;
+    }
+
+    /* Split-pane workspace */
+    .pg-workspace-wrap {
+      padding: 20px 0 clamp(36px, 5vw, 56px);
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .pg-workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (min-width: 1040px) {
+      .pg-workspace {
+        grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+        gap: 20px;
+      }
+    }
+
+    .pg-pane {
+      background: var(--card);
+      border: 1px solid var(--rule-2);
+      border-radius: var(--radius-l);
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .pg-pane-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 12px;
+      padding: 12px 16px;
+      background: var(--card-2);
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .pg-pane-title-group {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .pg-pane-title {
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .pg-editor-meta {
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      color: var(--ink-3);
+    }
+
+    .pg-pane-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pg-check-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: var(--fs-xs);
+      color: var(--ink-2);
+      cursor: pointer;
+      user-select: none;
+    }
+    .pg-check-inline input {
+      accent-color: var(--accent);
+      width: 14px;
+      height: 14px;
+      margin: 0;
+      cursor: pointer;
+    }
+
+    .pg-btn-sm {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font: inherit;
+      font-size: 0.8rem;
+      font-weight: 500;
+      line-height: 1;
+      padding: 7px 12px;
+      border-radius: var(--radius-m);
+      border: 1px solid var(--rule-2);
+      background: var(--card);
+      color: var(--ink);
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: border-color 0.14s, background 0.14s, color 0.14s;
+    }
+    .pg-btn-sm:hover:not(:disabled) {
+      border-color: var(--ink);
+      color: var(--ink);
+    }
+    .pg-btn-sm:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .pg-btn-accent {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .pg-btn-accent:hover:not(:disabled) {
+      background: var(--accent-ink);
+      border-color: var(--accent-ink);
+      color: #fff;
+    }
+    .pg-btn-dark {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: var(--ink-inverse);
+    }
+    .pg-btn-dark:hover:not(:disabled) {
+      background: #2b2a27;
+      border-color: #2b2a27;
+      color: var(--ink-inverse);
+    }
+
+    .pg-kbd {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      padding: 1px 5px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.18);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      color: inherit;
+    }
+
+    /* Code editor */
+    .pg-editor-wrap {
+      position: relative;
+      background: #1a1918;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .pg-editor {
+      display: block;
+      width: 100%;
+      min-height: 390px;
+      height: 460px;
+      max-height: 68vh;
+      resize: vertical;
+      border: 0;
+      margin: 0;
+      padding: 14px 16px;
+      background: #1a1918;
+      color: #ebe6db;
+      font-family: var(--font-mono);
+      font-size: 0.81rem;
+      line-height: 1.62;
+      tab-size: 2;
+      white-space: pre;
+      overflow: auto;
+      caret-color: #f0a58a;
+    }
+    .pg-editor:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+
+    @media (max-width: 640px) {
+      .pg-editor {
+        min-height: 300px;
+        height: 340px;
+        font-size: 0.77rem;
+      }
+    }
+
+    /* Collapsible PDFOptions panel */
+    .pg-options {
+      background: var(--card-2);
+    }
+
+    .pg-options > summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 16px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--ink);
+      user-select: none;
+    }
+    .pg-options > summary::-webkit-details-marker { display: none; }
+    .pg-options-summary-meta {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 400;
+      color: var(--ink-3);
+      margin-left: auto;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 55%;
+    }
+    .pg-options > summary::after {
+      content: "+";
+      font-family: var(--font-mono);
+      font-size: 1rem;
+      color: var(--ink-3);
+      flex: none;
+    }
+    .pg-options[open] > summary {
+      border-bottom: 1px solid var(--rule);
+    }
+    .pg-options[open] > summary::after {
+      content: "−";
+    }
+
+    .pg-options-body {
+      padding: 16px;
+      display: grid;
+      gap: 16px;
+      background: var(--card);
+    }
+
+    .pg-opt-grid {
+      display: grid;
+      gap: 14px;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    @media (min-width: 560px) {
+      .pg-opt-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .pg-opt-field {
+      display: grid;
+      gap: 6px;
+      align-content: start;
+      min-width: 0;
+    }
+
+    .pg-opt-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .pg-opt-val {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      color: var(--accent-ink);
+      font-weight: 500;
+    }
+
+    .pg-opt-help {
+      font-size: 0.72rem;
+      color: var(--ink-3);
+      line-height: 1.45;
+      margin: 0;
+    }
+
+    .pg-opt-body .select,
+    .pg-options-body .select,
+    .pg-options-body .input {
+      min-height: 36px;
+      padding: 7px 10px;
+      font-size: 0.84rem;
+    }
+    .pg-options-body .select {
+      padding-right: 30px;
+    }
+
+    .pg-seg-pair {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      padding: 2px;
+      background: var(--paper-2);
+      border: 1px solid var(--rule-2);
+      border-radius: var(--radius-m);
+    }
+    .pg-seg-opt {
+      font: inherit;
+      font-size: 0.8rem;
+      font-weight: 500;
+      border: 0;
+      background: transparent;
+      color: var(--ink-2);
+      padding: 6px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .pg-seg-opt[aria-checked="true"] {
+      background: var(--ink);
+      color: var(--ink-inverse);
+    }
+
+    .pg-margins-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (min-width: 560px) {
+      .pg-margins-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    .pg-mini-field {
+      display: grid;
+      gap: 3px;
+      min-width: 0;
+    }
+    .pg-mini-field span {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--ink-3);
+    }
+
+    .pg-toggles {
+      display: grid;
+      gap: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--rule);
+    }
+
+    .pg-toggle-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .pg-toggle-copy {
+      min-width: 0;
+    }
+    .pg-toggle-copy strong {
+      display: block;
+      font-size: 0.82rem;
+      color: var(--ink);
+    }
+    .pg-toggle-copy span {
+      display: block;
+      font-size: 0.73rem;
+      color: var(--ink-3);
+      line-height: 1.4;
+      margin-top: 1px;
+    }
+
+    .pg-hf-box {
+      display: grid;
+      gap: 10px;
+      padding: 12px;
+      border: 1px solid var(--rule);
+      border-radius: var(--radius-m);
+      background: var(--paper);
+    }
+    .pg-hf-box[hidden] { display: none; }
+
+    .pg-template-input {
+      width: 100%;
+      min-height: 62px;
+      resize: vertical;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      line-height: 1.5;
+      padding: 8px 10px;
+      border: 1px solid var(--rule-2);
+      border-radius: var(--radius-s);
+      background: var(--card);
+      color: var(--ink);
+    }
+    .pg-template-input:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    /* Right pane: telemetry + preview */
+    .pg-telemetry {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1px;
+      background: var(--rule);
+      border-bottom: 1px solid var(--rule);
+    }
+    @media (min-width: 640px) {
+      .pg-telemetry {
+        grid-template-columns: minmax(0, 0.9fr) minmax(0, 0.9fr) minmax(0, 1.4fr);
+      }
+    }
+
+    .pg-stat {
+      background: var(--card);
+      padding: 10px 14px;
+      min-width: 0;
+    }
+    .pg-stat-k {
+      font-size: 0.7rem;
+      color: var(--ink-3);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .pg-stat-v {
+      font-family: var(--font-mono);
+      font-size: 0.92rem;
+      font-weight: 500;
+      color: var(--ink);
+      margin-top: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pg-stat-v.win {
+      color: var(--accent-ink);
+      font-weight: 600;
+    }
+    @media (max-width: 639px) {
+      .pg-stat-engine {
+        grid-column: 1 / -1;
+      }
+    }
+
+    .pg-actions-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      background: var(--card-2);
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .pg-actions-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .pg-error {
+      margin: 12px 14px 0;
+      padding: 10px 12px;
+      border-radius: var(--radius-m);
+      border: 1px solid #e7b9ad;
+      background: var(--fail-wash);
+      color: var(--fail);
+      font-size: 0.82rem;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+    .pg-error[hidden] { display: none; }
+
+    .pg-preview-stage {
+      position: relative;
+      background: var(--paper-3);
+      min-height: 540px;
+      height: 640px;
+      display: flex;
+      flex-direction: column;
+    }
+    @media (max-width: 640px) {
+      .pg-preview-stage {
+        min-height: 400px;
+        height: 460px;
+      }
+    }
+
+    .pg-pdf-frame {
+      width: 100%;
+      height: 100%;
+      flex: 1;
+      border: 0;
+      background: var(--paper-3);
+      display: block;
+    }
+
+    .pg-overlay {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: rgba(250, 249, 245, 0.94);
+      -webkit-backdrop-filter: blur(4px);
+      backdrop-filter: blur(4px);
+      z-index: 5;
+      text-align: center;
+    }
+    .pg-overlay[hidden] { display: none; }
+
+    .pg-overlay-card {
+      max-width: 360px;
+      width: 100%;
+      background: var(--card);
+      border: 1px solid var(--rule-2);
+      border-radius: var(--radius-l);
+      padding: 22px 20px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .pg-spinner {
+      width: 28px;
+      height: 28px;
+      margin: 0 auto 12px;
+      border-radius: 50%;
+      border: 2.5px solid var(--rule-2);
+      border-top-color: var(--accent);
+      animation: pgSpin 0.8s linear infinite;
+    }
+    @keyframes pgSpin {
+      to { transform: rotate(360deg); }
+    }
+
+    .pg-overlay-title {
+      font-family: var(--font-display);
+      font-size: 1.25rem;
+      color: var(--ink);
+      margin: 0 0 6px;
+    }
+
+    .pg-overlay-sub {
+      font-size: 0.82rem;
+      color: var(--ink-2);
+      margin: 0 0 12px;
+      line-height: 1.5;
+    }
+
+    .pg-progress-track {
+      height: 6px;
+      border-radius: 999px;
+      background: var(--paper-2);
+      overflow: hidden;
+      margin-bottom: 8px;
+    }
+    .pg-progress-bar {
+      height: 100%;
+      width: 18%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 0.2s ease;
+    }
+    .pg-overlay-meta {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--ink-3);
+    }
+
+    .pg-mobile-note {
+      padding: 10px 14px;
+      border-top: 1px solid var(--rule);
+      background: var(--card-2);
+      font-size: 0.78rem;
+      color: var(--ink-2);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+    }
+    .pg-mobile-note strong {
+      color: var(--ink);
+    }
+    .pg-mobile-links {
+      display: inline-flex;
+      gap: 12px;
+      font-weight: 500;
+    }
+
+    /* Info strip below workspace */
+    .pg-notes-band {
+      padding: 28px 0 44px;
+      border-bottom: 1px solid var(--rule);
+    }
+    .pg-notes-grid {
+      display: grid;
+      gap: 14px;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    @media (min-width: 820px) {
+      .pg-notes-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+    .pg-note-card {
+      background: var(--card);
+      border: 1px solid var(--rule-2);
+      border-radius: var(--radius-m);
+      padding: 16px 18px;
+    }
+    .pg-note-card h2 {
+      font-family: var(--font-sans);
+      font-size: 0.94rem;
+      font-weight: 600;
+      margin: 0 0 6px;
+      letter-spacing: -0.005em;
+    }
+    .pg-note-card p {
+      margin: 0;
+      font-size: 0.86rem;
+      color: var(--ink-2);
+      line-height: 1.55;
+    }
+
+    /* Drop-In Code Modal */
+    .pg-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 130;
+      background: rgba(20, 20, 19, 0.68);
+      display: grid;
+      place-items: center;
+      padding: 16px;
+    }
+    .pg-modal[hidden] { display: none; }
+
+    .pg-modal-dialog {
+      width: 100%;
+      max-width: 780px;
+      max-height: calc(100vh - 32px);
+      background: var(--card);
+      border: 1px solid var(--rule-2);
+      border-radius: var(--radius-l);
+      box-shadow: 0 24px 64px rgba(20, 20, 19, 0.28);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .pg-modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--rule);
+      background: var(--card-2);
+    }
+
+    .pg-modal-head h2 {
+      font-family: var(--font-display);
+      font-size: 1.35rem;
+      margin: 0;
+    }
+
+    .pg-modal-body {
+      padding: 16px 18px 20px;
+      overflow: auto;
+      display: grid;
+      gap: 14px;
+    }
+
+    .pg-modal-lede {
+      margin: 0;
+      font-size: 0.86rem;
+      color: var(--ink-2);
+    }
+  </style>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "@pdfs/lambda-pdf Live HTML-to-PDF Playground",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Web Browser (WebAssembly)",
+    "url": "https://luis-silva.me/lambda-pdf/playground.html",
+    "description": "Zero-backend, 100% client-side HTML and CSS to PDF playground running @pdfs/lambda-pdf Rust + Google Skia WebAssembly directly in your browser with 6 presets and full Puppeteer PDFOptions.",
+    "image": "https://luis-silva.me/lambda-pdf/assets/og-playground.png",
+    "softwareVersion": "0.8.7",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "isPartOf": {
+      "@type": "SoftwareApplication",
+      "name": "@pdfs/lambda-pdf",
+      "url": "https://luis-silva.me/lambda-pdf/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="./index.html" aria-label="@pdfs/lambda-pdf home"><span class="brand-mark" aria-hidden="true">λ</span><span class="brand-scope">@pdfs/</span>lambda-pdf</a>
+      <nav class="site-nav" aria-label="Primary">
+        <ul class="nav-links" id="primary-nav">
+          <li><a href="./index.html">Overview</a></li>
+          <li><a href="./playground.html" aria-current="page">Playground</a></li>
+          <li><a href="./benchmarks.html">Benchmarks</a></li>
+          <li><a href="./docs.html">Docs</a></li>
+          <li><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR</a></li>
+          <li><a href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+        </ul>
+      </nav>
+      <button class="nav-toggle" type="button" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">Menu</button>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section class="pg-hero">
+      <div class="pg-container">
+        <div class="pg-hero-row">
+          <div class="pg-hero-copy">
+            <div class="hero-kicker">
+              <span class="tag">v0.8.7 · Live Skia Wasm</span>
+              <span>Zero backend · 0 server calls · runs locally in your browser</span>
+            </div>
+            <h1>Live HTML-to-PDF Playground</h1>
+            <p class="pg-hero-lede">
+              Edit HTML &amp; CSS, configure Puppeteer-compatible <code>page.pdf()</code> options, and generate crisp vector PDFs directly in your browser using the exact <code>@pdfs/lambda-pdf</code> Rust + Google Skia WebAssembly engine.
+            </p>
+          </div>
+          <div class="pg-engine-pill" id="engine-status" role="status" aria-live="polite">
+            <span class="pg-engine-dot" id="engine-dot" data-state="loading" aria-hidden="true"></span>
+            <span id="engine-status-text">Initializing Skia Wasm…</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="pg-presets-bar" aria-label="Document presets">
+      <div class="pg-container pg-presets-inner">
+        <span class="pg-presets-label">Presets</span>
+        <div class="pg-presets-list" id="preset-list" role="group" aria-label="Choose a sample document">
+          <button type="button" class="pg-preset-btn" data-preset="invoice" aria-pressed="true">Business Invoice <span class="pg-preset-tag">A4</span></button>
+          <button type="button" class="pg-preset-btn" data-preset="resume" aria-pressed="false">Executive Resume <span class="pg-preset-tag">2-col</span></button>
+          <button type="button" class="pg-preset-btn" data-preset="label" aria-pressed="false">Thermal Shipping Label <span class="pg-preset-tag">100×150mm</span></button>
+          <button type="button" class="pg-preset-btn" data-preset="ledger" aria-pressed="false">Multi-Page Ledger <span class="pg-preset-tag">Header/Footer</span></button>
+          <button type="button" class="pg-preset-btn" data-preset="rtl" aria-pressed="false">Multilingual &amp; RTL Receipt <span class="pg-preset-tag">HarfBuzz</span></button>
+          <button type="button" class="pg-preset-btn" data-preset="charts" aria-pressed="false">SVG &amp; Charts Report <span class="pg-preset-tag">Vector</span></button>
+        </div>
+      </div>
+    </section>
+
+    <section class="pg-workspace-wrap" aria-label="HTML editor and live PDF preview">
+      <div class="pg-container">
+        <div class="pg-workspace">
+          <!-- Left Pane: HTML/CSS Editor + PDFOptions -->
+          <div class="pg-pane">
+            <div class="pg-pane-head">
+              <div class="pg-pane-title-group">
+                <label class="pg-pane-title" for="html-editor">HTML &amp; CSS</label>
+                <span class="pg-editor-meta" id="editor-meta">0 lines · 0 KB</span>
+              </div>
+              <div class="pg-pane-controls">
+                <label class="pg-check-inline">
+                  <input type="checkbox" id="opt-auto-render" checked>
+                  <span>Auto-render</span>
+                </label>
+                <button type="button" class="pg-btn-sm" id="btn-reset">Reset</button>
+                <button type="button" class="pg-btn-sm pg-btn-accent" id="btn-render" title="Render PDF (Ctrl/Cmd+Enter)">
+                  Render PDF <span class="pg-kbd" aria-hidden="true">⌘↵</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="pg-editor-wrap">
+              <textarea
+                id="html-editor"
+                class="pg-editor"
+                spellcheck="false"
+                autocapitalize="off"
+                autocomplete="off"
+                autocorrect="off"
+                aria-label="HTML and CSS source code"
+              ></textarea>
+            </div>
+
+            <details class="pg-options" id="options-panel" open>
+              <summary>
+                <span>Puppeteer <code>page.pdf()</code> Options</span>
+                <span class="pg-options-summary-meta" id="options-summary">A4 · Portrait · 10mm · printBackground</span>
+              </summary>
+              <div class="pg-options-body">
+                <div class="pg-opt-grid">
+                  <div class="pg-opt-field">
+                    <label class="pg-opt-label" for="opt-format">
+                      <span>Paper Format</span>
+                      <span class="pg-opt-val" id="opt-format-dims">210 × 297 mm</span>
+                    </label>
+                    <select id="opt-format" class="select">
+                      <option value="A4" selected>A4 (210 × 297 mm)</option>
+                      <option value="Letter">Letter (8.5 × 11 in)</option>
+                      <option value="Legal">Legal (8.5 × 14 in)</option>
+                      <option value="A5">A5 (148 × 210 mm)</option>
+                      <option value="A3">A3 (297 × 420 mm)</option>
+                      <option value="Tabloid">Tabloid (11 × 17 in)</option>
+                      <option value="Custom">Custom dimensions…</option>
+                    </select>
+                  </div>
+
+                  <div class="pg-opt-field">
+                    <span class="pg-opt-label" id="orientation-label">Orientation</span>
+                    <div class="pg-seg-pair" role="radiogroup" aria-labelledby="orientation-label">
+                      <button type="button" class="pg-seg-opt" role="radio" aria-checked="true" data-orientation="portrait">Portrait</button>
+                      <button type="button" class="pg-seg-opt" role="radio" aria-checked="false" data-orientation="landscape">Landscape</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="pg-opt-grid" id="custom-size-row" hidden>
+                  <div class="pg-opt-field">
+                    <label class="pg-opt-label" for="opt-width">Custom Width</label>
+                    <input type="text" id="opt-width" class="input" value="100mm" placeholder="e.g. 100mm, 4in, 600px">
+                  </div>
+                  <div class="pg-opt-field">
+                    <label class="pg-opt-label" for="opt-height">Custom Height</label>
+                    <input type="text" id="opt-height" class="input" value="150mm" placeholder="e.g. 150mm, 6in, 800px">
+                  </div>
+                </div>
+
+                <div class="pg-opt-field">
+                  <label class="pg-opt-label" for="opt-scale">
+                    <span>Scale</span>
+                    <span class="pg-opt-val" id="opt-scale-val">1.00×</span>
+                  </label>
+                  <input type="range" id="opt-scale" min="0.5" max="2.0" step="0.05" value="1.0">
+                </div>
+
+                <div class="pg-opt-field">
+                  <span class="pg-opt-label">Margins <span class="pg-opt-val">CSS length (mm, in, cm, px, pt)</span></span>
+                  <div class="pg-margins-grid">
+                    <label class="pg-mini-field">
+                      <span>top</span>
+                      <input type="text" id="opt-margin-top" class="input" value="10mm">
+                    </label>
+                    <label class="pg-mini-field">
+                      <span>right</span>
+                      <input type="text" id="opt-margin-right" class="input" value="10mm">
+                    </label>
+                    <label class="pg-mini-field">
+                      <span>bottom</span>
+                      <input type="text" id="opt-margin-bottom" class="input" value="10mm">
+                    </label>
+                    <label class="pg-mini-field">
+                      <span>left</span>
+                      <input type="text" id="opt-margin-left" class="input" value="10mm">
+                    </label>
+                  </div>
+                </div>
+
+                <div class="pg-toggles">
+                  <div class="pg-toggle-row">
+                    <div class="pg-toggle-copy">
+                      <strong><code>printBackground</code></strong>
+                      <span>Paint CSS backgrounds, cards &amp; gradients. Enabled here for demos; Puppeteer API defaults to <code>false</code>.</span>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="opt-print-bg" checked>
+                      <span class="switch-track" aria-hidden="true"></span>
+                      <span class="sr-only">Toggle printBackground</span>
+                    </label>
+                  </div>
+
+                  <div class="pg-toggle-row">
+                    <div class="pg-toggle-copy">
+                      <strong><code>displayHeaderFooter</code></strong>
+                      <span>Inject running HTML header &amp; footer templates with <code>.pageNumber</code>, <code>.totalPages</code>, <code>.title</code>, <code>.date</code>.</span>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="opt-header-footer">
+                      <span class="switch-track" aria-hidden="true"></span>
+                      <span class="sr-only">Toggle displayHeaderFooter</span>
+                    </label>
+                  </div>
+
+                  <div class="pg-hf-box" id="hf-templates-box" hidden>
+                    <div class="pg-opt-field">
+                      <label class="pg-opt-label" for="opt-header-template"><code>headerTemplate</code></label>
+                      <textarea id="opt-header-template" class="pg-template-input" spellcheck="false"></textarea>
+                    </div>
+                    <div class="pg-opt-field">
+                      <label class="pg-opt-label" for="opt-footer-template"><code>footerTemplate</code></label>
+                      <textarea id="opt-footer-template" class="pg-template-input" spellcheck="false"></textarea>
+                    </div>
+                  </div>
+
+                  <div class="pg-toggle-row">
+                    <div class="pg-toggle-copy">
+                      <strong><code>tagged</code> (PDF/UA-1)</strong>
+                      <span>Emit semantic PDF structure tree (<code>/StructTreeRoot</code>) and PDF/UA-1 accessibility metadata.</span>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="opt-tagged" checked>
+                      <span class="switch-track" aria-hidden="true"></span>
+                      <span class="sr-only">Toggle tagged PDF/UA-1</span>
+                    </label>
+                  </div>
+
+                  <div class="pg-toggle-row">
+                    <div class="pg-toggle-copy">
+                      <strong><code>pdfA</code> (PDF/A-3b)</strong>
+                      <span>Archival conformance with sRGB ICC output intent and XMP metadata (<code>metadata: { pdfa: "3b" }</code>).</span>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="opt-pdfa">
+                      <span class="switch-track" aria-hidden="true"></span>
+                      <span class="sr-only">Toggle PDF/A-3b</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- Right Pane: Telemetry + Actions + Live PDF Preview -->
+          <div class="pg-pane">
+            <div class="pg-telemetry" aria-label="Live render telemetry">
+              <div class="pg-stat">
+                <div class="pg-stat-k">Render time</div>
+                <div class="pg-stat-v win" id="stat-time">—</div>
+              </div>
+              <div class="pg-stat">
+                <div class="pg-stat-k">PDF size</div>
+                <div class="pg-stat-v" id="stat-size">—</div>
+              </div>
+              <div class="pg-stat pg-stat-engine">
+                <div class="pg-stat-k">Engine</div>
+                <div class="pg-stat-v" id="stat-engine">Skia Wasm (in-browser, 0 server calls)</div>
+              </div>
+            </div>
+
+            <div class="pg-actions-bar">
+              <div class="pg-actions-group">
+                <button type="button" class="pg-btn-sm pg-btn-dark" id="btn-download" disabled>Download PDF</button>
+                <button type="button" class="pg-btn-sm" id="btn-open-tab" disabled>Open in New Tab</button>
+              </div>
+              <button type="button" class="pg-btn-sm" id="btn-code-modal">Copy Drop-In Code</button>
+            </div>
+
+            <div class="pg-error" id="render-error" role="alert" hidden></div>
+
+            <div class="pg-preview-stage">
+              <iframe
+                id="pdf-frame"
+                class="pg-pdf-frame"
+                title="Live rendered PDF preview"
+              ></iframe>
+
+              <div class="pg-overlay" id="loading-overlay" role="status" aria-live="polite">
+                <div class="pg-overlay-card">
+                  <div class="pg-spinner" aria-hidden="true"></div>
+                  <h2 class="pg-overlay-title" id="overlay-title">Loading Skia WebAssembly</h2>
+                  <p class="pg-overlay-sub" id="overlay-sub">
+                    Fetching the compiled Rust + Google Skia engine (~2.8 MB gzipped). Cached in memory for instant ~15–25 ms subsequent renders.
+                  </p>
+                  <div class="pg-progress-track" aria-hidden="true">
+                    <div class="pg-progress-bar" id="overlay-progress"></div>
+                  </div>
+                  <div class="pg-overlay-meta" id="overlay-meta">Downloading ./wasm/lambda_pdf_wasm.wasm…</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="pg-mobile-note">
+              <span><strong>Mobile / embedded viewer notice:</strong> Some mobile browsers do not inline-render PDFs inside iframes.</span>
+              <span class="pg-mobile-links">
+                <a href="#" id="fallback-open" target="_blank" rel="noopener noreferrer">Open PDF directly</a>
+                <a href="#" id="fallback-download" download="lambda-pdf-playground.pdf">Download PDF</a>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="pg-notes-band" aria-label="How the playground works">
+      <div class="pg-container">
+        <div class="pg-notes-grid">
+          <article class="pg-note-card">
+            <h2>100% Client-Side, Zero Data Leaves Your Tab</h2>
+            <p>Your HTML, CSS, and generated PDF never touch a server. This page loads <code>lambda_pdf_wasm.wasm</code> directly via <code>WebAssembly.compileStreaming</code> and invokes the same C ABI used on AWS Lambda and Cloudflare Workers.</p>
+          </article>
+          <article class="pg-note-card">
+            <h2>Instant Warm Renders (~15–25 ms)</h2>
+            <p>After the one-time ~2.8 MB gzipped engine download and Wasm compilation, every keystroke or option change re-renders directly against the cached Skia instance with deterministic heap cleanup.</p>
+          </article>
+          <article class="pg-note-card">
+            <h2>Same Engine in Production</h2>
+            <p>Click <strong>Copy Drop-In Code</strong> above to export your current <code>page.pdf()</code> configuration for 128 MB AWS Lambda, Cloudflare Workers Free Plan, Node.js 18+, Deno 2, or Bun.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col">
+          <a class="brand" href="./index.html"><span class="brand-mark" aria-hidden="true">λ</span><span class="brand-scope">@pdfs/</span>lambda-pdf</a>
+          <p>Puppeteer-compatible HTML and CSS to PDF, powered by Rust and Google Skia WebAssembly.</p>
+          <div style="margin-top: 16px;">
+            <a href="https://buymecompute.dev/support/#eyJ2ZXJzaW9uIjoyLCJuYW1lIjoiTHXDrXMiLCJmb3IiOiJJZ25pcyIsImJhZGdlIjp7InByZXNldCI6ImdhbGxlcnkiLCJ0ZXh0IjoiQnV5IG1lIGNvbXB1dGUiLCJiYWNrZ3JvdW5kIjoiIzI4NDllYyIsImluayI6IiNmZmZmZmYiLCJzaGFwZSI6InBpbGwiLCJkZXB0aCI6ZmFsc2UsImdhbGxlcnkiOiJjcHUifSwibWV0aG9kcyI6W3sidHlwZSI6ImJtYWMiLCJ2YWx1ZSI6Imh0dHBzOi8vYnV5bWVhY29mZmVlLmNvbS9sdWlzZmVsaXBlbHVpczQ5In1dfQ" style="display: inline-block;">
+              <img src="https://buymecompute.dev/gallery/cpu.png" srcset="https://buymecompute.dev/gallery/preview-v3/cpu@2x.webp 2x, https://buymecompute.dev/gallery/preview-v3/cpu@3x.webp 3x, https://buymecompute.dev/gallery/6x/cpu.png 6x" alt="Buy Me Compute (cpu badge)" width="194" height="195" />
+            </a>
+          </div>
+        </div>
+        <div class="footer-col">
+          <h3>Documentation</h3>
+          <ul>
+            <li><a href="./playground.html">Live Playground</a></li>
+            <li><a href="./docs.html#installation">Installation</a></li>
+            <li><a href="./docs.html#aws-lambda">AWS Lambda guide</a></li>
+            <li><a href="./docs.html#cloudflare-workers">Cloudflare Workers</a></li>
+            <li><a href="./docs.html#pdf-options">PDFOptions reference</a></li>
+            <li><a href="./docs.html#api-reference">Browser and Page API</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h3>Benchmarks</h3>
+          <ul>
+            <li><a href="./benchmarks.html">Full report</a></li>
+            <li><a href="./benchmarks.html#economics">Cost calculator</a></li>
+            <li><a href="./benchmarks.html#complexity-tiers">Six complexity tiers</a></li>
+            <li><a href="./benchmarks.html#visual-comparator">Visual output</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h3>Project</h3>
+          <ul>
+            <li><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR package</a></li>
+            <li><a href="https://github.com/luisfelipeluis49/lambda-pdf" target="_blank" rel="noopener noreferrer">GitHub repository</a></li>
+            <li><a href="https://github.com/luisfelipeluis49/lambda-pdf/blob/master/skills/migrate-puppeteer-to-lambda-pdf/SKILL.md" target="_blank" rel="noopener noreferrer">Migration SKILL.md</a></li>
+            <li><a href="https://github.com/luisfelipeluis49/lambda-pdf/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">MIT license</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>MIT License. Built with Rust, Skia, Taffy and WebAssembly.</span>
+        <span>For AI agents: <a href="./llms.txt">llms.txt</a> · <a href="./llms-full.txt">llms-full.txt</a></span>
+        <span>No cookies or tracking. Typefaces load from Google Fonts.</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Copy Drop-In Code Modal -->
+  <div class="pg-modal" id="code-modal" role="dialog" aria-modal="true" aria-labelledby="code-modal-title" hidden>
+    <div class="pg-modal-dialog">
+      <div class="pg-modal-head">
+        <h2 id="code-modal-title">Drop-In Production Code</h2>
+        <button type="button" class="lightbox-close" id="code-modal-close">Close</button>
+      </div>
+      <div class="pg-modal-body">
+        <p class="pg-modal-lede">
+          Generated from your active playground options. Swap <code>html</code> with your template string and deploy with zero Chromium dependencies.
+        </p>
+        <div class="tabs" role="tablist" aria-label="Target runtime">
+          <button type="button" class="tab" role="tab" aria-selected="true" data-code-tab="node">Node / Deno / Bun</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-code-tab="workers">Cloudflare Workers</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-code-tab="lambda">AWS Lambda (128 MB)</button>
+        </div>
+        <div class="code-card">
+          <div class="code-card-header">
+            <span id="code-modal-filename">render.ts</span>
+            <button type="button" class="copy-btn" id="code-modal-copy">Copy</button>
+          </div>
+          <pre><code id="code-modal-pre"></code></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./playground.js"></script>
+</body>
+</html>

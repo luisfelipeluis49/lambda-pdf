@@ -1,0 +1,11 @@
+{
+  "name": "lambda-pdf-azure-bench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/functions/*.mjs",
+  "dependencies": {
+    "@azure/functions": "^4.6.0",
+    "@pdfs/lambda-pdf": "file:../../../dist/npm"
+  }
+}

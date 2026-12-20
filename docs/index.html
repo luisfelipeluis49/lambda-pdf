@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>@pdfs/lambda-pdf — Puppeteer-Compatible HTML to PDF in 3.72 MB of Skia WebAssembly</title>
   <meta name="description" content="Drop-in Puppeteer HTML-to-PDF in 3.72 MB Rust+Skia Wasm. Runs on 128 MB AWS Lambda, GCP, Azure &amp; 2.44 MiB CF Workers — 4.72× faster, 91.0% cheaper.">
-  <link rel="canonical" href="http://luis-silva.me/lambda-pdf/">
+  <link rel="canonical" href="https://luis-silva.me/lambda-pdf/">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta name="theme-color" content="#faf9f5">
   <link rel="alternate" type="text/markdown" href="./llms.txt" title="LLM &amp; Agent Index">
@@ -14,21 +14,21 @@
   <meta property="og:site_name" content="@pdfs/lambda-pdf">
   <meta property="og:locale" content="en_US">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="http://luis-silva.me/lambda-pdf/">
+  <meta property="og:url" content="https://luis-silva.me/lambda-pdf/">
   <meta property="og:title" content="@pdfs/lambda-pdf — HTML to PDF without shipping a browser">
   <meta property="og:description" content="Drop-in Puppeteer HTML-to-PDF in 3.72 MB Rust+Skia Wasm. Runs on 128 MB AWS Lambda, GCP, Azure &amp; 2.44 MiB CF Workers — 4.72× faster, 91.0% cheaper.">
-  <meta property="og:image" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-card.png">
-  <meta property="og:image:secure_url" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-card.png">
+  <meta property="og:image" content="https://luis-silva.me/lambda-pdf/assets/og-card.png">
+  <meta property="og:image:secure_url" content="https://luis-silva.me/lambda-pdf/assets/og-card.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="@pdfs/lambda-pdf v0.8.7 vs Puppeteer: 4.7× faster warm renders, 4.5× higher throughput, 75× smaller deploy, 91.0% lower Lambda cost, 128 MB AWS Lambda and 2.44 MiB Cloudflare Workers">
 
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:url" content="http://luis-silva.me/lambda-pdf/">
+  <meta name="twitter:url" content="https://luis-silva.me/lambda-pdf/">
   <meta name="twitter:title" content="@pdfs/lambda-pdf — HTML to PDF without shipping a browser">
   <meta name="twitter:description" content="Drop-in Puppeteer HTML-to-PDF in 3.72 MB Rust+Skia Wasm. Runs on 128 MB AWS Lambda, GCP, Azure &amp; 2.44 MiB CF Workers — 4.72× faster, 91.0% cheaper.">
-  <meta name="twitter:image" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-card.png">
+  <meta name="twitter:image" content="https://luis-silva.me/lambda-pdf/assets/og-card.png">
   <meta name="twitter:image:alt" content="@pdfs/lambda-pdf v0.8.7 vs Puppeteer: 4.7× faster warm renders, 4.5× higher throughput, 75× smaller deploy, 91.0% lower Lambda cost, 128 MB AWS Lambda and 2.44 MiB Cloudflare Workers">
 
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
@@ -49,8 +49,8 @@
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux, macOS, Windows, AWS Lambda, Google Cloud Functions, Azure Functions, Cloudflare Workers, Deno, Node.js, Bun",
         "description": "Puppeteer-compatible HTML and CSS to PDF rendering engine powered by Rust and Google Skia compiled to a single 3.72 MB WebAssembly ESM bundle (runs on 128 MB AWS Lambda at 92.1 MB peak PSS, Google Cloud Functions 2nd gen, Azure Functions Consumption, plus 2.788 MiB full / 2.442 MiB wasm-lite for Cloudflare Workers) with Tailwind CSS v3/v4, PDF/A-3b ZUGFeRD/Factur-X, PDF/UA-1, AES-256 R=6 encryption, PAdES signing, and zero Chromium binary.",
-        "url": "http://luis-silva.me/lambda-pdf/",
-        "image": "https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-card.png",
+        "url": "https://luis-silva.me/lambda-pdf/",
+        "image": "https://luis-silva.me/lambda-pdf/assets/og-card.png",
         "downloadUrl": "https://jsr.io/@pdfs/lambda-pdf",
         "softwareVersion": "0.8.7",
         "license": "https://opensource.org/licenses/MIT",
@@ -64,7 +64,7 @@
         "@type": "SoftwareSourceCode",
         "name": "lambda-pdf",
         "codeRepository": "https://github.com/luisfelipeluis49/lambda-pdf",
-        "url": "http://luis-silva.me/lambda-pdf/",
+        "url": "https://luis-silva.me/lambda-pdf/",
         "programmingLanguage": ["Rust", "TypeScript", "WebAssembly"],
         "runtimePlatform": ["AWS Lambda", "Google Cloud Functions", "Azure Functions", "Cloudflare Workers", "Node.js 18+", "Deno 2", "Bun"],
         "license": "https://opensource.org/licenses/MIT"
@@ -82,6 +82,7 @@
       <nav class="site-nav" aria-label="Primary">
         <ul class="nav-links" id="primary-nav">
           <li><a href="./index.html" aria-current="page">Overview</a></li>
+          <li><a href="./playground.html">Playground</a></li>
           <li><a href="./benchmarks.html">Benchmarks</a></li>
           <li><a href="./docs.html">Docs</a></li>
           <li><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR</a></li>
@@ -115,6 +116,7 @@
             <strong>runs on 128 MB AWS Lambda</strong> (<span data-bind="tier128.lp.pss" data-fmt="num1">92.1</span> MB peak PSS, <span data-bind="tier128.lp.headroomMb" data-fmt="num1">35.9</span> MB headroom), <strong>Google Cloud Functions</strong>, <strong>Azure Functions</strong>, or <strong>Cloudflare Workers</strong> Free Plan (<span data-bind="cf.totalUploadGzipMiB" data-fmt="mib">2.788 MiB</span> full or <strong data-bind="cf.lite.totalUploadGzipMiB" data-fmt="mib">2.442 MiB</strong> <code>wasm-lite</code> with zero <code>nodejs_compat</code>).
           </p>
           <div class="hero-actions">
+            <a class="btn btn-accent" href="./playground.html">Try Live Playground →</a>
             <a class="btn btn-primary" href="./benchmarks.html">Read the benchmark report</a>
             <a class="btn btn-secondary" href="./docs.html#installation">Install guide</a>
           </div>
@@ -660,10 +662,16 @@ app.<span class="tok-fn">http</span>(<span class="tok-str">"renderPdf"</span>, {
         <div class="footer-col">
           <a class="brand" href="./index.html"><span class="brand-mark" aria-hidden="true">λ</span><span class="brand-scope">@pdfs/</span>lambda-pdf</a>
           <p>Puppeteer-compatible HTML and CSS to PDF, powered by Rust and Google Skia WebAssembly.</p>
+          <div style="margin-top: 16px;">
+            <a href="https://buymecompute.dev/support/#eyJ2ZXJzaW9uIjoyLCJuYW1lIjoiTHXDrXMiLCJmb3IiOiJJZ25pcyIsImJhZGdlIjp7InByZXNldCI6ImdhbGxlcnkiLCJ0ZXh0IjoiQnV5IG1lIGNvbXB1dGUiLCJiYWNrZ3JvdW5kIjoiIzI4NDllYyIsImluayI6IiNmZmZmZmYiLCJzaGFwZSI6InBpbGwiLCJkZXB0aCI6ZmFsc2UsImdhbGxlcnkiOiJjcHUifSwibWV0aG9kcyI6W3sidHlwZSI6ImJtYWMiLCJ2YWx1ZSI6Imh0dHBzOi8vYnV5bWVhY29mZmVlLmNvbS9sdWlzZmVsaXBlbHVpczQ5In1dfQ" style="display: inline-block;">
+              <img src="https://buymecompute.dev/gallery/cpu.png" srcset="https://buymecompute.dev/gallery/preview-v3/cpu@2x.webp 2x, https://buymecompute.dev/gallery/preview-v3/cpu@3x.webp 3x, https://buymecompute.dev/gallery/6x/cpu.png 6x" alt="Buy Me Compute (cpu badge)" width="194" height="195" />
+            </a>
+          </div>
         </div>
         <div class="footer-col">
           <h3>Documentation</h3>
           <ul>
+            <li><a href="./playground.html">Live Playground</a></li>
             <li><a href="./docs.html#installation">Installation</a></li>
             <li><a href="./docs.html#aws-lambda">AWS Lambda guide</a></li>
             <li><a href="./docs.html#cloudflare-workers">Cloudflare Workers</a></li>

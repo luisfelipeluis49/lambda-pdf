@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Benchmarks — @pdfs/lambda-pdf vs Puppeteer, Playwright &amp; Hosted PDF APIs</title>
   <meta name="description" content="v0.8.7 benchmarks vs Puppeteer, Playwright &amp; hosted APIs: 4.72× faster, 91.0% cheaper ($0.28/1M), 6/6 tiers won, 128 MB Lambda PASS &amp; 2.44 MiB CF Workers.">
-  <link rel="canonical" href="http://luis-silva.me/lambda-pdf/benchmarks.html">
+  <link rel="canonical" href="https://luis-silva.me/lambda-pdf/benchmarks.html">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta name="theme-color" content="#faf9f5">
   <link rel="alternate" type="text/markdown" href="./llms.txt" title="LLM &amp; Agent Index">
@@ -14,21 +14,21 @@
   <meta property="og:site_name" content="@pdfs/lambda-pdf">
   <meta property="og:locale" content="en_US">
   <meta property="og:type" content="article">
-  <meta property="og:url" content="http://luis-silva.me/lambda-pdf/benchmarks.html">
+  <meta property="og:url" content="https://luis-silva.me/lambda-pdf/benchmarks.html">
   <meta property="og:title" content="@pdfs/lambda-pdf v0.8.7 benchmark report: vs Puppeteer, Playwright and hosted PDF APIs">
   <meta property="og:description" content="v0.8.7 benchmarks vs Puppeteer, Playwright &amp; hosted APIs: 4.72× faster, 91.0% cheaper ($0.28/1M), 6/6 tiers won, 128 MB Lambda PASS &amp; 2.44 MiB CF Workers.">
-  <meta property="og:image" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-benchmarks.png">
-  <meta property="og:image:secure_url" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-benchmarks.png">
+  <meta property="og:image" content="https://luis-silva.me/lambda-pdf/assets/og-benchmarks.png">
+  <meta property="og:image:secure_url" content="https://luis-silva.me/lambda-pdf/assets/og-benchmarks.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="@pdfs/lambda-pdf v0.8.7 benchmark report vs Puppeteer: 4.7× faster warm render (20.4 ms vs 96.1 ms), 91.0% lower Lambda cost, 6/6 tiers won, and 128 MB AWS Lambda PASS at 92.1 MB PSS">
 
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:url" content="http://luis-silva.me/lambda-pdf/benchmarks.html">
+  <meta name="twitter:url" content="https://luis-silva.me/lambda-pdf/benchmarks.html">
   <meta name="twitter:title" content="@pdfs/lambda-pdf v0.8.7 vs Puppeteer: benchmark report">
   <meta name="twitter:description" content="v0.8.7 benchmarks vs Puppeteer, Playwright &amp; hosted APIs: 4.72× faster, 91.0% cheaper ($0.28/1M), 6/6 tiers won, 128 MB Lambda PASS &amp; 2.44 MiB CF Workers.">
-  <meta name="twitter:image" content="https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-benchmarks.png">
+  <meta name="twitter:image" content="https://luis-silva.me/lambda-pdf/assets/og-benchmarks.png">
   <meta name="twitter:image:alt" content="@pdfs/lambda-pdf v0.8.7 benchmark report vs Puppeteer: 4.7× faster warm render (20.4 ms vs 96.1 ms), 91.0% lower Lambda cost, 6/6 tiers won, and 128 MB AWS Lambda PASS at 92.1 MB PSS">
 
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
@@ -45,8 +45,8 @@
     "@type": "TechArticle",
     "headline": "@pdfs/lambda-pdf vs Puppeteer, Playwright and hosted PDF APIs — benchmark report",
     "description": "Reproducible benchmarks comparing @pdfs/lambda-pdf (Rust + Skia WebAssembly) against Puppeteer (pptr.dev), Puppeteer + @sparticuz/chromium, Playwright, Browserless, PDFShift and DocRaptor across deployment size, cold starts, AWS Lambda memory tiers, warm steady-state latency, six PDF complexity tiers and cost per million PDFs.",
-    "url": "http://luis-silva.me/lambda-pdf/benchmarks.html",
-    "image": "https://raw.githubusercontent.com/luisfelipeluis49/lambda-pdf/master/docs/assets/og-benchmarks.png",
+    "url": "https://luis-silva.me/lambda-pdf/benchmarks.html",
+    "image": "https://luis-silva.me/lambda-pdf/assets/og-benchmarks.png",
     "datePublished": "2026-12-19",
     "dateModified": "2026-12-20",
     "proficiencyLevel": "Expert",
@@ -72,6 +72,7 @@
       <nav class="site-nav" aria-label="Primary">
         <ul class="nav-links" id="primary-nav">
           <li><a href="./index.html">Overview</a></li>
+          <li><a href="./playground.html">Playground</a></li>
           <li><a href="./benchmarks.html" aria-current="page">Benchmarks</a></li>
           <li><a href="./docs.html">Docs</a></li>
           <li><a href="https://jsr.io/@pdfs/lambda-pdf" target="_blank" rel="noopener noreferrer">JSR</a></li>
@@ -1162,10 +1163,16 @@ Peak PSS 278 MB, 52 page(s), 486.7 KB"><rect x="262" y="293.5" width="436" heigh
         <div class="footer-col">
           <a class="brand" href="./index.html"><span class="brand-mark" aria-hidden="true">λ</span><span class="brand-scope">@pdfs/</span>lambda-pdf</a>
           <p>Puppeteer-compatible HTML and CSS to PDF, powered by Rust and Google Skia WebAssembly.</p>
+          <div style="margin-top: 16px;">
+            <a href="https://buymecompute.dev/support/#eyJ2ZXJzaW9uIjoyLCJuYW1lIjoiTHXDrXMiLCJmb3IiOiJJZ25pcyIsImJhZGdlIjp7InByZXNldCI6ImdhbGxlcnkiLCJ0ZXh0IjoiQnV5IG1lIGNvbXB1dGUiLCJiYWNrZ3JvdW5kIjoiIzI4NDllYyIsImluayI6IiNmZmZmZmYiLCJzaGFwZSI6InBpbGwiLCJkZXB0aCI6ZmFsc2UsImdhbGxlcnkiOiJjcHUifSwibWV0aG9kcyI6W3sidHlwZSI6ImJtYWMiLCJ2YWx1ZSI6Imh0dHBzOi8vYnV5bWVhY29mZmVlLmNvbS9sdWlzZmVsaXBlbHVpczQ5In1dfQ" style="display: inline-block;">
+              <img src="https://buymecompute.dev/gallery/cpu.png" srcset="https://buymecompute.dev/gallery/preview-v3/cpu@2x.webp 2x, https://buymecompute.dev/gallery/preview-v3/cpu@3x.webp 3x, https://buymecompute.dev/gallery/6x/cpu.png 6x" alt="Buy Me Compute (cpu badge)" width="194" height="195" />
+            </a>
+          </div>
         </div>
         <div class="footer-col">
           <h3>Documentation</h3>
           <ul>
+            <li><a href="./playground.html">Live Playground</a></li>
             <li><a href="./docs.html#installation">Installation</a></li>
             <li><a href="./docs.html#aws-lambda">AWS Lambda guide</a></li>
             <li><a href="./docs.html#cloud-functions">GCP &amp; Azure Functions</a></li>

@@ -361,8 +361,17 @@ async function main(): Promise<void> {
       name: denoConfig.name,
       version: denoConfig.version,
       description:
-        "Lightweight, Puppeteer-compatible HTML-to-PDF rendering engine powered by Skia & WebAssembly. Zero Chromium binary — runs in AWS Lambda, Cloudflare Workers, Node.js, Deno, and Bun.",
+        "Lightweight, Puppeteer-compatible HTML-to-PDF rendering engine powered by Skia & WebAssembly. Zero Chromium binary — runs in 128 MB AWS Lambda, GCP, Azure, Cloudflare Workers Free Plan, Node.js, Deno, and Bun.",
       license: denoConfig.license ?? "MIT",
+      author: {
+        name: "Luís Silva",
+        url: "https://luis-silva.me",
+      },
+      funding: {
+        type: "buymecompute",
+        url:
+          "https://buymecompute.dev/support/#eyJ2ZXJzaW9uIjoyLCJuYW1lIjoiTHXDrXMiLCJmb3IiOiJJZ25pcyIsImJhZGdlIjp7InByZXNldCI6ImdhbGxlcnkiLCJ0ZXh0IjoiQnV5IG1lIGNvbXB1dGUiLCJiYWNrZ3JvdW5kIjoiIzI4NDllYyIsImluayI6IiNmZmZmZmYiLCJzaGFwZSI6InBpbGwiLCJkZXB0aCI6ZmFsc2UsImdhbGxlcnkiOiJjcHUifSwibWV0aG9kcyI6W3sidHlwZSI6ImJtYWMiLCJ2YWx1ZSI6Imh0dHBzOi8vYnV5bWVhY29mZmVlLmNvbS9sdWlzZmVsaXBlbHVpczQ5In1dfQ",
+      },
       type: "module",
       sideEffects: ["./mod.mjs", "./src/wasm.mjs"],
       engines: {
@@ -372,7 +381,7 @@ async function main(): Promise<void> {
         type: "git",
         url: "https://github.com/luisfelipeluis49/lambda-pdf.git",
       },
-      homepage: "https://luisfelipeluis49.github.io/lambda-pdf/",
+      homepage: "https://luis-silva.me/lambda-pdf/",
       bugs: {
         url: "https://github.com/luisfelipeluis49/lambda-pdf/issues",
       },
@@ -385,8 +394,14 @@ async function main(): Promise<void> {
         "webassembly",
         "cloudflare-workers",
         "aws-lambda",
+        "gcp-cloud-functions",
+        "azure-functions",
         "serverless",
         "edge",
+        "pdfa",
+        "zugferd",
+        "factur-x",
+        "tailwindcss",
       ],
       main: "./mod.mjs",
       types: "./mod.d.ts",
@@ -403,7 +418,15 @@ async function main(): Promise<void> {
           types: "./wasm.d.ts",
           default: "./_wasm/lambda_pdf_wasm.wasm",
         },
+        "./wasm.wasm": {
+          types: "./wasm.d.ts",
+          default: "./_wasm/lambda_pdf_wasm.wasm",
+        },
         "./wasm-lite": {
+          types: "./wasm.d.ts",
+          default: "./_wasm/lambda_pdf_wasm_lite.wasm",
+        },
+        "./wasm-lite.wasm": {
           types: "./wasm.d.ts",
           default: "./_wasm/lambda_pdf_wasm_lite.wasm",
         },

@@ -47,10 +47,14 @@ async function main(): Promise<void> {
   const requiredFiles = [
     ".nojekyll",
     "index.html",
+    "playground.html",
+    "playground.js",
     "docs.html",
     "benchmarks.html",
     "styles.css",
     "app.js",
+    "wasm/lambda_pdf_wasm_runtime.mjs",
+    "wasm/lambda_pdf_wasm.wasm",
     "robots.txt",
     "sitemap.xml",
     "llms.txt",
@@ -58,6 +62,7 @@ async function main(): Promise<void> {
     "site.webmanifest",
     "data/results.json",
     "assets/og-card.png",
+    "assets/og-playground.png",
     "assets/og-benchmarks.png",
     "assets/og-docs.png",
     "assets/favicon.svg",
@@ -74,6 +79,7 @@ async function main(): Promise<void> {
   for (
     const ogPng of [
       "assets/og-card.png",
+      "assets/og-playground.png",
       "assets/og-benchmarks.png",
       "assets/og-docs.png",
     ]
@@ -153,8 +159,15 @@ async function main(): Promise<void> {
     await assertFileExists(join(docsDir, w.comparison.previewDiff), 500);
   }
 
-  // Verify SEO, social-share, favicon, and AI-agent essentials in all 3 HTML pages
-  for (const page of ["index.html", "docs.html", "benchmarks.html"]) {
+  // Verify SEO, social-share, favicon, and AI-agent essentials in all 4 HTML pages
+  for (
+    const page of [
+      "index.html",
+      "playground.html",
+      "docs.html",
+      "benchmarks.html",
+    ]
+  ) {
     const html = await Deno.readTextFile(join(docsDir, page));
     assert(html.includes("<title>"), `${page} missing <title>`);
     assert(
@@ -196,7 +209,7 @@ async function main(): Promise<void> {
   console.log(
     `verify_docs_data OK: ${report.complexityWorkloads.length} tiers, ${
       allComparisons.length * 3
-    } preview PNGs, 3 OG cards (<300 KB), favicons, llms.txt & all SEO checks passed.`,
+    } preview PNGs, 4 OG cards (<300 KB), playground Wasm assets, favicons, llms.txt & all SEO checks passed.`,
   );
 }
 

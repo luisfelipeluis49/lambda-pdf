@@ -256,6 +256,8 @@ p { margin: 0 0 1em; }
 }
 .btn-primary { background: var(--ink); color: var(--ink-inverse); }
 .btn-primary:hover { background: #2b2a27; color: var(--ink-inverse); }
+.btn-accent { background: var(--accent); color: #fff; }
+.btn-accent:hover { background: var(--accent-ink); color: #fff; }
 .btn-secondary { background: transparent; color: var(--ink); border-color: var(--rule-2); }
 .btn-secondary:hover { border-color: var(--ink); color: var(--ink); }
 

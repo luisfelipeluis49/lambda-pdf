@@ -140,7 +140,7 @@ function createWorkersResolvePlugin(
         path: workersEntrypoint,
       }));
       buildApi.onResolve(
-        { filter: /^@pdfs\/lambda-pdf\/wasm(?:-lite)?$/ },
+        { filter: /^@pdfs\/lambda-pdf\/wasm(?:-lite)?(?:\.wasm)?$/ },
         () => ({
           path: wasmModuleSpecifier,
           external: true,

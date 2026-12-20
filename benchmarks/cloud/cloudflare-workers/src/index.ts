@@ -1,12 +1,12 @@
 /**
  * Deployable Cloudflare Workers edge benchmark harness for `@pdfs/lambda-pdf`.
  *
- * Swap `"@pdfs/lambda-pdf/wasm"` (~2.91 MiB gzip) for `"@pdfs/lambda-pdf/wasm-lite"`
- * (~2.51 MiB gzip, ~500 KB headroom under Cloudflare's 3.000 MiB Free Plan cap)
- * for smaller edge uploads.
+ * Swap `"@pdfs/lambda-pdf/wasm.wasm"` (~2.82 MiB gzip upload) for
+ * `"@pdfs/lambda-pdf/wasm-lite.wasm"` (~2.48 MiB gzip upload, ~536 KB headroom
+ * under Cloudflare's 3.000 MiB Free Plan cap) for smaller edge uploads.
  */
 
-import wasm from "@pdfs/lambda-pdf/wasm";
+import wasm from "@pdfs/lambda-pdf/wasm-lite.wasm";
 import { init, pdf, type PDFOptions } from "@pdfs/lambda-pdf/workers";
 
 init(wasm);
