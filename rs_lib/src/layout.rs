@@ -1160,6 +1160,22 @@ fn to_taffy_lpa(len: Length, basis: f32) -> LengthPercentageAuto {
     }
 }
 
+/// Sum of two lengths, counting `auto` as 0.
+fn add_lengths(a: Length, b: Length) -> Length {
+    let parts = |l: Length| match l {
+        Length::Auto => (0.0, 0.0),
+        Length::Px(px) => (px, 0.0),
+        Length::Percent(pct) => (0.0, pct),
+        Length::Calc { px, pct } => (px, pct),
+    };
+    let ((a_px, a_pct), (b_px, b_pct)) = (parts(a), parts(b));
+    match (a_px + b_px, a_pct + b_pct) {
+        (px, 0.0) => Length::Px(px),
+        (0.0, pct) => Length::Percent(pct),
+        (px, pct) => Length::Calc { px, pct },
+    }
+}
+
 fn to_taffy_lp(len: Length, basis: f32) -> LengthPercentage {
     match len {
         Length::Auto => length(0.0_f32),
@@ -2108,7 +2124,8 @@ fn build_taffy_tree<'a>(
         if frags.is_empty() {
             return None;
         }
-        let prepared = prepare_inline(frags, engine.fonts);
+        let mut prepared = prepare_inline(frags, engine.fonts);
+        prepared.set_text_indent(eff_style.text_indent);
         let tstyle =
             computed_to_taffy_style(eff_style, false, eff_avail_w, engine.page_content_h);
         let pid = payloads.len();
@@ -2144,7 +2161,8 @@ fn build_taffy_tree<'a>(
             engine,
             &mut my_struct_children,
         );
-        let prepared = prepare_inline(frags, engine.fonts);
+        let mut prepared = prepare_inline(frags, engine.fonts);
+        prepared.set_text_indent(eff_style.text_indent);
         let tstyle =
             computed_to_taffy_style(eff_style, is_root, eff_avail_w, engine.page_content_h);
         let pid = payloads.len();
@@ -2241,6 +2259,7 @@ fn build_taffy_tree<'a>(
                                  engine: &mut LayoutEngine<'_, '_>,
                                  struct_children: &mut Vec<StructureEntry>,
                                  parent_style: &ComputedStyle,
+                                 text_indent: Length,
                                  shrink_in_flex: bool|
      -> Option<NodeId> {
         let has_meaningful = nodes.iter().any(|n| match &n.node.kind {
@@ -2296,9 +2315,11 @@ fn build_taffy_tree<'a>(
         anon_style.content = None;
         anon_style.box_shadows.clear();
         anon_style.transform = None;
+        anon_style.text_indent = text_indent;
         anon_style.flex_shrink = if shrink_in_flex { 1.0 } else { 0.0 };
 
-        let prepared = prepare_inline(frags, engine.fonts);
+        let mut prepared = prepare_inline(frags, engine.fonts);
+        prepared.set_text_indent(text_indent);
         let tstyle = computed_to_taffy_style(&anon_style, false, child_avail_w, engine.page_content_h);
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::InlineLeaf {
@@ -2322,6 +2343,12 @@ fn build_taffy_tree<'a>(
         if pending.is_empty() {
             return;
         }
+        // Only the container's first formatted line is indented, not text after a nested block.
+        let text_indent = if child_ids.is_empty() {
+            parent_style.text_indent
+        } else {
+            Length::Px(0.0)
+        };
         let has_inline_box = pending.iter().any(|n| !is_pure_inline_subtree(n));
         if !has_inline_box {
             if let Some(nid) = make_anon_inline_leaf(
@@ -2331,6 +2358,7 @@ fn build_taffy_tree<'a>(
                 engine,
                 struct_children,
                 parent_style,
+                text_indent,
                 false,
             ) {
                 child_ids.push(nid);
@@ -2342,6 +2370,16 @@ fn build_taffy_tree<'a>(
         // Group consecutive inline text + inline-level boxes (`<img>`, `<svg>`, `inline-block`,
         // form controls, `::before`/`::after` badges) inside an anonymous wrapping flex-row!
         let mut row_children: Vec<NodeId> = Vec::new();
+        // Only the first item of the row is indented: a text leaf indents its own first line
+        // (percentages resolved here, since the leaf shrinks to fit), a box gets a margin below.
+        // Rows keep DOM order in RTL, so there the indent needs a single item to be on the right.
+        let is_rtl = parent_style.direction == crate::css::Direction::Rtl;
+        let leaf_indent = if is_rtl {
+            Length::Px(0.0)
+        } else {
+            Length::Px(text_indent.resolve_px(child_avail_w).unwrap_or(0.0))
+        };
+        let mut first_box: Option<&'a StyledNode> = None;
         let mut sub_inline: Vec<&'a StyledNode> = Vec::new();
         for &node in pending.iter() {
             if !is_pure_inline_subtree(node) {
@@ -2353,6 +2391,7 @@ fn build_taffy_tree<'a>(
                         engine,
                         struct_children,
                         parent_style,
+                        if row_children.is_empty() { leaf_indent } else { Length::Px(0.0) },
                         true,
                     ) {
                         row_children.push(nid);
@@ -2374,6 +2413,9 @@ fn build_taffy_tree<'a>(
                     struct_children,
                 ) {
                     if taffy.get_node_context(nid).is_some() {
+                        if row_children.is_empty() {
+                            first_box = Some(node);
+                        }
                         row_children.push(nid);
                     }
                 }
@@ -2389,6 +2431,7 @@ fn build_taffy_tree<'a>(
                 engine,
                 struct_children,
                 parent_style,
+                if row_children.is_empty() { leaf_indent } else { Length::Px(0.0) },
                 true,
             ) {
                 row_children.push(nid);
@@ -2398,6 +2441,18 @@ fn build_taffy_tree<'a>(
 
         if row_children.is_empty() {
             return;
+        }
+        if let Some(node) = first_box {
+            if text_indent != Length::Px(0.0) && (!is_rtl || row_children.len() == 1) {
+                indent_inline_box(
+                    taffy,
+                    row_children[0],
+                    &node.style,
+                    text_indent,
+                    is_rtl,
+                    child_avail_w,
+                );
+            }
         }
 
         let mut row_style = parent_style.clone();
@@ -2483,9 +2538,22 @@ fn build_taffy_tree<'a>(
             None
         };
 
+        // An inline wrapper around a box (`<a><img></a>`) is laid out like a block here, but it
+        // starts an indented line only when it comes first in this container.
+        let wrapper_style = if !is_flex_or_grid && ch.style.display == Display::Inline {
+            let line_indent = if child_ids.is_empty() {
+                eff_style.text_indent
+            } else {
+                Length::Px(0.0)
+            };
+            with_text_indent(&ch.style, line_indent)
+        } else {
+            None
+        };
+
         if let Some(nid) = build_taffy_tree(
             ch,
-            None,
+            wrapper_style,
             false,
             false,
             child_avail_w,
@@ -2592,6 +2660,38 @@ fn build_taffy_tree<'a>(
     finish_node(Some(nid), cb_abs)
 }
 
+/// Copy of `s` with another `text-indent`, or `None` when it already has that value.
+#[inline(never)]
+fn with_text_indent(s: &ComputedStyle, text_indent: Length) -> Option<Arc<ComputedStyle>> {
+    (s.text_indent != text_indent).then(|| {
+        let mut style = s.clone();
+        style.text_indent = text_indent;
+        Arc::new(style)
+    })
+}
+
+/// Moves the inline box that starts an indented line by `text_indent`, through its margin.
+/// Kept out of line so the recursive `build_taffy_tree` frame stays small.
+#[inline(never)]
+fn indent_inline_box(
+    taffy: &mut TaffyTree<usize>,
+    nid: NodeId,
+    s: &ComputedStyle,
+    text_indent: Length,
+    is_rtl: bool,
+    basis: f32,
+) {
+    let Ok(mut style) = taffy.style(nid).cloned() else {
+        return;
+    };
+    if is_rtl {
+        style.margin.right = to_taffy_lpa(add_lengths(s.margin.right, text_indent), basis);
+    } else {
+        style.margin.left = to_taffy_lpa(add_lengths(s.margin.left, text_indent), basis);
+    }
+    let _ = taffy.set_style(nid, style);
+}
+
 fn resolve_inner_width(s: &ComputedStyle, parent_w: f32) -> f32 {
     let outer = match s.width {
         Length::Px(v) => v,
@@ -2625,7 +2725,12 @@ fn measure_taffy_payload(
                 (None, AvailableSpace::MinContent) => Some(prepared.min_content_w),
                 (None, AvailableSpace::MaxContent) => None,
             };
-            let (w, h) = measure_prepared_inline(prepared, max_w, allow_wrap, fonts);
+            // `available_space` is the content box here; intrinsic sizing ignores percentages.
+            let indent = prepared.resolve_text_indent(match available_space.width {
+                AvailableSpace::Definite(w) => w,
+                _ => 0.0,
+            });
+            let (w, h) = measure_prepared_inline(prepared, max_w, indent, allow_wrap, fonts);
             Size {
                 width: known_dimensions.width.unwrap_or(w.ceil()),
                 height: known_dimensions.height.unwrap_or(h.ceil()),
@@ -3866,7 +3971,8 @@ fn layout_table(
                         engine,
                         &mut cell_struct_children,
                     );
-                    let prepared = prepare_inline(frags, engine.fonts);
+                    let mut prepared = prepare_inline(frags, engine.fonts);
+                    prepared.set_text_indent(cs.text_indent);
                     let mut inline_layout = layout_prepared_inline(
                         &prepared,
                         Some(content_w.max(1.0)),
@@ -4311,7 +4417,17 @@ fn estimate_cell_max_width(cell: &StyledNode, fonts: &FontRegistry, scratch: &mu
         + cell.style.padding.right.resolve_px(0.0).unwrap_or(0.0).max(0.0)
         + cell.style.border_left.width
         + cell.style.border_right.width
+        + max_text_indent(cell)
         + 4.0
+}
+
+/// Largest positive `text-indent` (percentages count as 0) of `sn` and the blocks inside it.
+fn max_text_indent(sn: &StyledNode) -> f32 {
+    let own = match sn.style.display {
+        Display::Inline | Display::None => 0.0,
+        _ => sn.style.text_indent.resolve_px(0.0).unwrap_or(0.0),
+    };
+    sn.children.iter().map(max_text_indent).fold(own.max(0.0), f32::max)
 }
 
 fn gather_plain_text(sn: &StyledNode, out: &mut String) {
@@ -4596,5 +4712,129 @@ mod tests {
         assert_eq!((nw, nh), (1, 2));
         assert_eq!(&rot[0..4], &[255, 0, 0, 255]);
         assert_eq!(&rot[4..8], &[0, 0, 255, 255]);
+    }
+
+    /// `(line text, left, right)` of every line, in document order and page coordinates.
+    fn text_lines(b: &LaidOutBox, out: &mut Vec<(String, f32, f32)>) {
+        if let BoxContent::InlineText(il) = &b.content {
+            for line in &il.lines {
+                let text = line.runs.iter().map(|r| r.text.as_str()).collect();
+                let left = line.runs.iter().map(|r| r.x).fold(f32::INFINITY, f32::min);
+                let right = line.runs.iter().map(|r| r.x + r.width).fold(0.0, f32::max);
+                out.push((text, b.content_x + left, b.content_x + right));
+            }
+        }
+        for ch in &b.children {
+            text_lines(ch, out);
+        }
+    }
+
+    fn lay_out_html(html: &str) -> LaidOutBox {
+        let doc = parse_html(html);
+        let css = "body { margin: 0; font-size: 16px; } p { margin: 0; }".to_string();
+        let styled = compute_styles(&doc.body, &[css], &test_ctx());
+        compute_layout_with_cache(
+            &styled.root,
+            600.0,
+            800.0,
+            &FontRegistry::new(),
+            &HashMap::new(),
+            "en",
+            false,
+            &mut ImageCache::new(),
+        )
+        .root
+    }
+
+    /// Expected left edges were measured in Chrome.
+    #[test]
+    fn text_indent_applies_to_the_first_line_of_each_block_container() {
+        let long = "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi";
+        let cases: Vec<(String, Vec<f32>)> = vec![
+            // Percentages use the block's own content width (here 300px).
+            (format!(r#"<p style="width:300px;text-indent:10%">{long}</p>"#), vec![30.0, 0.0]),
+            (
+                format!(r#"<p style="width:300px;padding:0 50px;box-sizing:border-box;text-indent:10%">{long}</p>"#),
+                vec![70.0, 50.0],
+            ),
+            // Nested blocks inherit; text after one is not a first line.
+            (
+                r#"<div style="text-indent:60px">first<p>nested</p>after</div>"#.into(),
+                vec![60.0, 60.0, 0.0],
+            ),
+            (r#"<div style="text-indent:60px"><p>nested</p>after</div>"#.into(), vec![60.0, 0.0]),
+            (r#"<div style="text-indent:60px"><p style="text-indent:0">none</p></div>"#.into(), vec![0.0]),
+            // An inline element's own value is irrelevant.
+            (r#"<p><span style="text-indent:60px">none</span></p>"#.into(), vec![0.0]),
+            // Tables and form controls reset it.
+            (
+                r#"<div style="text-indent:60px"><table style="border-spacing:0"><tr><td style="padding:0">cell</td></tr></table></div>"#.into(),
+                vec![0.0],
+            ),
+            (r#"<div style="text-indent:60px"><button style="padding:0;border:0">go</button></div>"#.into(), vec![60.3]),
+            // Inline boxes: the first one moves and an inline-block inherits the indent.
+            (
+                r#"<div style="text-indent:60px"><span style="display:inline-block">boxed</span></div>"#.into(),
+                vec![120.0],
+            ),
+            (
+                r#"<div style="text-indent:10%"><span style="display:inline-block;text-indent:0">boxed</span></div>"#.into(),
+                vec![60.0],
+            ),
+            (
+                r#"<div style="text-indent:60px">ab <span style="display:inline-block;width:20px;height:9px"></span><br>cd</div>"#.into(),
+                vec![60.0],
+            ),
+            // An inline wrapper around a box is part of its container's line, not a new block.
+            (
+                r#"<div style="text-indent:60px">aa <b><span style="display:inline-block;text-indent:0">bb</span></b> cc</div>"#.into(),
+                vec![60.0, 0.0, 0.0],
+            ),
+            (r#"<div style="text-indent:60px"><b><span style="display:inline-block;text-indent:0">bb</span></b></div>"#.into(), vec![60.0]),
+            (
+                r#"<div style="text-indent:60px"><b style="text-indent:99px"><i><span style="display:inline-block;text-indent:0">bb</span></i></b></div>"#.into(),
+                vec![60.0],
+            ),
+            (
+                r#"<div style="text-indent:60px">aa<span><p>block</p></span></div>"#.into(),
+                vec![60.0, 60.0],
+            ),
+        ];
+        for (html, expected) in cases {
+            let mut lines = Vec::new();
+            text_lines(&lay_out_html(&html), &mut lines);
+            for (i, want) in expected.iter().enumerate() {
+                assert!((lines[i].1 - want).abs() < 0.1, "{html}: {lines:?}");
+            }
+        }
+
+        // An inline box in RTL moves away from the right edge.
+        let root = lay_out_html(
+            r#"<div dir="rtl" style="text-indent:60px"><span style="display:inline-block;text-indent:0">ab</span></div>"#,
+        );
+        let mut lines = Vec::new();
+        text_lines(&root, &mut lines);
+        assert!((lines[0].2 - 540.0).abs() < 1.1, "{lines:?}");
+    }
+
+    #[test]
+    fn text_indent_widens_table_columns_and_flex_items() {
+        for html in [
+            // Both table paths: inline-only cell, and cell with block children.
+            r#"<table><tr><td style="text-indent:200px">ab cd</td><td>ab cd</td></tr></table>"#,
+            r#"<table><tr><td><p style="text-indent:200px">ab cd</p></td><td>ab cd</td></tr></table>"#,
+            r#"<div style="display:flex"><div style="text-indent:200px">ab cd</div><div>ab cd</div></div>"#,
+        ] {
+            let mut lines = Vec::new();
+            text_lines(&lay_out_html(html), &mut lines);
+            assert_eq!(lines.len(), 2, "{html}: {lines:?}");
+            assert!(lines[1].1 > lines[0].2 - 1.0, "{html}: {lines:?}");
+            assert!(lines[0].1 >= 200.0, "{html}: {lines:?}");
+        }
+        // Inline-only cell whose column is wide only because of the indent.
+        let html = r#"<table><tr><td style="text-indent:200px">ab</td><td>ab</td></tr></table>"#;
+        let mut lines = Vec::new();
+        text_lines(&lay_out_html(html), &mut lines);
+        assert!(lines[1].1 > 400.0, "{lines:?}");
     }
 }

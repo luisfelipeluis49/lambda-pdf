@@ -505,6 +505,8 @@ pub struct ComputedStyle {
     pub font_italic: bool,
     pub line_height: f32,
     pub text_align: TextAlign,
+    /// First-line indent; percentages refer to the block's own content-box width.
+    pub text_indent: Length,
     pub direction: Direction,
     pub unicode_bidi: UnicodeBidi,
     pub text_underline: bool,
@@ -595,6 +597,7 @@ impl Default for ComputedStyle {
             font_italic: false,
             line_height: DEFAULT_ROOT_FONT_SIZE * 1.2,
             text_align: TextAlign::Start,
+            text_indent: Length::Px(0.0),
             direction: Direction::Ltr,
             unicode_bidi: UnicodeBidi::Normal,
             text_underline: false,
@@ -687,6 +690,7 @@ impl ComputedStyle {
             font_italic: parent.font_italic,
             line_height: parent.line_height,
             text_align: parent.text_align,
+            text_indent: parent.text_indent,
             direction: parent.direction,
             unicode_bidi: UnicodeBidi::Normal,
             text_underline: parent.text_underline,
@@ -1504,7 +1508,7 @@ sub { vertical-align: sub; font-size: 0.8333em; }
 mark { background-color: yellow; color: black; }
 a { color: #0000ee; text-decoration: underline; }
 hr { border-top: 1px solid #ccc; margin: 8px 0; }
-table { display: table; border-collapse: separate; border-spacing: 2px; }
+table { display: table; border-collapse: separate; border-spacing: 2px; text-indent: 0; }
 thead { display: table-header-group; vertical-align: middle; }
 tbody { display: table-row-group; vertical-align: middle; }
 tfoot { display: table-footer-group; vertical-align: middle; }
@@ -1521,6 +1525,7 @@ details, summary { display: block; }
 details:not([open]) > :not(summary) { display: none; }
 [hidden] { display: none !important; }
 input, select, textarea, button, progress, meter { display: inline-block; box-sizing: border-box; font-size: 13.33px; }
+input, select, textarea, button { text-indent: 0; }
 input[type="hidden"] { display: none !important; }
 button, input[type="button"], input[type="submit"], input[type="reset"] { padding: 2px 8px; border: 1px solid #767676; border-radius: 3px; background-color: #efefef; color: #000000; text-align: center; }
 input[type="text"], input[type="email"], input[type="number"], input[type="date"], input[type="password"], input[type="search"], input[type="tel"], input[type="url"], input:not([type]), select, textarea { padding: 2px 6px; border: 1px solid #767676; border-radius: 2px; background-color: #ffffff; color: #000000; }
@@ -5436,6 +5441,16 @@ fn apply_declaration(
                 "justify" => TextAlign::Justify,
                 "inherit" => parent.text_align,
                 _ => style.text_align,
+            };
+        }
+        "text-indent" => {
+            style.text_indent = match lower_keyword(val, &mut kw_buf) {
+                "inherit" | "unset" => parent.text_indent,
+                "initial" => Length::Px(0.0),
+                _ => match parse_length(val, fs, root_fs, vw, vh) {
+                    Some(l) if l.resolve_px(1.0).is_some_and(f32::is_finite) => l,
+                    _ => style.text_indent,
+                },
             };
         }
         "direction" => {
@@ -9924,5 +9939,42 @@ mod tests {
         let p1 = out.page_rules.resolved_for_page(0);
         assert!(p1.top_left.as_ref().unwrap().is_empty());
         assert_eq!(p1.bottom_right.as_ref().unwrap().eval_text(1, 5), "Page 1 / 5");
+    }
+
+    #[test]
+    fn text_indent_parses_inherits_and_resets() {
+        let ctx = StyleContext {
+            media_type: "print".to_string(),
+            media_features: Vec::new(),
+            viewport_width_px: 794.0,
+            viewport_height_px: 1123.0,
+        };
+        let indent = |css: &str| {
+            let html = format!(
+                r#"<div style="font-size:20px;text-indent:2em"><p style="font-size:10px;{css}">x</p></div>"#
+            );
+            let doc = parse_html(&html);
+            let out = compute_styles(&doc.body, &[], &ctx);
+            out.root.children[0].children[0].style.text_indent
+        };
+        // The computed length is inherited, not the `em`.
+        assert_eq!(indent(""), Length::Px(40.0));
+        assert_eq!(indent("text-indent: 3em"), Length::Px(30.0));
+        assert_eq!(indent("text-indent: -1in"), Length::Px(-96.0));
+        assert_eq!(indent("text-indent: 12.5%"), Length::Percent(12.5));
+        assert_eq!(
+            indent("text-indent: calc(10% - 4px)"),
+            Length::Calc { px: -4.0, pct: 10.0 }
+        );
+        assert_eq!(indent("text-indent: 5px; text-indent: inherit"), Length::Px(40.0));
+        assert_eq!(indent("text-indent: 5px; text-indent: UNSET"), Length::Px(40.0));
+        assert_eq!(indent("text-indent: initial"), Length::Px(0.0));
+        for invalid in ["auto", "nan%", "inf%", "5", "2em hanging", "bogus"] {
+            assert_eq!(
+                indent(&format!("text-indent: 5px; text-indent: {invalid}")),
+                Length::Px(5.0),
+                "{invalid}"
+            );
+        }
     }
 }
