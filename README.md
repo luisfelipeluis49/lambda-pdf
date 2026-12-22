@@ -202,7 +202,7 @@ Copy or link [`skills/migrate-puppeteer-to-lambda-pdf/SKILL.md`](./skills/migrat
 | `sign` *(extension)* | `undefined` | External PAdES `/ByteRange` signing hook `(digestSha256: Uint8Array) => Promise<Uint8Array>` |
 | `imageQuality` / `maxImageDpi` *(extension)* | `undefined` | JPEG re-encoding quality (`1..=101`) and print DPI downsampling for oversized photos |
 | `security` *(extension)* | Secure defaults | `AssetSecurityOptions`: blocks SSRF/IMDS/private IPs, jails `file://`, caps redirects/bytes/concurrency |
-| `onWarning` *(extension)* | `undefined` | Structured `RenderWarning` callback for blocked/failed remote assets or unsupported JS notices |
+| `onWarning` *(extension)* | `undefined` | Structured `RenderWarning` callback for blocked/failed remote assets, unsupported JS notices, or characters no font can draw (`missing_glyph`, once per render; with `pdfa` they are drawn as a replacement character and kept in `/ActualText`) |
 
 ### Supported `Page`, `Browser` & Engine APIs
 

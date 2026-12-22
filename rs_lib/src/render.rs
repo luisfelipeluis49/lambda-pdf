@@ -22,6 +22,7 @@ use crate::layout::{
     ImageCache, LaidOutBox, StructureEntry,
 };
 use crate::paginate::{compute_page_slices_with_heights, parse_page_ranges};
+use crate::missing_glyph::{draw_unshaped, RenderWarning};
 use crate::pdf_post::{
     post_process_pdf, FormPlacement, FormXObjectSpec, PostProcessOptions, StructAttrPatch,
 };
@@ -36,6 +37,18 @@ static INIT_SKIA_CACHES: OnceLock<()> = OnceLock::new();
 
 /// Renders an HTML document with Puppeteer-compatible options into a valid PDF byte buffer.
 pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
+    render_document_with_warnings(req).map(|out| out.pdf)
+}
+
+/// PDF bytes plus the non-fatal warnings collected while rendering them.
+#[derive(Debug)]
+pub struct RenderOutput {
+    pub pdf: Vec<u8>,
+    pub warnings: Vec<RenderWarning>,
+}
+
+/// Same as [`render_document`], also returning the warnings of this render.
+pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput, String> {
     INIT_SKIA_CACHES.get_or_init(|| {
         skia_safe::graphics::set_resource_cache_total_bytes_limit(4 * 1024 * 1024);
         skia_safe::graphics::set_font_cache_limit(1024 * 1024);
@@ -97,6 +110,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
 
     // 4. Initialize font registry (embedded Sans/Serif/Mono + @font-face + customFonts).
     let mut fonts = FontRegistry::new();
+    fonts.set_replace_missing(pdfa_level.is_enabled());
     for ff in &styled.font_faces {
         if let Some(b64) = &ff.data_base64 {
             fonts.register_base64_full(
@@ -852,7 +866,11 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         struct_attr_patches,
     };
 
-    post_process_pdf(buffer, &post_opts)
+    let pdf = post_process_pdf(buffer, &post_opts)?;
+    Ok(RenderOutput {
+        pdf,
+        warnings: fonts.missing_glyph_warning().into_iter().collect(),
+    })
 }
 
 fn resolve_page_geometry(
@@ -1039,8 +1057,8 @@ fn paint_css_page_margin_boxes(
         let italic = mbox.font_style_italic.unwrap_or(false);
         let default_fams = [String::from("sans-serif")];
         let fams = mbox.font_family.as_deref().unwrap_or(&default_fams);
-        let cached = fonts.resolve_cached(fams, font_size, weight, italic);
-        let tw = cached.measure_str_fast(&text, 0.0, 0.0);
+        let plain = fonts.plain_text(&text, fams, font_size, weight, italic);
+        let tw = plain.width;
         let x = match align {
             0 => left_x,
             1 => center_x - tw * 0.5,
@@ -1050,7 +1068,7 @@ fn paint_css_page_margin_boxes(
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
         paint.set_color(mbox.color.unwrap_or(Color::from_rgb(0x33, 0x33, 0x33)));
-        canvas.draw_str(&text, Point::new(x, baseline_y), &cached.font, &paint);
+        plain.draw(canvas, fonts, fams, Point::new(x, baseline_y), &paint);
     };
 
     draw_slot(
@@ -1404,27 +1422,7 @@ fn paint_box(
                     && marker_y <= ctx.slice_bottom + b.style.font_size)
             {
                 ctx.ensure_node_id(canvas, b.list_marker_struct_id.unwrap_or(eff_id));
-                let cached = ctx.fonts.resolve_cached(
-                    &b.style.font_family,
-                    b.style.font_size,
-                    b.style.font_weight,
-                    false,
-                );
-                let mw = cached.measure_str_fast(marker, 0.0, 0.0);
-                let mut mp = Paint::default();
-                mp.set_anti_alias(true);
-                mp.set_color(b.style.color);
-                let marker_x = if b.style.direction == crate::css::Direction::Rtl {
-                    b.x + b.width + 6.0
-                } else {
-                    b.x - mw - 6.0
-                };
-                canvas.draw_str(
-                    marker,
-                    Point::new(marker_x, marker_y),
-                    &cached.font,
-                    &mp,
-                );
+                paint_list_marker(canvas, b, marker, marker_y, ctx);
             }
         }
 
@@ -1586,6 +1584,48 @@ fn paint_box(
     }
 }
 
+/// Kept out of `paint_box` so its locals do not grow that function's recursive stack frame.
+#[inline(never)]
+fn paint_list_marker(
+    canvas: &Canvas,
+    b: &LaidOutBox,
+    marker: &str,
+    marker_y: f32,
+    ctx: &PaintContext<'_>,
+) {
+    let marker_text = |m: &str| {
+        ctx.fonts.plain_text(
+            m,
+            &b.style.font_family,
+            b.style.font_size,
+            b.style.font_weight,
+            false,
+        )
+    };
+    let mut plain = marker_text(marker);
+    // `circle` / `square` bullets are ours, not the author's text: when no font has
+    // them (lite-fonts), use the disc bullet instead of reporting a missing glyph.
+    if matches!(marker, "\u{25E6}" | "\u{25AA}") && plain.has_missing() {
+        plain = marker_text("\u{2022}");
+    }
+    let mw = plain.width;
+    let mut mp = Paint::default();
+    mp.set_anti_alias(true);
+    mp.set_color(b.style.color);
+    let marker_x = if b.style.direction == crate::css::Direction::Rtl {
+        b.x + b.width + 6.0
+    } else {
+        b.x - mw - 6.0
+    };
+    plain.draw(
+        canvas,
+        ctx.fonts,
+        &b.style.font_family,
+        Point::new(marker_x, marker_y),
+        &mp,
+    );
+}
+
 fn paint_inline_line(
     canvas: &Canvas,
     origin_x: f32,
@@ -1680,6 +1720,8 @@ fn paint_inline_run(
     };
 
     if let Some(shaped) = &run.shaped {
+        ctx.fonts
+            .record_missing(&run.style.font_family, &shaped.missing);
         if !shaped.glyphs.is_empty() {
             let mut builder = TextBlobBuilder::new();
             let mut wrote_any = false;
@@ -1741,34 +1783,17 @@ fn paint_inline_run(
                 canvas.draw_text_blob(&blob, Point::new(draw_x, draw_y), &text_paint);
             }
         }
-    } else if run.style.letter_spacing.abs() > 0.001 || run.style.word_spacing.abs() > 0.001 {
-        let text_bytes = run.text.as_bytes();
-        let char_count = run.text.chars().count();
-        let mut builder = TextBlobBuilder::new();
-        let (glyphs, xs, utf8_buf, clusters) = builder.alloc_run_text_pos_h(
-            &cached.font,
-            char_count,
-            draw_y,
-            text_bytes.len(),
-            None,
-        );
-        utf8_buf.copy_from_slice(text_bytes);
-        let mut cx = draw_x;
-        for (i, (byte_idx, ch)) in run.text.char_indices().enumerate() {
-            let (gid, adv) = cached.char_glyph_and_width(ch);
-            glyphs[i] = gid;
-            xs[i] = cx;
-            clusters[i] = byte_idx as u32;
-            cx += adv + run.style.letter_spacing;
-            if ch == ' ' {
-                cx += run.style.word_spacing;
-            }
-        }
-        if let Some(blob) = builder.make() {
-            canvas.draw_text_blob(&blob, Point::new(0.0, 0.0), &text_paint);
-        }
     } else {
-        canvas.draw_str(&run.text, Point::new(draw_x, draw_y), &cached.font, &text_paint);
+        draw_unshaped(
+            canvas,
+            ctx.fonts,
+            &run.style.font_family,
+            &cached,
+            &run.text,
+            Point::new(draw_x, draw_y),
+            (run.style.letter_spacing, run.style.word_spacing),
+            &text_paint,
+        );
     }
 
     // Text decorations (underline / line-through).
@@ -2210,7 +2235,14 @@ fn paint_form_control(
                 } else {
                     b.style.color
                 });
-                let tw = cached.measure_str_fast(text, 0.0, 0.0);
+                let plain = ctx.fonts.plain_text(
+                    text,
+                    &b.style.font_family,
+                    b.style.font_size,
+                    b.style.font_weight,
+                    b.style.font_italic,
+                );
+                let tw = plain.width;
                 let tx = if is_btn {
                     b.content_x + ((b.content_width - tw) * 0.5).max(0.0)
                 } else {
@@ -2223,7 +2255,7 @@ fn paint_form_control(
                     ClipOp::Intersect,
                     false,
                 );
-                canvas.draw_str(text, Point::new(tx, ty), &cached.font, &tp);
+                plain.draw(canvas, ctx.fonts, &b.style.font_family, Point::new(tx, ty), &tp);
                 canvas.restore();
             }
         }
@@ -2247,7 +2279,21 @@ fn paint_form_control(
                     ClipOp::Intersect,
                     false,
                 );
-                canvas.draw_str(selected_text, Point::new(b.content_x, ty), &cached.font, &tp);
+                ctx.fonts
+                    .plain_text(
+                        selected_text,
+                        &b.style.font_family,
+                        b.style.font_size,
+                        b.style.font_weight,
+                        b.style.font_italic,
+                    )
+                    .draw(
+                        canvas,
+                        ctx.fonts,
+                        &b.style.font_family,
+                        Point::new(b.content_x, ty),
+                        &tp,
+                    );
                 canvas.restore();
             }
             // Draw crisp downward chevron on the right side.
@@ -2290,7 +2336,21 @@ fn paint_form_control(
                 );
                 let mut ly = b.content_y + cached.ascent;
                 for line in text.lines() {
-                    canvas.draw_str(line, Point::new(b.content_x, ly), &cached.font, &tp);
+                    ctx.fonts
+                        .plain_text(
+                            line,
+                            &b.style.font_family,
+                            b.style.font_size,
+                            b.style.font_weight,
+                            b.style.font_italic,
+                        )
+                        .draw(
+                            canvas,
+                            ctx.fonts,
+                            &b.style.font_family,
+                            Point::new(b.content_x, ly),
+                            &tp,
+                        );
                     ly += lh;
                     if ly - cached.ascent > b.content_y + b.content_height {
                         break;
