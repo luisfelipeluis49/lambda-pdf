@@ -4,7 +4,7 @@ Lightweight, Puppeteer-compatible HTML/CSS-to-PDF engine powered by **Rust + Goo
 
 > **Live Benchmarks, Cost Calculator (USD/EUR/BRL) & Docs:** [`https://luis-silva.me/lambda-pdf/`](https://luis-silva.me/lambda-pdf/) · **JSR Package:** [`@pdfs/lambda-pdf`](https://jsr.io/@pdfs/lambda-pdf)
 
-- **~3.72 MB single-file ESM** for AWS Lambda / Deno / Node / Bun (runs on **128 MB AWS Lambda** at `~95 MB` PSS!), PLUS a dedicated **`@pdfs/lambda-pdf/workers`** entrypoint (**2.79 MiB total gzipped** full, or **2.44 MiB** with `wasm-lite` = **571 KB headroom** under Cloudflare Workers' 3 MiB Free Plan cap with zero `nodejs_compat` required!)
+- **~3.72 MB single-file ESM** for AWS Lambda / Deno / Node / Bun (runs on **128 MB AWS Lambda** at `~95 MB` PSS!), PLUS a dedicated **`@pdfs/lambda-pdf/workers`** entrypoint for Cloudflare Workers (static `.wasm` import, zero `nodejs_compat` required)
 - **Zero system font dependencies** — embeds HarfBuzz-subsetted Brotli-11 Open Sans (Regular/Bold/Italic/BoldItalic), Liberation Serif (Regular), and Liberation Mono (Regular), plus custom `@font-face` (**WOFF2, WOFF1, TTF, OTF**, Google Fonts `unicode-range` subset filtering, **variable fonts `fvar`/`wght`**, multi-font fallback itemization) and `page.addFont()` support
 - **Drop-in Puppeteer PDF API** — exports `launch()`, `Browser`, `Page`, `pdf()`, `createPDFStream()`, all 18 Puppeteer `PDFOptions` properties, `setExtraHTTPHeaders()`, `setCookie()`, `setUserAgent()`, `setJavaScriptEnabled()`, plus enterprise extensions: **`metadata` (`pdfa: "2b" | "3b"`, `pdfua: true`)**, **`attachments`** (ZUGFeRD / Factur-X XML), **`encryption`** (ISO 32000-2 AES-256 R=6), **`sign`** (PAdES `/ByteRange` hook), **`imageQuality` / `maxImageDpi`**, **`security`** (SSRF/IMDS protection), **`onWarning`**, and `registerNativeRenderer()`
 - **Real Skia PDF vector output** — searchable/subsetted text (`alloc_run_text_pos` ToUnicode) with **pure-Rust HarfBuzz shaping & UAX #9 BiDi RTL** (Arabic, Hebrew, Devanagari/Indic, Thai, CJK kinsoku line breaking, `tabular-nums`, combining marks, kerning, ligatures), **Tailwind CSS v3/v4** (`\`-escaped selectors, `@layer`, `@property`, nesting, `oklch()`/`color-mix()`, `:is()`/`:where()`/`:has()`, `calc()` with `%`, logical properties), **native vector `<svg>`** (`<use>`/`<clipPath>`/`<marker>`/`<style>`/`<image>`), **WebP/PNG/JPEG/GIF**, Flexbox & CSS Grid (`taffy`), `::before`/`::after`, table `rowspan` + `<colgroup>` + `border-collapse` + repeating `<thead>`/`<tfoot>`, form controls (`<input>`/`<select>`/`<progress>`/`<details>`), `position: fixed`, CSS `@page` margin boxes (`@top-left`..`@bottom-right`, `counter(page)`), true `/Subtype /Form` XObject deduplication, Tagged PDF/UA-1, and nested `H1`–`H6` outlines
@@ -96,7 +96,7 @@ await browser.close();
 
 ### 3. Cloudflare Workers (`@pdfs/lambda-pdf/workers`)
 
-Cloudflare Workers disallows dynamic `WebAssembly.compile(bytes)` at runtime. Use the lightweight `@pdfs/lambda-pdf/workers` entrypoint (only **18.5 KB gzipped JS** + **2.77 MiB gzipped `.wasm`** = **2.79 MiB total** — `20 ms` warm p50, or **2.44 MiB total** / `17 ms` warm p50 with `wasm-lite` from `deno task build:npm`, leaving **571 KB headroom** under the **3 MiB Free Plan** cap with **zero `nodejs_compat` flag required**):
+Cloudflare Workers disallows dynamic `WebAssembly.compile(bytes)` at runtime. Use the lightweight `@pdfs/lambda-pdf/workers` entrypoint, which needs no `nodejs_compat` flag:
 
 ```ts
 import wasm from "../node_modules/@pdfs/lambda-pdf/_wasm/lambda_pdf_wasm.wasm";
@@ -118,7 +118,19 @@ export default {
 };
 ```
 
-> **Tip:** `wrangler` automatically bundles `.wasm` imports as `CompiledWasm` (`WebAssembly.Module`). For maximum Free Plan headroom (**2.44 MiB** total = **571 KB** left for your Worker code, `17 ms` warm p50), build the companion npm package (`deno task build:npm`) and import `@pdfs/lambda-pdf/wasm-lite` (Open Sans Regular/Bold embedded; add custom WOFF2/TTF fonts on demand).
+`wrangler` bundles `.wasm` imports as `CompiledWasm` (`WebAssembly.Module`) by itself.
+
+**Use the Workers Paid plan in production.** What limits a PDF Worker is CPU time, not size:
+
+| [Workers limit](https://developers.cloudflare.com/workers/platform/limits/) | Free | Paid | This package |
+|---|---|---|---|
+| CPU time per request | 10 ms | 30 s (up to 5 min) | ~9 ms for a label, ~20 ms for a styled invoice, ~40–105 ms for reports, when warm |
+| Memory per isolate | 128 MB | 128 MB | See [Memory](#memory) |
+| Worker size, uncompressed | 64 MiB | 64 MiB | ~7.4 MiB |
+
+Cloudflare lets a Worker go over its CPU limit only now and then. On the Free plan, anything larger than a label will at some point answer with error 1102, "Worker exceeded resource limits".
+
+The npm package also has a smaller engine, `@pdfs/lambda-pdf/wasm-lite`. It embeds only Open Sans Regular and Bold and is ~0.85 MiB smaller, so it starts about 10% faster. Warm renders take the same time. Choose it if you bring your own fonts.
 
 ### 4. Enterprise Compliance (PDF/A-3b ZUGFeRD/Factur-X, PDF/UA-1, AES-256, PAdES) & Native Bridge
 
@@ -202,7 +214,38 @@ Copy or link [`skills/migrate-puppeteer-to-lambda-pdf/SKILL.md`](./skills/migrat
 | `sign` *(extension)* | `undefined` | External PAdES `/ByteRange` signing hook `(digestSha256: Uint8Array) => Promise<Uint8Array>` |
 | `imageQuality` / `maxImageDpi` *(extension)* | `undefined` | JPEG re-encoding quality (`1..=101`) and print DPI downsampling for oversized photos |
 | `security` *(extension)* | Secure defaults | `AssetSecurityOptions`: blocks SSRF/IMDS/private IPs, jails `file://`, caps redirects/bytes/concurrency |
-| `onWarning` *(extension)* | `undefined` | Structured `RenderWarning` callback for blocked/failed remote assets, unsupported JS notices, or characters no font can draw (`missing_glyph`, once per render; with `pdfa` they are drawn as a replacement character and kept in `/ActualText`) |
+| `onWarning` *(extension)* | `undefined` | Structured `RenderWarning` callback for blocked/failed remote assets, unsupported JS notices, characters no font can draw (`missing_glyph`; with `pdfa` they are drawn as a replacement character and kept in `/ActualText`), or tables whose last columns are cut off because they are wider than the page (`table_overflow`). The last two come at most once per render |
+| `maxMemoryBytes` *(extension)* | `undefined` | Largest size of the engine's memory. A document that needs more rejects with `PDFMemoryLimitError` (see [Memory](#memory)) |
+
+### Memory
+
+The engine's memory grows with the document and does not shrink until the process or isolate ends. These are sizes after one render on a laptop, for the `.wasm` memory alone. The runtime, the HTML string and the returned PDF come on top.
+
+| Document | HTML | Engine memory | With `tagged: false` | Time |
+|---|---|---|---|---|
+| Small page | 1 KB | 8 MiB | 8 MiB | 0.1 s |
+| 1,000 long paragraphs | 1 MB | 25 MiB | 25 MiB | 0.4 s |
+| 4,000 long paragraphs | 4 MB | 79 MiB | 79 MiB | 1.2 s |
+| 5,000 table rows, 4 columns | 0.4 MB | 39 MiB | 23 MiB | 0.4 s |
+| 10,000 table rows, 4 columns | 0.8 MB | 74 MiB | 43 MiB | 0.7 s |
+| 32,000 one-line paragraphs | 0.7 MB | 80 MiB | 78 MiB | 0.8 s |
+
+The number of elements matters more than the number of characters. For data exports in 128 MB, `tagged: false` saves the most, but it leaves out the structure that screen readers use.
+
+Set `maxMemoryBytes` to answer large documents yourself instead of having the platform stop the process:
+
+```ts
+import { pdf, PDFMemoryLimitError } from "@pdfs/lambda-pdf"; // or "@pdfs/lambda-pdf/workers"
+
+try {
+  return new Response(await pdf(html, { maxMemoryBytes: 80 * 1024 * 1024 }));
+} catch (err) {
+  if (err instanceof PDFMemoryLimitError) {
+    return new Response("Document too large", { status: 413 });
+  }
+  throw err;
+}
+```
 
 ### Supported `Page`, `Browser` & Engine APIs
 
@@ -250,7 +293,7 @@ deno task build && deno task build:lite                 # Full + lite .wasm + si
 deno task build:npm && deno task test:npm               # Companion npm package + workerd lite test
 deno task check                                         # Format, lint, and type-check
 deno task test                                          # Full Deno PDF integration suite
-deno task test:workers                                  # Real Cloudflare workerd (<3 MiB Free cap)
+deno task test:workers                                  # Real Cloudflare workerd
 node --test tests/node_smoke.test.mjs                   # Native Node.js ESM smoke test
 deno task bench                                         # Full multi-engine benchmark suite
 deno publish --dry-run --allow-dirty                    # Verify JSR package & slow-types
@@ -258,7 +301,7 @@ deno publish --dry-run --allow-dirty                    # Verify JSR package & s
 
 ## CI, JSR & npm Publishing
 
-This repository includes GitHub Actions workflows in `.github/workflows/ci.yml`, `.github/workflows/publish.yml` (OIDC trusted publishing to [`https://jsr.io/@pdfs/lambda-pdf`](https://jsr.io/@pdfs/lambda-pdf)), `.github/workflows/publish-npm.yml` (companion npm package with native `./wasm` & `./wasm-lite` exports), and `.github/workflows/pages.yml` (GitHub Pages deployment). Every push/tag builds the Wasm bundle, enforces the `< 18 MB` JSR ceiling, `<= 120 KB` max Wasm function guard, and `< 3.000 MiB` Cloudflare Workers Free Plan upload cap, and runs Rust, Deno, `workerd`, and Node.js tests.
+This repository includes GitHub Actions workflows in `.github/workflows/ci.yml`, `.github/workflows/publish.yml` (OIDC trusted publishing to [`https://jsr.io/@pdfs/lambda-pdf`](https://jsr.io/@pdfs/lambda-pdf)), `.github/workflows/publish-npm.yml` (companion npm package with native `./wasm` & `./wasm-lite` exports), and `.github/workflows/pages.yml` (GitHub Pages deployment). Every push/tag builds the Wasm bundle, enforces the `< 18 MB` JSR ceiling, `<= 120 KB` max Wasm function guard, and a size budget for each `.wasm`, and runs Rust, Deno, `workerd`, and Node.js tests.
 
 ## Support
 

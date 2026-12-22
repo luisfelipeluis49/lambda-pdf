@@ -302,19 +302,24 @@ export interface CookieParam {
  * Its message lists the code points (`U+2713`) by `font-family`. With
  * `metadata.pdfa` those characters are drawn as a replacement character and
  * the original text is kept in `/ActualText`.
+ *
+ * `"table_overflow"` is emitted at most once per render, after rendering, when
+ * a table on a printed page is wider than the space it has, so that its last
+ * columns are cut off. Its message has the page, the widths, and what to change.
  */
 export type RenderWarningCode =
   | "asset_blocked"
   | "asset_fetch_failed"
   | "asset_budget_exceeded"
   | "javascript_unsupported"
-  | "missing_glyph";
+  | "missing_glyph"
+  | "table_overflow";
 
 /**
  * Structured non-fatal diagnostic emitted during asset fetching, page
  * configuration, or rendering (for example, blocked SSRF URLs, failed remote
- * fetches, calling `page.setJavaScriptEnabled(true)`, or characters missing
- * from every font).
+ * fetches, calling `page.setJavaScriptEnabled(true)`, characters missing from
+ * every font, or a table wider than the page).
  */
 export interface RenderWarning {
   /** Machine-readable warning category. */
@@ -495,6 +500,19 @@ export interface PDFOptions {
   maxImageDpi?: number;
 
   /**
+   * Largest size in bytes the engine's WebAssembly memory may reach during this
+   * render, such as `96 * 1024 * 1024`. A document that needs more rejects with a
+   * `PDFMemoryLimitError` instead of making the platform stop the process.
+   *
+   * Leave room for what is outside that memory: the runtime itself, the HTML
+   * string, and the copy of the PDF that is returned. An idle engine takes 8 MiB.
+   * Ignored by a renderer set with `registerNativeRenderer()`.
+   *
+   * @defaultValue `undefined` (up to 2 GiB, as far as the platform allows).
+   */
+  maxMemoryBytes?: number;
+
+  /**
    * Optional security and resource-limit policy for external asset fetches
    * during PDF rendering.
    */
@@ -523,8 +541,9 @@ export interface PDFOptions {
   /**
    * Optional diagnostic callback invoked whenever a non-fatal render warning
    * occurs (such as a failed remote asset fetch, a URL blocked by
-   * {@link AssetSecurityOptions}, or characters missing from every font). Overrides `LaunchOptions.onWarning` for
-   * this render call when provided.
+   * {@link AssetSecurityOptions}, characters missing from every font, or a table
+   * wider than the page). Overrides `LaunchOptions.onWarning` for this render
+   * call when provided.
    */
   onWarning?: RenderWarningCallback;
 }

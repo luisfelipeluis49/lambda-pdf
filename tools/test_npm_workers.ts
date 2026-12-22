@@ -7,7 +7,7 @@
  * 3. Verifies Node.js ESM consumption: `import { pdf } from "./dist/npm/mod.mjs"`.
  * 4. Verifies Cloudflare Workers `workerd` consumption (ZERO `nodejs_compat`) using
  *    `dist/npm/workers.mjs` + `dist/npm/_wasm/lambda_pdf_wasm_lite.wasm`:
- *    - Enforces total gzipped Worker upload < 2.60 MiB (> 400 KB headroom under CF 3.000 MiB Free cap).
+ *    - Checks that the lite engine is still clearly smaller than the full one.
  *    - Renders `/hello` (including bold/italic/serif/monospace fallback) and Tier 2 invoice.
  *    - Measures 10x warm Tier 2 p50 latency inside real `workerd`.
  */
@@ -20,8 +20,8 @@ import { gzipSync } from "node:zlib";
 import { COMPLEXITY_FIXTURES } from "../benchmarks/fixtures/index.ts";
 
 const DIST_DIR = "dist/npm";
-const CF_FREE_CAP_BYTES = 3 * 1024 * 1024;
-const LITE_UPLOAD_MAX_BYTES = Math.floor(2.6 * 1024 * 1024);
+/** What `wasm-lite` has to save, uncompressed, to be worth a second engine build. */
+const LITE_MIN_SAVING_BYTES = 512 * 1024;
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`test_npm_workers failed: ${msg}`);
@@ -317,8 +317,7 @@ async function main(): Promise<void> {
     );
     const liteWasmGz = gzipSync(liteWasmBytes, { level: 9 }).byteLength;
 
-    const totalLiteGz = workersJsGz + liteWasmGz;
-    const headroomKb = (CF_FREE_CAP_BYTES - totalLiteGz) / 1024;
+    const totalLiteBytes = workersJsBytes.byteLength + liteWasmBytes.byteLength;
 
     console.log(
       "\n=== Cloudflare Workers Lite Upload Audit (ZERO nodejs_compat) ===",
@@ -341,15 +340,14 @@ async function main(): Promise<void> {
       } KB gzip)`,
     );
     console.log(
-      `  TOTAL LITE UPLOAD:   ${
-        (totalLiteGz / 1024 / 1024).toFixed(3)
-      } MiB gzip (CF Free 3.000 MiB headroom: ${headroomKb.toFixed(1)} KB)`,
+      `  TOTAL LITE WORKER:   ${
+        (totalLiteBytes / 1024 / 1024).toFixed(2)
+      } MiB uncompressed (Cloudflare limit: 64 MiB)`,
     );
     assert(
-      totalLiteGz < LITE_UPLOAD_MAX_BYTES,
-      `Lite Worker upload ${
-        (totalLiteGz / 1024 / 1024).toFixed(3)
-      } MiB exceeds strict 2.600 MiB ceiling`,
+      fullWasmBytes.byteLength - liteWasmBytes.byteLength >=
+        LITE_MIN_SAVING_BYTES,
+      `The lite engine saves less than ${LITE_MIN_SAVING_BYTES / 1024} KiB`,
     );
 
     const workerScript = `

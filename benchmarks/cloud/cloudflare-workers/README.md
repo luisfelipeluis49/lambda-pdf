@@ -4,13 +4,15 @@ Deployable Cloudflare Workers harness measuring real edge isolate cold starts,
 warm steady-state PDF rendering latency, and PoP (`request.cf.colo`) telemetry
 with **zero `nodejs_compat`** and **zero Chromium**.
 
-Both static WebAssembly bundles fit under Cloudflare Workers' **3.000 MiB Free
-Plan** compressed upload cap:
+Cloudflare allows 64 MiB per Worker, uncompressed, on the Free and Paid plans.
+There is no limit on the compressed size. The limits that matter for PDFs are
+CPU time (10 ms per request on Free, 30 s by default on Paid) and 128 MB of
+memory, so deploy on the Paid plan to benchmark anything larger than a label.
 
-| Bundle                         | Import specifier                  | Compressed upload | Free Plan headroom |
-| ------------------------------ | --------------------------------- | ----------------- | ------------------ |
-| **Full** (Sans + Serif + Mono) | `@pdfs/lambda-pdf/wasm.wasm`      | ~2.82 MiB gzip    | ~181 KB            |
-| **Lite** (Sans Regular + Bold) | `@pdfs/lambda-pdf/wasm-lite.wasm` | ~2.48 MiB gzip    | ~536 KB            |
+| Bundle                         | Import specifier                  | `.wasm`   |
+| ------------------------------ | --------------------------------- | --------- |
+| **Full** (Sans + Serif + Mono) | `@pdfs/lambda-pdf/wasm.wasm`      | ~7.36 MiB |
+| **Lite** (Sans Regular + Bold) | `@pdfs/lambda-pdf/wasm-lite.wasm` | ~6.51 MiB |
 
 ## Endpoints
 
@@ -35,8 +37,8 @@ This writes a structured JSON report to
 
 ## 2. Deploy to Cloudflare Workers
 
-To deploy using the smaller `wasm-lite` bundle (~2.51 MiB gzip), change line 10
-of `src/index.ts` from `@pdfs/lambda-pdf/wasm` to `@pdfs/lambda-pdf/wasm-lite`.
+The Worker uses the smaller `wasm-lite` engine. To deploy the full one, change
+the `.wasm` import in `src/index.ts` to `@pdfs/lambda-pdf/wasm.wasm`.
 
 ```sh
 cd benchmarks/cloud/cloudflare-workers

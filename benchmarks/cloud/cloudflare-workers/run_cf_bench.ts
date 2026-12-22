@@ -6,7 +6,7 @@
  *   1. Local `workerd` verification (`--local`):
  *      Bundles the exact `benchmarks/cloud/cloudflare-workers/src/index.ts`
  *      Worker with `esbuild` (`platform: "browser"`, ZERO `nodejs_compat`),
- *      audits gzip upload size against Cloudflare's 3.000 MiB Free Plan cap,
+ *      checks its size against Cloudflare's 64 MiB (uncompressed) limit,
  *      and benchmarks both full (`_wasm/lambda_pdf_wasm.wasm`) and lite
  *      (`_wasm/lambda_pdf_wasm_lite.wasm`) builds inside real Cloudflare
  *      `workerd` via `miniflare@3` across Tiers 1, 2, 4, and 6.
@@ -35,7 +35,8 @@ const DEFAULT_TIERS: readonly BenchmarkTier[] = [
   "tier6",
 ];
 
-const CF_FREE_CAP_BYTES = 3 * 1024 * 1024;
+/** Worker size limit on the Free and Paid plans, uncompressed. */
+const CF_MAX_BYTES = 64 * 1024 * 1024;
 
 function round3(n: number): number {
   return Number.isFinite(n) ? Math.round(n * 1000) / 1000 : 0;
@@ -178,13 +179,14 @@ async function benchmarkLocalVariant(
   const wasmBytes = await Deno.readFile(wasmFilePath);
   const wasmGz = gzipSync(wasmBytes, { level: 9 }).byteLength;
   const totalGz = workerJsGz + wasmGz;
-  const fitsFreePlan = totalGz <= CF_FREE_CAP_BYTES;
+  const totalBytes = workerJsBytes.byteLength + wasmBytes.byteLength;
+  const fitsFreePlan = totalBytes <= CF_MAX_BYTES;
 
   if (!fitsFreePlan) {
     throw new Error(
-      `Cloudflare Workers (${label}) upload ${
-        round3(totalGz / (1024 * 1024))
-      } MiB exceeds 3.000 MiB Free Plan cap.`,
+      `Cloudflare Workers (${label}) bundle of ${
+        round3(totalBytes / (1024 * 1024))
+      } MiB exceeds the 64 MiB limit.`,
     );
   }
 
@@ -192,11 +194,9 @@ async function benchmarkLocalVariant(
     `\n--- workerd variant: ${label} (ZERO nodejs_compat) ---\n` +
       `  Bundle: JS ${(workerJsGz / 1024).toFixed(1)} KB gz + Wasm ${
         round3(wasmGz / (1024 * 1024))
-      } MiB gz = ${
-        round3(totalGz / (1024 * 1024))
-      } MiB gz (Free 3.000 MiB headroom: ${
-        ((CF_FREE_CAP_BYTES - totalGz) / 1024).toFixed(1)
-      } KB)`,
+      } MiB gz = ${round3(totalGz / (1024 * 1024))} MiB gz (${
+        round3(totalBytes / (1024 * 1024))
+      } MiB uncompressed, limit 64 MiB)`,
   );
 
   const createIsolate = (): Miniflare =>

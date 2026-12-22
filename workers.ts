@@ -3,8 +3,10 @@
  *
  * Zero Chromium, zero `nodejs_compat` flag required, zero dynamic
  * `WebAssembly.compile(bytes)` calls, and zero inline base64 Wasm bloat:
- * Wrangler bundles only ~14 KB gzipped JS plus the static `.wasm` binary
- * (< 3 MiB gzipped, fitting Cloudflare Workers Free and Paid plans).
+ * Wrangler bundles only ~20 KB gzipped JS plus the static `.wasm` binary
+ * (~7.4 MiB, of the 64 MiB a Worker may have). Production use needs the Workers
+ * Paid plan: the Free plan stops requests that regularly take more than 10 ms of
+ * CPU time, which is less than a styled invoice takes.
  *
  * @example Cloudflare Worker (ES Module format)
  * ```ts
@@ -37,6 +39,8 @@ import type { PDFOptions } from "./src/types.ts";
 import { registerWasmLoader } from "./src/wasm_bridge.ts";
 
 export { Browser, launch, Page };
+
+export { PDFMemoryLimitError } from "./src/wasm_bridge.ts";
 
 export {
   PAPER_FORMATS_INCHES,

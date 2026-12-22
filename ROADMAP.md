@@ -26,4 +26,13 @@ All releases follow pre-1.0 SemVer (`0.x.x`, never `1.0.0`):
 ## Execution Policy per Release
 1. Implement issue scope cleanly with unit & integration tests (Rust + Deno + Node + real Cloudflare `workerd`).
 2. Verify all gates: `cargo test --lib -p lambda_pdf_rs`, `deno task build`, `deno task check`, `deno task test`, `deno task test:workers`, `node --test tests/node_smoke.test.mjs`, `deno publish --dry-run --allow-dirty`.
-3. Bump version in `deno.json` and `rs_lib/Cargo.toml` (`0.x.y` patch or `0.x.0` minor), tag `v0.x.y`, push to trigger JSR OIDC publishing, close the GitHub issue with measured before/after metrics, and refresh `docs/` benchmarks.
+3. Bump version in `deno.json` and `rs_lib/Cargo.toml` (`0.x.y` patch or `0.x.0` minor), tag `v0.x.y`, push to trigger JSR OIDC publishing, and close the GitHub issue with measured before/after metrics.
+4. Major and minor releases only: update the website (`docs/`: pages, benchmark data, playground engine, OG cards) with everything in the list below. Patch releases leave `docs/` as it is.
+
+## Next website update
+
+- Remove the 3 MiB compressed upload cap and its "headroom" (`docs.html`, `index.html`, `benchmarks.html`, `llms*.txt`, `app.js`, OG cards, and `freePlanCapMiB`/`paidPlanCapMiB`/`fitsFreePlan` in the benchmark JSON). Cloudflare counts only the uncompressed size, up to 64 MiB on every plan. Name the 10 ms CPU limit of the Free plan instead ([#21](https://github.com/luisfelipeluis49/lambda-pdf/issues/21)).
+- Document `maxMemoryBytes`, `PDFMemoryLimitError` and the document sizes that fit in 128 MB ([#22](https://github.com/luisfelipeluis49/lambda-pdf/issues/22)).
+- Document the `table_overflow` warning.
+- Playground engine, version numbers and benchmark figures are from 0.8.7.
+- `marketing/LAUNCH_KIT.md` and `marketing/OUTREACH.md` still claim the 3 MiB upload cap. Correct them before posting.

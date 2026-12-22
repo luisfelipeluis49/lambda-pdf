@@ -12,7 +12,11 @@ import { deflateRawSync, gzipSync } from "node:zlib";
 
 const MAX_PACKAGE_BYTES = 18 * 1024 * 1024; // 18 MB safety ceiling under JSR's 20 MB cap
 const MAX_WASM_FUNC_BYTES = 120 * 1024; // 120 KB CI guard against monster functions
-const MAX_LITE_GZIP_BYTES = Math.floor(2.6 * 1024 * 1024); // < 2.60 MiB gzipped target for lite variant
+// Budgets for the uncompressed `.wasm`, a little above today's size. They are not platform limits
+// (Cloudflare Workers allows 64 MiB): every MiB costs start-up time and memory in a 128 MB
+// isolate or Lambda, so growth should be a decision.
+const MAX_WASM_BYTES = Math.floor(7.75 * 1024 * 1024);
+const MAX_LITE_WASM_BYTES = Math.floor(6.85 * 1024 * 1024);
 const CHUNK_SIZE = 65_536; // Exact multiple of 4 base64 chars (49,152 raw bytes per full chunk)
 
 function parseArgs(
@@ -186,6 +190,45 @@ export function addJsrImportAliases(emJs: string): string {
   );
 }
 
+/**
+ * Lets the host cap the memory of one render through `Module.maxMemoryBytes`, and
+ * tells it through `Module.memoryDenied` that the engine did not get what it
+ * asked for (because of the cap, or because the platform refused).
+ */
+export function addMemoryLimit(emJs: string): string {
+  const replaceOnce = (js: string, pattern: RegExp, to: string): string => {
+    const matchCount = js.match(pattern)?.length ?? 0;
+    if (matchCount !== 1) {
+      throw new Error(
+        `Expected exactly one ${pattern} in Emscripten JS output, found ${matchCount}.`,
+      );
+    }
+    return js.replace(pattern, to);
+  };
+  const capped = replaceOnce(
+    emJs,
+    /getHeapMax\s*=\s*\(\)\s*=>\s*(\d+)\s*;/g,
+    // Memory grows in pages of 64 KiB, rounded up.
+    'getHeapMax=()=>Math.min($1,Math.floor((Module["maxMemoryBytes"]??$1)/65536)*65536);',
+  );
+  return replaceOnce(
+    capped,
+    /(["']?)\bemscripten_resize_heap\1\s*:\s*_emscripten_resize_heap\b/g,
+    'emscripten_resize_heap:size=>_emscripten_resize_heap(size)||(Module["memoryDenied"]=true,false)',
+  );
+}
+
+function checkWasmSize(bytes: number, budget: number): void {
+  if (bytes > budget) {
+    const mib = (n: number): string => (n / 1024 / 1024).toFixed(2);
+    throw new Error(
+      `The .wasm is ${mib(bytes)} MiB, over its ${
+        mib(budget)
+      } MiB size budget.`,
+    );
+  }
+}
+
 async function main(): Promise<void> {
   const { debug, lite, out } = parseArgs(Deno.args);
   const profile = debug ? "debug" : "release";
@@ -232,6 +275,9 @@ async function main(): Promise<void> {
     "link-arg=-sINITIAL_MEMORY=8388608",
     "-C",
     "link-arg=-sALLOW_MEMORY_GROWTH=1",
+    "-C",
+    // The default step of 20% can leave more than 20 MB unused in a 128 MB isolate.
+    "link-arg=-sMEMORY_GROWTH_GEOMETRIC_STEP=0.05",
     "-C",
     // Layout recurses once per DOM level, up to MAX_DOM_DEPTH (512) in html.rs. An overflow is
     // not trapped: it silently corrupts static data. Untouched stack pages cost no real memory.
@@ -334,30 +380,20 @@ async function main(): Promise<void> {
     await Deno.writeFile(outLiteWasmPath, wasmBytes);
 
     const wasmGzBytes = gzipSync(wasmBytes, { level: 9 }).byteLength;
-    const cfFreeCapBytes = 3 * 1024 * 1024;
-    const headroomKb = (cfFreeCapBytes - wasmGzBytes) / 1024;
     console.log(
       `Lite Wasm build complete:\n` +
         `  raw lite wasm:     ${
           (wasmBytes.length / 1024 / 1024).toFixed(2)
         } MB (${outLiteWasmPath})\n` +
-        `  gzipped lite wasm: ${
-          (wasmGzBytes / 1024 / 1024).toFixed(3)
-        } MiB (CF Workers Free 3.000 MiB headroom: ${
-          headroomKb.toFixed(1)
-        } KB)\n` +
+        `  gzipped lite wasm: ${(wasmGzBytes / 1024 / 1024).toFixed(3)} MiB\n` +
         `  max wasm func:     ${(codeStats.maxFuncBytes / 1024).toFixed(1)} KB`,
     );
 
-    if (!debug && wasmGzBytes > MAX_LITE_GZIP_BYTES) {
-      throw new Error(
-        `Gzipped lite Wasm ${(wasmGzBytes / 1024 / 1024).toFixed(3)} MiB` +
-          ` exceeds the ${(MAX_LITE_GZIP_BYTES / 1024 / 1024).toFixed(2)} MiB` +
-          ` lite variant ceiling.`,
-      );
-    }
+    if (!debug) checkWasmSize(wasmBytes.byteLength, MAX_LITE_WASM_BYTES);
     return;
   }
+
+  if (!debug) checkWasmSize(wasmBytes.byteLength, MAX_WASM_BYTES);
 
   const emJsRaw = await Deno.readTextFile(emJsPath);
 
@@ -372,7 +408,7 @@ async function main(): Promise<void> {
   // Rewrite Emscripten's `export default Module;` into a local const and strip
   // `import.meta.url` lookups (dead code because we always pass `instantiateWasm`)
   // so Cloudflare Workers / esbuild bundles cleanly with zero warnings.
-  const rewrittenEmJs = addJsrImportAliases(emJsRaw)
+  const rewrittenEmJs = addMemoryLimit(addJsrImportAliases(emJsRaw))
     .replace(
       /export\s+default\s+Module\s*;?/,
       "const __createEmscriptenModule = Module;",
@@ -673,18 +709,13 @@ export default instantiateFromModule;
   const outBytes = new TextEncoder().encode(bundleJs).length;
   const runtimeBytes = new TextEncoder().encode(runtimeJs).length;
   const wasmGzBytes = gzipSync(wasmBytes, { level: 9 }).byteLength;
-  const cfFreeCapBytes = 3 * 1024 * 1024;
   const totalJsrWasmBytes = outBytes + runtimeBytes + wasmBytes.byteLength;
   console.log(
     `Build complete:\n` +
       `  raw wasm:         ${
         (wasmBytes.length / 1024 / 1024).toFixed(2)
       } MB (${outWasmPath})\n` +
-      `  gzipped wasm:     ${
-        (wasmGzBytes / 1024 / 1024).toFixed(3)
-      } MiB (CF Workers Free 3.000 MiB cap: ${
-        wasmGzBytes <= cfFreeCapBytes ? "PASS" : "EXCEEDS"
-      })\n` +
+      `  gzipped wasm:     ${(wasmGzBytes / 1024 / 1024).toFixed(3)} MiB\n` +
       `  max wasm func:    ${(codeStats.maxFuncBytes / 1024).toFixed(1)} KB\n` +
       `  deflate-raw wasm: ${
         (wasmCompressed.byteLength / 1024 / 1024).toFixed(2)

@@ -147,7 +147,7 @@ export class PdfStack extends cdk.Stack {
 
 ## 2. Cloudflare Workers (Hono + `wasm-lite`, Zero `nodejs_compat`)
 
-Uses the dedicated `@pdfs/lambda-pdf/workers` entrypoint + static `@pdfs/lambda-pdf/wasm-lite` import (**2.442 MiB** gzipped total upload = **571 KB headroom** under the 3 MiB Free upload cap, **zero `nodejs_compat`**).
+Uses the dedicated `@pdfs/lambda-pdf/workers` entrypoint + static `@pdfs/lambda-pdf/wasm-lite` import (**zero `nodejs_compat`**).
 
 > **Free vs Paid CPU note:** Cloudflare Workers Free caps active CPU at **10 ms/request** (enough for Tier 1 labels at `~9 ms`). Styled invoices (`17–21.5 ms` warm) and multi-page reports (`38–105 ms`) should deploy on **Workers Paid ($5/mo, up to 5 min CPU)**.
 

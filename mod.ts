@@ -57,6 +57,7 @@ export function launch(options?: LaunchOptions): Promise<Browser> {
 export {
   hasNativeRenderer,
   type NativePdfRenderer,
+  PDFMemoryLimitError,
   registerNativeRenderer,
 } from "./src/wasm_bridge.ts";
 

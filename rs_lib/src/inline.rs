@@ -19,8 +19,8 @@ use crate::shaping::{
 pub struct InlineFragment {
     pub text: String,
     pub style: Arc<ComputedStyle>,
-    pub href: Option<String>,
-    pub anchor_id: Option<String>,
+    pub href: Option<Arc<str>>,
+    pub anchor_id: Option<Arc<str>>,
     pub is_hard_break: bool,
     pub struct_node_id: Option<i32>,
     /// Inline padding/background/border for inline elements like `<code>` or `<mark>`.
@@ -40,8 +40,8 @@ pub struct LaidOutRun {
     pub ascent: f32,
     pub descent: f32,
     pub style: Arc<ComputedStyle>,
-    pub href: Option<String>,
-    pub anchor_id: Option<String>,
+    pub href: Option<Arc<str>>,
+    pub anchor_id: Option<Arc<str>>,
     pub struct_node_id: Option<i32>,
     pub inline_bg: Option<Color>,
     pub inline_pad: EdgeSizes,
@@ -52,7 +52,9 @@ pub struct LaidOutRun {
     pub bidi_group: u32,
     /// Optional HarfBuzz-shaped glyph sequence for BiDi / complex scripts / OpenType features.
     /// `None` on the fast LTR ASCII path for zero allocation overhead.
-    pub shaped: Option<ShapedRun>,
+    pub shaped: Option<Box<ShapedRun>>,
+    /// Extra width in px after every U+0020 of an unshaped run, from `text-align: justify`.
+    pub justify_space: f32,
 }
 
 /// A single wrapped line inside an inline formatting context (indivisible during pagination).
@@ -150,6 +152,13 @@ pub struct PreparedInline {
 }
 
 impl PreparedInline {
+    /// Frees the text and tokens once the final lines are built from them.
+    pub fn release(&mut self) {
+        self.fragments = Vec::new();
+        self.text_buf = String::new();
+        self.tokens = Vec::new();
+    }
+
     /// Applies the block container's `text-indent` and counts it in the intrinsic widths.
     /// Percentages count as 0 there, as in browsers, because the block width is not known yet.
     /// Replaces any indent set before, so a tokenization can be reused with another one.
@@ -476,7 +485,7 @@ fn hyphen_width_for_frag(frag: &InlineFragment, fonts: &FontRegistry) -> f32 {
 }
 
 /// Tokenizes inline fragments ONCE into a compact, zero-style-clone representation.
-pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> PreparedInline {
+pub fn prepare_inline(mut fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> PreparedInline {
     let est_text: usize = fragments.iter().map(|f| f.text.len()).sum();
     let mut text_buf = String::with_capacity(est_text);
     let mut tokens: Vec<CompactToken> = Vec::with_capacity((est_text / 5).max(4));
@@ -888,6 +897,11 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
     let single_line_height = tokens.iter().fold(0.0f32, |h, t| h.max(t.line_height));
     let widths =
         intrinsic_widths(&tokens, &fragments, &text_buf, has_inline_pad, 0.0, fonts);
+
+    // Every block of the document is prepared before the first one is laid out.
+    fragments.shrink_to_fit();
+    text_buf.shrink_to_fit();
+    tokens.shrink_to_fit();
 
     PreparedInline {
         fragments,
@@ -1649,6 +1663,16 @@ pub fn layout_prepared_inline(
 
         let mut runs: Vec<LaidOutRun> = Vec::new();
         let mut x = start_x;
+        // Justified words stay in one run, painted with wider spaces. Shaping and font fallback
+        // position each word themselves. Painting widens every U+0020, so each one must be a space
+        // token of its own, unlike those inside a `nowrap` span.
+        let merge_justified = !line_needs_complex
+            && !prepared.has_fallback_fonts
+            && line_tokens.iter().all(|t| {
+                let text = t.as_str(text_buf);
+                if t.is_space() { text == " " } else { !text.contains(' ') }
+            });
+        let justify_space = if merge_justified { extra_space } else { 0.0 };
 
         for t in line_tokens {
             if t.is_newline() {
@@ -1658,7 +1682,7 @@ pub fn layout_prepared_inline(
             let tok_str = t.as_str(text_buf);
             let run_w = t.width + if t.is_space() { extra_space } else { 0.0 };
             let can_merge = if let Some(prev) = runs.last() {
-                extra_space == 0.0
+                (extra_space == 0.0 || merge_justified)
                     && prev.inline_bg == frag.inline_bg
                     && prev.inline_pad == frag.inline_pad
                     && (prev.inline_radius - frag.inline_radius).abs() < 0.01
@@ -1703,6 +1727,7 @@ pub fn layout_prepared_inline(
                     font_slot: None,
                     bidi_group: frag.bidi_group,
                     shaped: None,
+                    justify_space,
                 });
                 x += run_w + pad_x;
             }
@@ -1752,6 +1777,11 @@ pub fn layout_prepared_inline(
             }
         }
 
+        // Lines live until the document is painted, so they keep no spare capacity.
+        for r in &mut runs {
+            r.text.shrink_to_fit();
+        }
+        runs.shrink_to_fit();
         max_line_w = max_line_w.max(effective_w + indent);
         lines.push(LaidOutLine {
             y,
@@ -1935,7 +1965,7 @@ fn shape_and_reorder_line_runs(
                     0.0
                 };
                 run.width = shaped.advance_width + pad_x;
-                run.shaped = Some(shaped);
+                run.shaped = Some(Box::new(shaped));
             }
         }
         let total_w = run.width;
@@ -2131,7 +2161,7 @@ fn shape_and_reorder_line_runs(
                         0.0
                     };
                     run.width = shaped.advance_width + pad_x + extra;
-                    run.shaped = Some(shaped);
+                    run.shaped = Some(Box::new(shaped));
                 }
             }
         } else if run.shaped.is_none() {
@@ -2286,6 +2316,59 @@ pub fn layout_inline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn justified_words_share_one_run_that_fills_the_line() {
+        let fonts = FontRegistry::new();
+        let text = "one two three four five six seven eight nine ten eleven twelve";
+        let frag = make_frag(text, ComputedStyle::default());
+        let layout = layout_inline(
+            &[frag],
+            Some(200.0),
+            TextAlign::Justify,
+            WhiteSpace::Normal,
+            &fonts,
+        );
+        assert!(layout.lines.len() > 2);
+        let (last, full) = layout.lines.split_last().unwrap();
+        for line in full {
+            assert_eq!(line.runs.len(), 1);
+            let run = &line.runs[0];
+            assert!(run.justify_space > 0.0);
+            assert!((run.width - 200.0).abs() < 0.1, "{}", run.width);
+            // What the painter advances: the natural width plus the extra of each space.
+            let cached = resolve_run_cached(run, &fonts);
+            let painted = cached.measure_str_fast(&run.text, 0.0, run.justify_space);
+            assert!((painted - 200.0).abs() < 0.1, "{painted}");
+        }
+        assert_eq!(last.runs[0].justify_space, 0.0);
+    }
+
+    #[test]
+    fn justified_line_does_not_widen_spaces_inside_nowrap() {
+        let fonts = FontRegistry::new();
+        let nowrap = ComputedStyle { white_space: WhiteSpace::NoWrap, ..Default::default() };
+        let frags = [
+            make_frag("one two three ", ComputedStyle::default()),
+            make_frag("10 000 000 EUR", nowrap),
+            make_frag(" four five six seven eight nine ten eleven", ComputedStyle::default()),
+        ];
+        let layout =
+            layout_inline(&frags, Some(230.0), TextAlign::Justify, WhiteSpace::Normal, &fonts);
+        let line = layout.lines.iter().find(|l| l.runs.iter().any(|r| r.text.contains("10 000")));
+        let line = line.unwrap();
+        let mut x = 0.0f32;
+        for run in &line.runs {
+            assert!((run.x - x).abs() < 0.1, "{:?} starts at {} not {x}", run.text, run.x);
+            let cached = resolve_run_cached(run, &fonts);
+            let painted = cached.measure_str_fast(&run.text, 0.0, run.justify_space);
+            if run.text != " " {
+                assert!((painted - run.width).abs() < 0.1, "{:?}: {painted} {}", run.text, run.width);
+            }
+            x += run.width;
+        }
+        assert!((x - 230.0).abs() < 0.1, "line is justified: {x}");
+    }
 
     fn make_frag(text: &str, style: ComputedStyle) -> InlineFragment {
         InlineFragment {

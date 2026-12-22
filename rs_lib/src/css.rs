@@ -289,6 +289,8 @@ pub enum VerticalAlign {
 pub enum Overflow {
     Visible,
     Hidden,
+    /// `auto` or `scroll`: painted like `Hidden`, but the cut content was meant to be reachable.
+    Scroll,
     Clip,
 }
 
@@ -762,6 +764,60 @@ pub enum MarginContentPart {
     Literal(String),
     PageNumber,
     TotalPages,
+}
+
+/// Shares equal computed styles between elements: a style is large, and most elements of a long
+/// document (paragraphs, table cells) have one of a few. Only the last styles seen are compared,
+/// so the cost per element stays constant.
+#[derive(Default)]
+pub struct StyleCache {
+    recent: Vec<Arc<ComputedStyle>>,
+    next: usize,
+    /// `(parent, style of its text children)`. Holding the parent keeps its address unique.
+    text_children: Vec<(Arc<ComputedStyle>, Arc<ComputedStyle>)>,
+    next_text_child: usize,
+}
+
+impl StyleCache {
+    const CAPACITY: usize = 32;
+
+    /// Returns an earlier style equal to `style`, or `style` itself.
+    #[inline(never)]
+    pub fn share(&mut self, style: ComputedStyle) -> Arc<ComputedStyle> {
+        if let Some(found) = self.recent.iter().find(|s| ***s == style) {
+            return Arc::clone(found);
+        }
+        let style = Arc::new(style);
+        put_in_ring(&mut self.recent, &mut self.next, Arc::clone(&style));
+        style
+    }
+
+    /// Style of the text directly inside an element with style `parent`.
+    #[inline(never)]
+    fn text_child(&mut self, parent: &Arc<ComputedStyle>) -> Arc<ComputedStyle> {
+        if is_plain_inline_style(parent) {
+            return Arc::clone(parent);
+        }
+        if let Some((_, child)) = self.text_children.iter().find(|(p, _)| Arc::ptr_eq(p, parent)) {
+            return Arc::clone(child);
+        }
+        let child = self.share(ComputedStyle::for_text_child(parent));
+        put_in_ring(
+            &mut self.text_children,
+            &mut self.next_text_child,
+            (Arc::clone(parent), Arc::clone(&child)),
+        );
+        child
+    }
+}
+
+fn put_in_ring<T>(ring: &mut Vec<T>, next: &mut usize, item: T) {
+    if ring.len() < StyleCache::CAPACITY {
+        ring.push(item);
+    } else {
+        ring[*next] = item;
+        *next = (*next + 1) % StyleCache::CAPACITY;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1294,6 +1350,7 @@ struct StyleScratch {
     normal_decls: Vec<DeclRef>,
     pres_decls: Vec<Declaration>,
     inline_decls: Vec<Declaration>,
+    styles: StyleCache,
 }
 
 impl StyleScratch {
@@ -1304,6 +1361,7 @@ impl StyleScratch {
             normal_decls: Vec::with_capacity(32),
             pres_decls: Vec::with_capacity(4),
             inline_decls: Vec::with_capacity(8),
+            styles: StyleCache::default(),
         }
     }
 }
@@ -1981,15 +2039,11 @@ fn resolve_pseudo_node(
     finalize_border_side(&mut style.border_bottom);
     finalize_border_side(&mut style.border_left);
 
-    let style_arc = Arc::new(style);
+    let style_arc = scratch.styles.share(style);
     let children = if text.is_empty() {
         Vec::new()
     } else {
-        let text_style = if is_plain_inline_style(&style_arc) {
-            Arc::clone(&style_arc)
-        } else {
-            Arc::new(ComputedStyle::for_text_child(&style_arc))
-        };
+        let text_style = scratch.styles.text_child(&style_arc);
         vec![StyledNode {
             node: DomNode {
                 kind: DomNodeKind::Text(text),
@@ -2042,11 +2096,7 @@ fn style_node_owned(
 ) -> StyledNode {
     if matches!(node.kind, DomNodeKind::Text(_)) {
         node.children.clear();
-        let style = if is_plain_inline_style(parent_style) {
-            Arc::clone(parent_style)
-        } else {
-            Arc::new(ComputedStyle::for_text_child(parent_style))
-        };
+        let style = scratch.styles.text_child(parent_style);
         return StyledNode {
             node,
             style,
@@ -2224,7 +2274,7 @@ fn style_node_owned(
     finalize_border_side(&mut style.border_bottom);
     finalize_border_side(&mut style.border_left);
 
-    let style_arc = Arc::new(style);
+    let style_arc = scratch.styles.share(style);
     let child_vars_cow = build_child_vars(&own_vars, parent_vars, non_inherited_props);
     let child_vars: &HashMap<String, String> = child_vars_cow.as_ref();
 
@@ -2282,8 +2332,6 @@ fn style_node_owned(
             elem_pos,
             elem_total,
         };
-        let plain_inline = is_plain_inline_style(&style_arc);
-        let mut text_child_style: Option<Arc<ComputedStyle>> = None;
         let mut child_elem_pos = 0i32;
 
         let closed_details = el.tag == "details" && el.attr("open").is_none();
@@ -2294,17 +2342,9 @@ fn style_node_owned(
                     continue;
                 }
                 child.children.clear();
-                let tstyle = if plain_inline {
-                    Arc::clone(&style_arc)
-                } else {
-                    Arc::clone(
-                        text_child_style
-                            .get_or_insert_with(|| Arc::new(ComputedStyle::for_text_child(&style_arc))),
-                    )
-                };
                 styled_children.push(StyledNode {
                     node: child,
-                    style: tstyle,
+                    style: scratch.styles.text_child(&style_arc),
                     children: Vec::new(),
                 });
             } else {
@@ -7529,7 +7569,8 @@ fn parse_single_grid_track(tok: &str, fs: f32, root_fs: f32, vw: f32, vh: f32) -
 
 fn parse_overflow_kw(val: &str, kw_buf: &mut [u8; 32]) -> Option<Overflow> {
     match lower_keyword(val.trim(), kw_buf) {
-        "hidden" | "scroll" | "auto" => Some(Overflow::Hidden),
+        "hidden" => Some(Overflow::Hidden),
+        "scroll" | "auto" => Some(Overflow::Scroll),
         "clip" => Some(Overflow::Clip),
         "visible" => Some(Overflow::Visible),
         _ => None,

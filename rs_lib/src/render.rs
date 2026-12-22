@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -27,6 +28,7 @@ use crate::pdf_post::{
     post_process_pdf, FormPlacement, FormXObjectSpec, PostProcessOptions, StructAttrPatch,
 };
 use crate::request::{PdfALevel, RenderRequest};
+use crate::table_overflow::table_overflow_warning;
 
 const CSS_TO_PDF_SCALE: f32 = 72.0 / 96.0; // 0.75
 
@@ -49,6 +51,16 @@ pub struct RenderOutput {
 
 /// Same as [`render_document`], also returning the warnings of this render.
 pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput, String> {
+    render_html(req, Cow::Borrowed(&req.html))
+}
+
+/// Same as [`render_document_with_warnings`], freeing the HTML source as soon as it is parsed.
+pub fn render_owned_document(mut req: RenderRequest) -> Result<RenderOutput, String> {
+    let html = std::mem::take(&mut req.html);
+    render_html(&req, Cow::Owned(html))
+}
+
+fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, String> {
     INIT_SKIA_CACHES.get_or_init(|| {
         skia_safe::graphics::set_resource_cache_total_bytes_limit(4 * 1024 * 1024);
         skia_safe::graphics::set_font_cache_limit(1024 * 1024);
@@ -74,7 +86,8 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
     }
 
     // 1. Parse HTML DOM, title, lang, and embedded <style> sheets.
-    let parsed = parse_html(&req.html);
+    let parsed = parse_html(&html);
+    drop(html);
 
     let mut all_stylesheets: Vec<String> = parsed.styles;
     all_stylesheets.extend(req.extra_css.iter().cloned());
@@ -139,6 +152,8 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
         want_structure,
         &mut image_cache,
     );
+    // The laid-out boxes share or copy what they need from the styled tree.
+    drop(styled.root);
     finalize_paint_tree(&mut layout_out.root);
     for fb in &mut layout_out.fixed_boxes {
         finalize_paint_tree(fb);
@@ -164,6 +179,8 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
     );
     let total_pages = slices.len();
     let selected_indices = parse_page_ranges(&req.page_ranges, total_pages)?;
+    let table_warning =
+        table_overflow_warning(&layout_out.root, layout_w_px, &slices, &selected_indices);
 
     // 7. Build Skia PDF metadata (including Tagged PDF structure tree & Document Outline).
     let mut metadata = pdf::Metadata::default();
@@ -240,6 +257,7 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
         }
         let root_struct =
             build_skia_structure_tree(&layout_out.structure_root, &mut struct_attr_patches);
+        layout_out.structure_root.children = Vec::new();
         metadata.structure_element_tree_root = Some(root_struct);
     }
     if req.outline {
@@ -872,7 +890,11 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
     let pdf = post_process_pdf(buffer, &post_opts)?;
     Ok(RenderOutput {
         pdf,
-        warnings: fonts.missing_glyph_warning().into_iter().collect(),
+        warnings: fonts
+            .missing_glyph_warning()
+            .into_iter()
+            .chain(table_warning)
+            .collect(),
     })
 }
 
@@ -936,14 +958,14 @@ fn build_skia_structure_tree(
         let marker = format!("{}__A{idx}", entry.pdf_type);
         patches.push(StructAttrPatch {
             marker: marker.clone(),
-            real_type: entry.pdf_type.clone(),
+            real_type: entry.pdf_type.to_string(),
             col_span: entry.col_span,
             row_span: entry.row_span,
             bbox: entry.bbox,
         });
         marker
     } else {
-        entry.pdf_type.clone()
+        entry.pdf_type.to_string()
     };
     let mut node = pdf::StructureElementNode::new(&type_name);
     node.set_node_id(entry.node_id);
@@ -1798,7 +1820,10 @@ fn paint_inline_run(
             &cached,
             &run.text,
             Point::new(draw_x, draw_y),
-            (run.style.letter_spacing, run.style.word_spacing),
+            (
+                run.style.letter_spacing,
+                run.style.word_spacing + run.justify_space,
+            ),
             &text_paint,
         );
     }

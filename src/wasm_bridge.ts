@@ -15,6 +15,7 @@ import type {
   NormalizedRenderRequest,
   RenderWarning,
   RenderWarningCallback,
+  RenderWarningCode,
 } from "./types.ts";
 
 /**
@@ -43,13 +44,46 @@ export type NativePdfRenderer = (
 type WarningCapableModule = LambdaPdfWasmModule & {
   _lambda_pdf_warnings_ptr?(): number;
   _lambda_pdf_warnings_len?(): number;
+  /** Read by the runtime glue when the engine asks for more memory. */
+  maxMemoryBytes?: number;
+  /** Set by the runtime glue when it could not give the engine more memory. */
+  memoryDenied?: boolean;
 };
+
+/**
+ * Thrown when a document needs more memory than `PDFOptions.maxMemoryBytes`
+ * allows, or than the platform gives the WebAssembly engine.
+ *
+ * Catch it to answer "document too large". The next render starts with a fresh
+ * engine instance, so the error does not affect other documents.
+ */
+export class PDFMemoryLimitError extends Error {
+  /** The `maxMemoryBytes` of the render, or `undefined` when none was set. */
+  readonly maxMemoryBytes?: number;
+
+  /** Creates the error for a render with the given limit, if it had one. */
+  constructor(maxMemoryBytes?: number) {
+    super(
+      maxMemoryBytes === undefined
+        ? "The document is too large: the PDF engine could not get more memory."
+        : `The document is too large: rendering it needs more than maxMemoryBytes (${maxMemoryBytes}).`,
+    );
+    this.name = "PDFMemoryLimitError";
+    this.maxMemoryBytes = maxMemoryBytes;
+  }
+}
+
+const ENGINE_WARNING_CODES: readonly RenderWarningCode[] = [
+  "missing_glyph",
+  "table_overflow",
+];
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: false });
 
 let activeLoader: WasmModuleLoader | null = null;
 let cachedModulePromise: Promise<LambdaPdfWasmModule> | null = null;
+let cachedModule: LambdaPdfWasmModule | null = null;
 let needsFreshInstance = false;
 let activeNativeRenderer: NativePdfRenderer | null = null;
 
@@ -59,6 +93,7 @@ let activeNativeRenderer: NativePdfRenderer | null = null;
 export function registerWasmLoader(loader: WasmModuleLoader): void {
   activeLoader = loader;
   cachedModulePromise = null;
+  cachedModule = null;
   needsFreshInstance = false;
 }
 
@@ -117,12 +152,37 @@ function getWasmModule(): Promise<LambdaPdfWasmModule> {
   if (cachedModulePromise === null) {
     const forceFresh = needsFreshInstance;
     needsFreshInstance = false;
-    cachedModulePromise = activeLoader(forceFresh).catch((err: unknown) => {
-      cachedModulePromise = null;
+    const promise = activeLoader(forceFresh).then((mod) => {
+      if (cachedModulePromise === promise) {
+        cachedModule = mod;
+      }
+      return mod;
+    }, (err: unknown) => {
+      if (cachedModulePromise === promise) {
+        cachedModulePromise = null;
+      }
       throw err;
     });
+    cachedModulePromise = promise;
   }
   return cachedModulePromise;
+}
+
+/**
+ * Makes the next render start with a fresh instance. Does nothing when another
+ * render has already replaced `mod`.
+ */
+function discardWasmModule(mod: LambdaPdfWasmModule): void {
+  if (cachedModule === mod) {
+    cachedModulePromise = null;
+    cachedModule = null;
+    needsFreshInstance = true;
+  }
+}
+
+/** The glue changes this during a call into the engine, which the type checker cannot see. */
+function wasMemoryDenied(mod: WarningCapableModule): boolean {
+  return mod.memoryDenied === true;
 }
 
 /**
@@ -149,7 +209,10 @@ function readEngineWarnings(mod: WarningCapableModule): RenderWarning[] {
   }
   const warnings: RenderWarning[] = [];
   for (const item of Array.isArray(parsed) ? parsed : []) {
-    if (item?.code === "missing_glyph" && typeof item.message === "string") {
+    if (
+      ENGINE_WARNING_CODES.includes(item?.code) &&
+      typeof item.message === "string"
+    ) {
       warnings.push({ code: item.code, message: item.message });
     }
   }
@@ -165,12 +228,15 @@ function readEngineWarnings(mod: WarningCapableModule): RenderWarning[] {
  * @param request - Fully normalized render payload.
  * @param onWarning - Receives engine warnings after a successful render, once
  * the engine buffers are released.
+ * @param maxMemoryBytes - Limit for the engine's memory, if any.
  * @returns Complete PDF document bytes.
- * @throws {Error} If Wasm allocation fails or the renderer returns an error.
+ * @throws {PDFMemoryLimitError} If the engine cannot get the memory it needs.
+ * @throws {Error} If the renderer returns an error.
  */
 export async function renderPdfWasm(
   request: NormalizedRenderRequest,
   onWarning?: RenderWarningCallback,
+  maxMemoryBytes?: number,
 ): Promise<Uint8Array> {
   const requestJson = JSON.stringify(request);
 
@@ -190,12 +256,23 @@ export async function renderPdfWasm(
     }
   }
 
-  const mod: WarningCapableModule = await getWasmModule();
+  let mod: WarningCapableModule = await getWasmModule();
+  if (maxMemoryBytes !== undefined && mod.HEAPU8.byteLength > maxMemoryBytes) {
+    // Memory never shrinks, so an earlier and larger document left too much of it.
+    discardWasmModule(mod);
+    mod = await getWasmModule();
+    if (mod.HEAPU8.byteLength > maxMemoryBytes) {
+      throw new PDFMemoryLimitError(maxMemoryBytes);
+    }
+  }
+  mod.maxMemoryBytes = maxMemoryBytes;
+  mod.memoryDenied = false;
   const reqBytes = textEncoder.encode(requestJson);
   const reqLen = reqBytes.byteLength;
   let reqPtr = 0;
   let pdfBytes: Uint8Array;
   let warnings: RenderWarning[] = [];
+  let usable = true;
 
   try {
     reqPtr = mod._lambda_pdf_alloc(reqLen);
@@ -211,6 +288,10 @@ export async function renderPdfWasm(
     }
 
     const status = mod._lambda_pdf_render(reqPtr, reqLen);
+    if (wasMemoryDenied(mod)) {
+      // Skia can carry on after a failed allocation and leave content out.
+      throw new PDFMemoryLimitError(maxMemoryBytes);
+    }
 
     // CRITICAL: Re-read mod.HEAPU8 AFTER _lambda_pdf_render because Wasm
     // memory growth detaches any previously cached ArrayBuffer views.
@@ -241,13 +322,17 @@ export async function renderPdfWasm(
     // If a Wasm trap/abort occurs, reset the cached instance so subsequent
     // warm invocations recover cleanly with a fresh Wasm instance. A RangeError is
     // the host's own call stack limit, which also abandons the render midway.
-    if (err instanceof WebAssembly.RuntimeError || err instanceof RangeError) {
-      cachedModulePromise = null;
-      needsFreshInstance = true;
+    const outOfMemory = wasMemoryDenied(mod);
+    if (
+      outOfMemory || err instanceof WebAssembly.RuntimeError ||
+      err instanceof RangeError
+    ) {
+      usable = false;
+      discardWasmModule(mod);
     }
-    throw err;
+    throw outOfMemory ? new PDFMemoryLimitError(maxMemoryBytes) : err;
   } finally {
-    if (cachedModulePromise !== null) {
+    if (usable) {
       if (reqPtr !== 0) {
         mod._lambda_pdf_dealloc(reqPtr, reqLen);
       }

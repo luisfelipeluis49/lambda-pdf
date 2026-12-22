@@ -2,8 +2,7 @@
  * Real Cloudflare Workers (`workerd` via Miniflare + esbuild) benchmark module.
  *
  * Bundles `workers.ts` with `esbuild` (`platform: "browser"`, ZERO `nodejs_compat`),
- * verifies the compressed upload size against Cloudflare Workers' 3 MiB Free Plan
- * cap, and measures live cold & warm PDF rendering inside official `workerd`.
+ * reports its size, and measures live cold & warm PDF rendering inside official `workerd`.
  */
 
 import { build } from "npm:esbuild@0.25";
@@ -169,6 +168,8 @@ export default {
       wasmRawMb: round2(wasmBytes.byteLength / (1024 * 1024)),
       wasmGzipMiB: round3(wasmGz / (1024 * 1024)),
       totalUploadGzipMiB: round3(totalGz / (1024 * 1024)),
+      // The website reads these three. Cloudflare has dropped its compressed size limits, so they
+      // go with the next website update (see ROADMAP.md).
       freePlanCapMiB: 3,
       paidPlanCapMiB: 10,
       fitsFreePlan: totalGz <= 3 * 1024 * 1024,

@@ -88,9 +88,9 @@ const options: PDFOptions = {
 const pdfBytes: Uint8Array = await pdf(html, options);
 ```
 
-### Option C: Cloudflare Workers (Full `< 3 MiB` or Lite `< 2.5 MiB` Gzip, Zero `nodejs_compat`)
+### Option C: Cloudflare Workers (Zero `nodejs_compat`)
 
-Use `@pdfs/lambda-pdf/workers` with a static `.wasm` import so Wrangler bundles only ~14 KB JS + the compiled Wasm module (choose `@pdfs/lambda-pdf/wasm` for full embedded Sans/Serif/Mono or `@pdfs/lambda-pdf/wasm-lite` for maximum Free-Plan headroom):
+Use `@pdfs/lambda-pdf/workers` with a static `.wasm` import so Wrangler bundles only ~14 KB JS + the compiled Wasm module (choose `@pdfs/lambda-pdf/wasm` for full embedded Sans/Serif/Mono or the smaller `@pdfs/lambda-pdf/wasm-lite` with Sans only, if you add your own fonts). Recommend the Workers Paid plan: the Free plan allows 10 ms of CPU per request and a styled invoice takes about 20 ms. Size is not the limit (64 MiB uncompressed on both plans):
 
 ```ts
 // npm package only. Installed from JSR, import "../node_modules/@pdfs/lambda-pdf/_wasm/lambda_pdf_wasm.wasm" instead.
