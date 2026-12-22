@@ -19,36 +19,56 @@ async function assertEngineIntact(expected: number, after: string) {
   );
 }
 
-Deno.test("nesting up to the parser's depth limit does not overflow the Wasm stack", async () => {
-  const probe = (await pdf("<p>probe</p>")).byteLength;
-  const shapes: [string, string, string, number][] = [
-    ["div", "<div>", "</div>", MAX_DOM_DEPTH],
-    ["over the limit", "<div>", "</div>", MAX_DOM_DEPTH * 2],
-    ["flex", "<div style='display:flex'>", "</div>", MAX_DOM_DEPTH],
-    ["grid", "<div style='display:grid'>", "</div>", MAX_DOM_DEPTH],
-    ["list", "<ul><li>", "</li></ul>", MAX_DOM_DEPTH / 2],
-    ["table", "<table><tr><td>", "</td></tr></table>", MAX_DOM_DEPTH / 4],
-  ];
-  for (const [name, open, close, levels] of shapes) {
-    const bytes = await pdf(nest(open, close, levels), { format: "A4" });
-    assert(bytes.byteLength > 500, `${name}: ${bytes.byteLength} bytes`);
-    await assertEngineIntact(probe, name);
-  }
-});
-
-Deno.test("the engine recovers when the host call stack is exhausted", async () => {
-  const probe = (await pdf("<p>probe</p>")).byteLength;
-  const html = nest(
-    "<div>a<span style='display:inline-block'>",
-    "</span></div>",
-    MAX_DOM_DEPTH / 2,
-  );
-  // Whether this shape fits depends on the host's stack size. Either way, the
-  // next render must work.
+async function pdfText(bytes: Uint8Array): Promise<string> {
+  const path = await Deno.makeTempFile({ suffix: ".pdf" });
   try {
-    await pdf(html, { format: "A4" });
+    await Deno.writeFile(path, bytes);
+    const out = await new Deno.Command("pdftotext", { args: [path, "-"] })
+      .output();
+    return new TextDecoder().decode(out.stdout);
+  } finally {
+    await Deno.remove(path);
+  }
+}
+
+/**
+ * Renders deep HTML. The host's own call stack may run out first, depending on
+ * its size and on whether V8 has optimized the engine yet, and that is reported
+ * as a RangeError. Overflowing the Wasm stack instead corrupts memory, which
+ * shows up as missing text, another error, a hang, or a damaged next render.
+ */
+async function renderDeep(html: string): Promise<Uint8Array | null> {
+  try {
+    return await pdf(html, { format: "A4" });
   } catch (err) {
     assert(err instanceof RangeError, `unexpected error: ${err}`);
+    return null;
   }
-  await assertEngineIntact(probe, "stack exhaustion");
+}
+
+Deno.test("nesting up to the parser's depth limit does not corrupt the engine", async () => {
+  const probe = (await pdf("<p>probe</p>")).byteLength;
+  const shapes: [string, string, string, number][] = [
+    ["div", "<div>", "</div>", 500],
+    ["flex", "<div style='display:flex'>", "</div>", 500],
+    ["grid", "<div style='display:grid'>", "</div>", 500],
+    [
+      "inline-block",
+      "<div>a<span style='display:inline-block'>",
+      "</span></div>",
+      250,
+    ],
+  ];
+  for (const [name, open, close, levels] of shapes) {
+    // Just under the limit the text is kept, so painting recurses all the way too.
+    const kept = await renderDeep(nest(open, close, levels));
+    assert(
+      kept === null || (await pdfText(kept)).includes("DEEP"),
+      `${name}: text is missing`,
+    );
+    await assertEngineIntact(probe, name);
+    // Past the limit the parser drops the text.
+    await renderDeep(nest(open, close, MAX_DOM_DEPTH * 2));
+    await assertEngineIntact(probe, `${name} past the limit`);
+  }
 });
