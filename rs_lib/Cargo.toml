@@ -31,6 +31,9 @@ tl = "0.7.8"
 unicode-bidi = "0.3"
 wuff = "0.2"
 
+[dev-dependencies]
+miniz_oxide = "0.8"
+
 [dependencies.skia-safe]
 version = "0.91.0"
 default-features = false

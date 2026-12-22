@@ -22,6 +22,7 @@ use crate::layout::{
     ImageCache, LaidOutBox, StructureEntry,
 };
 use crate::paginate::{compute_page_slices_with_heights, parse_page_ranges};
+use crate::missing_glyph::{draw_unshaped, RenderWarning};
 use crate::pdf_post::{
     post_process_pdf, FormPlacement, FormXObjectSpec, PostProcessOptions, StructAttrPatch,
 };
@@ -36,6 +37,18 @@ static INIT_SKIA_CACHES: OnceLock<()> = OnceLock::new();
 
 /// Renders an HTML document with Puppeteer-compatible options into a valid PDF byte buffer.
 pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
+    render_document_with_warnings(req).map(|out| out.pdf)
+}
+
+/// PDF bytes plus the non-fatal warnings collected while rendering them.
+#[derive(Debug)]
+pub struct RenderOutput {
+    pub pdf: Vec<u8>,
+    pub warnings: Vec<RenderWarning>,
+}
+
+/// Same as [`render_document`], also returning the warnings of this render.
+pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput, String> {
     INIT_SKIA_CACHES.get_or_init(|| {
         skia_safe::graphics::set_resource_cache_total_bytes_limit(4 * 1024 * 1024);
         skia_safe::graphics::set_font_cache_limit(1024 * 1024);
@@ -97,6 +110,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
 
     // 4. Initialize font registry (embedded Sans/Serif/Mono + @font-face + customFonts).
     let mut fonts = FontRegistry::new();
+    fonts.set_replace_missing(pdfa_level.is_enabled());
     for ff in &styled.font_faces {
         if let Some(b64) = &ff.data_base64 {
             fonts.register_base64_full(
@@ -236,7 +250,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
     let max_image_dpi = req.max_image_dpi.filter(|&d| d.is_finite() && d > 0.0);
 
     // Pre-record repeatable `<thead>` & `<tfoot>` bands ONCE per unique table_id into `Picture`s.
-    let mut thead_pictures: HashMap<usize, (f32, Picture)> = HashMap::new();
+    let mut thead_pictures: HashMap<usize, Picture> = HashMap::new();
     let mut tfoot_pictures: HashMap<usize, (f32, Picture)> = HashMap::new();
     if multi_page && (!thead_map.is_empty() || !tfoot_map.is_empty()) {
         for &page_idx in &selected_indices {
@@ -246,12 +260,12 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
                         let bounds = Rect::from_xywh(
                             0.0,
                             0.0,
-                            thead_box.width.max(1.0),
+                            layout_w_px.max(1.0),
                             rh.thead_height.max(1.0),
                         );
                         let mut recorder = PictureRecorder::new();
                         let rec_canvas = recorder.begin_recording(bounds, false);
-                        rec_canvas.translate((-thead_box.x, -rh.thead_top));
+                        rec_canvas.translate((0.0, -rh.thead_top));
                         let paint_ctx = PaintContext {
                             fonts: &fonts,
                             images: &req.images,
@@ -273,7 +287,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
                             true,
                         );
                         if let Some(pic) = recorder.finish_recording_as_picture(None) {
-                            thead_pictures.insert(rh.table_id, (thead_box.x, pic));
+                            thead_pictures.insert(rh.table_id, pic);
                         }
                     }
                 }
@@ -410,7 +424,29 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
     let mut document = pdf::new_document(&mut buffer, Some(&metadata));
 
     // Track true shared `/Subtype /Form` XObject specs for multi-page deduplication.
+    // Specs are placed in this order on each page, so it must match the paint order of the
+    // single-page path: `<thead>`, `position: fixed`, header, footer.
     let mut form_xobjects: Vec<FormXObjectSpec> = Vec::new();
+
+    let mut thead_form_indices: HashMap<usize, usize> = HashMap::new();
+    for (&table_id, pic) in &thead_pictures {
+        if let Some(&thead_box) = thead_map.get(&table_id) {
+            // Full content width: cell borders and shadows may extend past the `<thead>` box.
+            let w_pt = content_w_px * CSS_TO_PDF_SCALE;
+            let h_pt = (thead_box.height.max(1.0) * req.scale) * CSS_TO_PDF_SCALE;
+            let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, req.scale);
+            let idx = form_xobjects.len();
+            form_xobjects.push(FormXObjectSpec {
+                sub_pdf,
+                width_pt: w_pt,
+                height_pt: h_pt,
+                placements: Vec::new(),
+                is_artifact: want_structure,
+            });
+            thead_form_indices.insert(table_id, idx);
+        }
+    }
+
     let fixed_form_idx: Option<usize> = if let Some(ref pic) = fixed_picture {
         let w_pt = content_w_px * CSS_TO_PDF_SCALE;
         let h_pt = content_h_px * CSS_TO_PDF_SCALE;
@@ -428,28 +464,10 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         None
     };
 
-    let static_header_form_idx: Option<(usize, f32)> =
+    let static_header_form_idx: Option<usize> =
         if let Some(PreparedMarginTemplate::StaticPicture(ref pic)) = prepared_header {
             let w_pt = page_w_px * CSS_TO_PDF_SCALE;
             let h_pt = header_band_h * CSS_TO_PDF_SCALE;
-            let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, 1.0);
-            let idx = form_xobjects.len();
-            form_xobjects.push(FormXObjectSpec {
-                sub_pdf,
-                width_pt: w_pt,
-                height_pt: h_pt,
-                placements: Vec::new(),
-                is_artifact: want_structure,
-            });
-            Some((idx, h_pt))
-        } else {
-            None
-        };
-
-    let static_footer_form_idx: Option<usize> =
-        if let Some(PreparedMarginTemplate::StaticPicture(ref pic)) = prepared_footer {
-            let w_pt = page_w_px * CSS_TO_PDF_SCALE;
-            let h_pt = footer_band_h * CSS_TO_PDF_SCALE;
             let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, 1.0);
             let idx = form_xobjects.len();
             form_xobjects.push(FormXObjectSpec {
@@ -464,12 +482,11 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
             None
         };
 
-    let mut thead_form_indices: HashMap<usize, (usize, f32, f32)> = HashMap::new();
-    for (&table_id, (thead_x, pic)) in &thead_pictures {
-        if let Some(&thead_box) = thead_map.get(&table_id) {
-            let w_pt = (thead_box.width.max(1.0) * req.scale) * CSS_TO_PDF_SCALE;
-            let h_pt = (thead_box.height.max(1.0) * req.scale) * CSS_TO_PDF_SCALE;
-            let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, req.scale);
+    let static_footer_form_idx: Option<(usize, f32)> =
+        if let Some(PreparedMarginTemplate::StaticPicture(ref pic)) = prepared_footer {
+            let w_pt = page_w_px * CSS_TO_PDF_SCALE;
+            let h_pt = footer_band_h * CSS_TO_PDF_SCALE;
+            let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, 1.0);
             let idx = form_xobjects.len();
             form_xobjects.push(FormXObjectSpec {
                 sub_pdf,
@@ -478,9 +495,10 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
                 placements: Vec::new(),
                 is_artifact: want_structure,
             });
-            thead_form_indices.insert(table_id, (idx, *thead_x, h_pt));
-        }
-    }
+            Some((idx, h_pt))
+        } else {
+            None
+        };
 
     // Resolve effective `<body>` / page background if `printBackground` is enabled.
     let body_bg = layout_out.root.style.background_color;
@@ -555,14 +573,14 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
 
         // If this is a table continuation page with a repeatable `<thead>`, render it at top!
         if let Some(rh) = &slice.repeat_header {
-            if let Some(&(form_idx, thead_x, thead_h_pt)) = thead_form_indices.get(&rh.table_id) {
+            if let Some(&form_idx) = thead_form_indices.get(&rh.table_id) {
                 form_xobjects[form_idx].placements.push(FormPlacement {
                     emitted_page_idx,
-                    tx_pt: (p_ml + thead_x * req.scale) * CSS_TO_PDF_SCALE,
-                    ty_pt: page_h_pt - p_mt * CSS_TO_PDF_SCALE - thead_h_pt,
+                    left_pt: p_ml * CSS_TO_PDF_SCALE,
+                    top_pt: p_mt * CSS_TO_PDF_SCALE,
                 });
                 content_y_offset = rh.thead_height;
-            } else if let Some((thead_x, pic)) = thead_pictures.get(&rh.table_id) {
+            } else if let Some(pic) = thead_pictures.get(&rh.table_id) {
                 canvas.save();
                 canvas.clip_rect(
                     Rect::from_xywh(0.0, 0.0, p_layout_w_px, rh.thead_height),
@@ -575,8 +593,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
                     pdf::set_node_id(canvas, pdf::node_id::PAGINATION_HEADER_ARTIFACT);
                     active_page_node = Some(pdf::node_id::PAGINATION_HEADER_ARTIFACT);
                 }
-                let mat = Matrix::translate((*thead_x, 0.0));
-                canvas.draw_picture(pic, Some(&mat), None);
+                canvas.draw_picture(pic, None, None);
                 canvas.restore();
                 content_y_offset = rh.thead_height;
             } else if let Some(&thead_box) = thead_map.get(&rh.table_id) {
@@ -703,8 +720,8 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         if let Some(form_idx) = fixed_form_idx {
             form_xobjects[form_idx].placements.push(FormPlacement {
                 emitted_page_idx,
-                tx_pt: p_ml * CSS_TO_PDF_SCALE,
-                ty_pt: page_h_pt - (p_mt + p_content_h_px) * CSS_TO_PDF_SCALE,
+                left_pt: p_ml * CSS_TO_PDF_SCALE,
+                top_pt: (p_mt + p_content_h_px - content_h_px) * CSS_TO_PDF_SCALE,
             });
         } else if let Some(ref fixed_pic) = fixed_picture {
             if want_structure && active_page_node != Some(pdf::node_id::PAGINATION_HEADER_ARTIFACT)
@@ -749,11 +766,11 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
             let p_ftr_h = p_mb.max(24.0);
             let p_ftr_y = (ph_px - p_ftr_h).max(0.0);
 
-            if let Some((form_idx, h_pt)) = static_header_form_idx {
+            if let Some(form_idx) = static_header_form_idx {
                 form_xobjects[form_idx].placements.push(FormPlacement {
                     emitted_page_idx,
-                    tx_pt: 0.0,
-                    ty_pt: page_h_pt - h_pt,
+                    left_pt: 0.0,
+                    top_pt: 0.0,
                 });
             } else if let Some(ref mut hdr) = prepared_header {
                 if want_structure
@@ -778,11 +795,11 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
                 );
             }
 
-            if let Some(form_idx) = static_footer_form_idx {
+            if let Some((form_idx, h_pt)) = static_footer_form_idx {
                 form_xobjects[form_idx].placements.push(FormPlacement {
                     emitted_page_idx,
-                    tx_pt: 0.0,
-                    ty_pt: 0.0,
+                    left_pt: 0.0,
+                    top_pt: page_h_pt - h_pt,
                 });
             } else if let Some(ref mut ftr) = prepared_footer {
                 if want_structure
@@ -852,7 +869,11 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         struct_attr_patches,
     };
 
-    post_process_pdf(buffer, &post_opts)
+    let pdf = post_process_pdf(buffer, &post_opts)?;
+    Ok(RenderOutput {
+        pdf,
+        warnings: fonts.missing_glyph_warning().into_iter().collect(),
+    })
 }
 
 fn resolve_page_geometry(
@@ -983,8 +1004,12 @@ fn picture_to_sub_pdf(pic: &Picture, width_pt: f32, height_pt: f32, scale_css: f
     let mut sub_meta = pdf::Metadata::default();
     sub_meta.compression_level = pdf::CompressionLevel::Default;
     let mut sub_doc = pdf::new_document(&mut sub_buf, Some(&sub_meta));
-    let mut page = sub_doc.begin_page((width_pt.max(1.0), height_pt.max(1.0)), None);
+    // Skia rounds page sizes to whole points. Use a whole-point page and push the picture down
+    // by the slack, so it exactly fills the form's `/BBox [0 0 width_pt height_pt]`.
+    let sub_h_pt = height_pt.max(1.0).ceil();
+    let mut page = sub_doc.begin_page((width_pt.max(1.0).ceil(), sub_h_pt), None);
     let canvas = page.canvas();
+    canvas.translate((0.0, sub_h_pt - height_pt));
     canvas.scale((CSS_TO_PDF_SCALE * scale_css, CSS_TO_PDF_SCALE * scale_css));
     canvas.draw_picture(pic, None, None);
     sub_doc = page.end_page();
@@ -1039,8 +1064,8 @@ fn paint_css_page_margin_boxes(
         let italic = mbox.font_style_italic.unwrap_or(false);
         let default_fams = [String::from("sans-serif")];
         let fams = mbox.font_family.as_deref().unwrap_or(&default_fams);
-        let cached = fonts.resolve_cached(fams, font_size, weight, italic);
-        let tw = cached.measure_str_fast(&text, 0.0, 0.0);
+        let plain = fonts.plain_text(&text, fams, font_size, weight, italic);
+        let tw = plain.width;
         let x = match align {
             0 => left_x,
             1 => center_x - tw * 0.5,
@@ -1050,7 +1075,7 @@ fn paint_css_page_margin_boxes(
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
         paint.set_color(mbox.color.unwrap_or(Color::from_rgb(0x33, 0x33, 0x33)));
-        canvas.draw_str(&text, Point::new(x, baseline_y), &cached.font, &paint);
+        plain.draw(canvas, fonts, fams, Point::new(x, baseline_y), &paint);
     };
 
     draw_slot(
@@ -1404,27 +1429,7 @@ fn paint_box(
                     && marker_y <= ctx.slice_bottom + b.style.font_size)
             {
                 ctx.ensure_node_id(canvas, b.list_marker_struct_id.unwrap_or(eff_id));
-                let cached = ctx.fonts.resolve_cached(
-                    &b.style.font_family,
-                    b.style.font_size,
-                    b.style.font_weight,
-                    false,
-                );
-                let mw = cached.measure_str_fast(marker, 0.0, 0.0);
-                let mut mp = Paint::default();
-                mp.set_anti_alias(true);
-                mp.set_color(b.style.color);
-                let marker_x = if b.style.direction == crate::css::Direction::Rtl {
-                    b.x + b.width + 6.0
-                } else {
-                    b.x - mw - 6.0
-                };
-                canvas.draw_str(
-                    marker,
-                    Point::new(marker_x, marker_y),
-                    &cached.font,
-                    &mp,
-                );
+                paint_list_marker(canvas, b, marker, marker_y, ctx);
             }
         }
 
@@ -1586,6 +1591,48 @@ fn paint_box(
     }
 }
 
+/// Kept out of `paint_box` so its locals do not grow that function's recursive stack frame.
+#[inline(never)]
+fn paint_list_marker(
+    canvas: &Canvas,
+    b: &LaidOutBox,
+    marker: &str,
+    marker_y: f32,
+    ctx: &PaintContext<'_>,
+) {
+    let marker_text = |m: &str| {
+        ctx.fonts.plain_text(
+            m,
+            &b.style.font_family,
+            b.style.font_size,
+            b.style.font_weight,
+            false,
+        )
+    };
+    let mut plain = marker_text(marker);
+    // `circle` / `square` bullets are ours, not the author's text: when no font has
+    // them (lite-fonts), use the disc bullet instead of reporting a missing glyph.
+    if matches!(marker, "\u{25E6}" | "\u{25AA}") && plain.has_missing() {
+        plain = marker_text("\u{2022}");
+    }
+    let mw = plain.width;
+    let mut mp = Paint::default();
+    mp.set_anti_alias(true);
+    mp.set_color(b.style.color);
+    let marker_x = if b.style.direction == crate::css::Direction::Rtl {
+        b.x + b.width + 6.0
+    } else {
+        b.x - mw - 6.0
+    };
+    plain.draw(
+        canvas,
+        ctx.fonts,
+        &b.style.font_family,
+        Point::new(marker_x, marker_y),
+        &mp,
+    );
+}
+
 fn paint_inline_line(
     canvas: &Canvas,
     origin_x: f32,
@@ -1680,6 +1727,8 @@ fn paint_inline_run(
     };
 
     if let Some(shaped) = &run.shaped {
+        ctx.fonts
+            .record_missing(&run.style.font_family, &shaped.missing);
         if !shaped.glyphs.is_empty() {
             let mut builder = TextBlobBuilder::new();
             let mut wrote_any = false;
@@ -1741,34 +1790,17 @@ fn paint_inline_run(
                 canvas.draw_text_blob(&blob, Point::new(draw_x, draw_y), &text_paint);
             }
         }
-    } else if run.style.letter_spacing.abs() > 0.001 || run.style.word_spacing.abs() > 0.001 {
-        let text_bytes = run.text.as_bytes();
-        let char_count = run.text.chars().count();
-        let mut builder = TextBlobBuilder::new();
-        let (glyphs, xs, utf8_buf, clusters) = builder.alloc_run_text_pos_h(
-            &cached.font,
-            char_count,
-            draw_y,
-            text_bytes.len(),
-            None,
-        );
-        utf8_buf.copy_from_slice(text_bytes);
-        let mut cx = draw_x;
-        for (i, (byte_idx, ch)) in run.text.char_indices().enumerate() {
-            let (gid, adv) = cached.char_glyph_and_width(ch);
-            glyphs[i] = gid;
-            xs[i] = cx;
-            clusters[i] = byte_idx as u32;
-            cx += adv + run.style.letter_spacing;
-            if ch == ' ' {
-                cx += run.style.word_spacing;
-            }
-        }
-        if let Some(blob) = builder.make() {
-            canvas.draw_text_blob(&blob, Point::new(0.0, 0.0), &text_paint);
-        }
     } else {
-        canvas.draw_str(&run.text, Point::new(draw_x, draw_y), &cached.font, &text_paint);
+        draw_unshaped(
+            canvas,
+            ctx.fonts,
+            &run.style.font_family,
+            &cached,
+            &run.text,
+            Point::new(draw_x, draw_y),
+            (run.style.letter_spacing, run.style.word_spacing),
+            &text_paint,
+        );
     }
 
     // Text decorations (underline / line-through).
@@ -2210,7 +2242,14 @@ fn paint_form_control(
                 } else {
                     b.style.color
                 });
-                let tw = cached.measure_str_fast(text, 0.0, 0.0);
+                let plain = ctx.fonts.plain_text(
+                    text,
+                    &b.style.font_family,
+                    b.style.font_size,
+                    b.style.font_weight,
+                    b.style.font_italic,
+                );
+                let tw = plain.width;
                 let tx = if is_btn {
                     b.content_x + ((b.content_width - tw) * 0.5).max(0.0)
                 } else {
@@ -2223,7 +2262,7 @@ fn paint_form_control(
                     ClipOp::Intersect,
                     false,
                 );
-                canvas.draw_str(text, Point::new(tx, ty), &cached.font, &tp);
+                plain.draw(canvas, ctx.fonts, &b.style.font_family, Point::new(tx, ty), &tp);
                 canvas.restore();
             }
         }
@@ -2247,7 +2286,21 @@ fn paint_form_control(
                     ClipOp::Intersect,
                     false,
                 );
-                canvas.draw_str(selected_text, Point::new(b.content_x, ty), &cached.font, &tp);
+                ctx.fonts
+                    .plain_text(
+                        selected_text,
+                        &b.style.font_family,
+                        b.style.font_size,
+                        b.style.font_weight,
+                        b.style.font_italic,
+                    )
+                    .draw(
+                        canvas,
+                        ctx.fonts,
+                        &b.style.font_family,
+                        Point::new(b.content_x, ty),
+                        &tp,
+                    );
                 canvas.restore();
             }
             // Draw crisp downward chevron on the right side.
@@ -2290,7 +2343,21 @@ fn paint_form_control(
                 );
                 let mut ly = b.content_y + cached.ascent;
                 for line in text.lines() {
-                    canvas.draw_str(line, Point::new(b.content_x, ly), &cached.font, &tp);
+                    ctx.fonts
+                        .plain_text(
+                            line,
+                            &b.style.font_family,
+                            b.style.font_size,
+                            b.style.font_weight,
+                            b.style.font_italic,
+                        )
+                        .draw(
+                            canvas,
+                            ctx.fonts,
+                            &b.style.font_family,
+                            Point::new(b.content_x, ly),
+                            &tp,
+                        );
                     ly += lh;
                     if ly - cached.ascent > b.content_y + b.content_height {
                         break;

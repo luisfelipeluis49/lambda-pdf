@@ -4,8 +4,8 @@ use std::sync::Arc;
 use skia_safe::Color;
 
 use crate::css::{
-    ComputedStyle, Direction, EdgeSizes, TextAlign, TextTransform, UnicodeBidi, VerticalAlign,
-    WhiteSpace, WordBreak,
+    ComputedStyle, Direction, EdgeSizes, Length, OverflowWrap, TextAlign, TextTransform,
+    UnicodeBidi, VerticalAlign, WhiteSpace, WordBreak,
 };
 use crate::fonts::{CachedFont, FontRegistry, ResolvedFontSlot, TextFontRuns};
 use crate::shaping::{
@@ -63,7 +63,10 @@ pub struct LaidOutLine {
     pub height: f32,
     /// Baseline Y offset relative to `y`.
     pub baseline: f32,
+    /// Width of the line's content, excluding `indent`.
     pub width: f32,
+    /// Used `text-indent` in px (non-zero only on the first line, negative when hanging).
+    pub indent: f32,
     pub runs: Vec<LaidOutRun>,
 }
 
@@ -126,7 +129,10 @@ pub struct PreparedInline {
     fragments: Vec<InlineFragment>,
     text_buf: String,
     tokens: Vec<CompactToken>,
+    /// Widest unbreakable piece, including inline padding and the hyphen of a broken soft hyphen.
+    /// Lines never wrap in a `nowrap`/`pre` block, so there use `max_content_w` instead.
     pub min_content_w: f32,
+    /// Widest line when nothing wraps, including inline padding.
     pub max_content_w: f32,
     pub single_line_height: f32,
     pub has_hard_break: bool,
@@ -134,7 +140,42 @@ pub struct PreparedInline {
     pub has_complex_text: bool,
     pub has_fallback_fonts: bool,
     pub has_soft_hyphen: bool,
-    last_measure: Cell<Option<(u32, f32, f32)>>,
+    /// `text-indent` of the block container (see `set_text_indent`).
+    text_indent: Length,
+    /// Unindented width of the first line, including inline padding.
+    first_line_w: f32,
+    /// Address of the node this was collected from, set while measuring table cells.
+    pub cache_key: usize,
+    last_measure: Cell<Option<((u32, u32), f32, f32)>>,
+}
+
+impl PreparedInline {
+    /// Applies the block container's `text-indent` and counts it in the intrinsic widths.
+    /// Percentages count as 0 there, as in browsers, because the block width is not known yet.
+    /// Replaces any indent set before, so a tokenization can be reused with another one.
+    pub fn set_text_indent(&mut self, text_indent: Length, fonts: &FontRegistry) {
+        if self.text_indent == text_indent {
+            return;
+        }
+        self.text_indent = text_indent;
+        self.last_measure.set(None);
+        let widths = intrinsic_widths(
+            &self.tokens,
+            &self.fragments,
+            &self.text_buf,
+            self.has_inline_pad,
+            self.resolve_text_indent(0.0),
+            fonts,
+        );
+        self.min_content_w = widths.min;
+        self.max_content_w = widths.max;
+    }
+
+    /// Used `text-indent` in px for a block whose content box is `content_w` wide.
+    #[inline]
+    pub fn resolve_text_indent(&self, content_w: f32) -> f32 {
+        self.text_indent.resolve_px(content_w).unwrap_or(0.0)
+    }
 }
 
 /// Returns `true` if `ch` is a CJK/Kana/Hangul ideographic character allowing mid-word line breaks.
@@ -236,6 +277,19 @@ pub fn is_combining_mark(ch: char) -> bool {
     )
 }
 
+/// White space that CSS collapses (css-text-3 "document white space"). Every other Unicode space,
+/// including U+00A0, is content.
+#[inline]
+pub fn is_css_space(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\n' | '\r' | '\x0C')
+}
+
+/// Spaces that forbid a line break on both sides (UAX #14 class GL).
+#[inline]
+fn is_no_break_space(ch: char) -> bool {
+    matches!(ch, '\u{00A0}' | '\u{2007}' | '\u{202F}')
+}
+
 pub fn apply_text_transform(text: &str, transform: TextTransform) -> String {
     match transform {
         TextTransform::None => text.to_string(),
@@ -281,6 +335,7 @@ fn measure_single_slot(
             ShapeOptions {
                 variation_wght: cached.variation_wght,
                 features,
+                replace_missing: cached.replace_missing,
             },
         )
         .unwrap_or_else(|| cached.measure_str_fast(slice, style.letter_spacing, style.word_spacing))
@@ -740,6 +795,13 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
                     continue;
                 }
 
+                // UAX #14 LB12/LB12a: no break beside a no-break space, except after a hyphen.
+                if is_no_break_space(c)
+                    || (c != '-' && chars.peek().is_some_and(|&nc| is_no_break_space(nc)))
+                {
+                    continue;
+                }
+
                 if word_break == WordBreak::BreakAll {
                     break;
                 }
@@ -778,6 +840,9 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
                         } else {
                             break;
                         }
+                    }
+                    if chars.peek().is_some_and(|&nc| is_no_break_space(nc)) {
+                        continue;
                     }
                     break;
                 }
@@ -820,48 +885,257 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
         tokens.pop();
     }
 
-    let mut min_w: f32 = 0.0;
-    let mut max_w: f32 = 0.0;
-    let mut current_line_w: f32 = 0.0;
-    let mut single_line_height: f32 = 0.0;
-
-    for tok in &tokens {
-        single_line_height = single_line_height.max(tok.line_height);
-        if tok.is_newline() {
-            max_w = max_w.max(current_line_w);
-            current_line_w = 0.0;
-            continue;
-        }
-        if !tok.is_space() {
-            min_w = min_w.max(tok.width);
-        }
-        current_line_w += tok.width;
-    }
-    max_w = max_w.max(current_line_w);
+    let single_line_height = tokens.iter().fold(0.0f32, |h, t| h.max(t.line_height));
+    let widths =
+        intrinsic_widths(&tokens, &fragments, &text_buf, has_inline_pad, 0.0, fonts);
 
     PreparedInline {
         fragments,
         text_buf,
         tokens,
-        min_content_w: min_w,
-        max_content_w: max_w,
+        min_content_w: widths.min,
+        max_content_w: widths.max,
         single_line_height,
         has_hard_break,
         has_inline_pad,
         has_complex_text,
         has_fallback_fonts,
         has_soft_hyphen,
+        text_indent: Length::Px(0.0),
+        first_line_w: widths.first_line,
+        cache_key: 0,
         last_measure: Cell::new(None),
+    }
+}
+
+impl PreparedInline {
+    /// Sets the structure element all of the text belongs to.
+    pub fn set_struct_node_id(&mut self, struct_node_id: Option<i32>) {
+        for frag in &mut self.fragments {
+            frag.struct_node_id = struct_node_id;
+        }
+    }
+
+    /// Reuses this tokenization for freshly collected fragments of the same nodes, whose text and
+    /// styles are equal but whose structure and BiDi ids may differ. Hands `fragments` back when
+    /// they do not match.
+    pub fn with_fragments(
+        mut self,
+        fragments: Vec<InlineFragment>,
+    ) -> Result<Self, Vec<InlineFragment>> {
+        let same = self.fragments.len() == fragments.len()
+            && self.fragments.iter().zip(&fragments).all(|(a, b)| {
+                a.is_hard_break == b.is_hard_break
+                    && Arc::ptr_eq(&a.style, &b.style)
+                    && a.text == b.text
+            });
+        if !same {
+            return Err(fragments);
+        }
+        self.fragments = fragments;
+        Ok(self)
+    }
+}
+
+#[inline]
+fn inline_pad_x(frag: &InlineFragment) -> f32 {
+    // Padding is only painted, and only takes up room, on runs with an inline background.
+    if frag.inline_bg.is_some() {
+        frag.inline_pad.left + frag.inline_pad.right
+    } else {
+        0.0
+    }
+}
+
+/// `overflow-wrap: anywhere` (and `word-break: break-word`) let a word break between any two
+/// characters for intrinsic sizing. `overflow-wrap: break-word` does not.
+#[inline]
+fn breaks_anywhere(style: &ComputedStyle) -> bool {
+    style.overflow_wrap == OverflowWrap::Anywhere || style.word_break == WordBreak::BreakWord
+}
+
+fn max_cluster_width(text: &str, style: &ComputedStyle, fonts: &FontRegistry) -> f32 {
+    let cached = fonts.resolve_cached(
+        &style.font_family,
+        style.font_size,
+        style.font_weight,
+        style.font_italic,
+    );
+    let mut widest = 0.0f32;
+    let mut cluster = 0.0f32;
+    for ch in text.chars() {
+        let (_, gw) = cached.char_glyph_and_width(ch);
+        cluster = if is_combining_mark(ch) {
+            cluster + gw
+        } else {
+            gw + style.letter_spacing
+        };
+        widest = widest.max(cluster);
+    }
+    widest
+}
+
+/// Whether a line may break between two tokens that touch, with no collapsible space in between.
+fn can_break_between(
+    prev: CompactToken,
+    next: CompactToken,
+    fragments: &[InlineFragment],
+    text_buf: &str,
+) -> bool {
+    if prev.is_nowrap() && next.is_nowrap() {
+        return false;
+    }
+    // The tokenizer splits a wrapping fragment only where a break is allowed.
+    if prev.frag_idx == next.frag_idx || prev.has_soft_hyphen() {
+        return true;
+    }
+    let (pi, ni) = (prev.frag_idx as usize, next.frag_idx as usize);
+    // A zero-width space (or `<wbr>`) leaves no token behind, so look for it in the source text.
+    if fragments[pi].text.ends_with('\u{200B}')
+        || fragments[ni].text.starts_with('\u{200B}')
+        || fragments[pi + 1..ni].iter().any(|f| f.text.contains('\u{200B}'))
+    {
+        return true;
+    }
+    let prev_text = prev.as_str(text_buf);
+    let (Some(a), Some(b)) = (prev_text.chars().next_back(), next.as_str(text_buf).chars().next())
+    else {
+        return true;
+    };
+    if is_no_break_space(a) || (a != '-' && is_no_break_space(b)) {
+        return false;
+    }
+    let is_space = |c: char| matches!(c, ' ' | '\u{3000}');
+    if is_space(a) || is_space(b) {
+        return true;
+    }
+    if is_combining_mark(b) || is_kinsoku_no_start(b) || is_kinsoku_no_end(a) {
+        return false;
+    }
+    let breaks = |wb: WordBreak| {
+        fragments[pi].style.word_break == wb || fragments[ni].style.word_break == wb
+    };
+    if breaks(WordBreak::BreakAll) || (matches!(a, '-' | '/') && prev_text.len() > 1) {
+        return true;
+    }
+    !breaks(WordBreak::KeepAll) && (is_cjk_breakable(a) || is_cjk_breakable(b))
+}
+
+struct IntrinsicWidths {
+    min: f32,
+    max: f32,
+    /// First line when nothing wraps, without `text-indent`.
+    first_line: f32,
+}
+
+/// Computes the intrinsic widths of a tokenized inline formatting context whose first line is
+/// indented by `indent` px.
+fn intrinsic_widths(
+    tokens: &[CompactToken],
+    fragments: &[InlineFragment],
+    text_buf: &str,
+    has_inline_pad: bool,
+    indent: f32,
+    fonts: &FontRegistry,
+) -> IntrinsicWidths {
+    let mut min_w = 0.0f32;
+    let mut max_w = 0.0f32;
+    let mut line_w = indent;
+    let mut first_line_w: Option<f32> = None;
+    // `text-indent` still to be added to the first unbreakable piece of the first line.
+    let mut piece_indent = indent;
+    // Current unbreakable piece, and the `nowrap` spaces that follow it.
+    let mut piece_w = 0.0f32;
+    let mut glued_space_w = 0.0f32;
+    let mut has_glued_space = false;
+    // Last word of the piece; `None` once a break is allowed.
+    let mut prev: Option<CompactToken> = None;
+    // Fragment of the painted run being extended, only tracked for inline padding.
+    let mut run_frag: Option<u32> = None;
+
+    for (i, &tok) in tokens.iter().enumerate() {
+        if tok.is_newline() {
+            max_w = max_w.max(line_w);
+            first_line_w.get_or_insert(line_w - indent);
+            min_w = min_w.max(std::mem::take(&mut piece_indent));
+            line_w = 0.0;
+            prev = None;
+            run_frag = None;
+            continue;
+        }
+
+        let frag = &fragments[tok.frag_idx as usize];
+        let mut pad = 0.0;
+        let mut new_run = false;
+        if has_inline_pad {
+            new_run = !run_frag.is_some_and(|rf| {
+                rf == tok.frag_idx || frags_mergeable(&fragments[rf as usize], frag)
+            });
+            run_frag = Some(tok.frag_idx);
+            if !tok.is_space() {
+                pad = inline_pad_x(frag);
+            }
+        }
+        line_w += tok.width + if new_run { pad } else { 0.0 };
+
+        if tok.is_space() {
+            if matches!(frag.style.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre) {
+                glued_space_w += tok.width;
+                has_glued_space = true;
+            } else {
+                prev = None;
+            }
+            continue;
+        }
+
+        if !tok.is_nowrap() && breaks_anywhere(&frag.style) {
+            let cluster_w = max_cluster_width(tok.as_str(text_buf), &frag.style, fonts);
+            min_w = min_w.max(cluster_w + pad + std::mem::take(&mut piece_indent));
+            prev = None;
+            continue;
+        }
+
+        let mut tok_w = tok.width;
+        if tok.has_soft_hyphen()
+            && tokens.get(i + 1).is_some_and(|n| !n.is_space() && !n.is_newline())
+        {
+            tok_w += hyphen_width_for_frag(frag, fonts);
+        }
+        let glued = prev.is_some_and(|p| {
+            if has_glued_space {
+                p.is_nowrap() && tok.is_nowrap()
+            } else {
+                !can_break_between(p, tok, fragments, text_buf)
+            }
+        });
+        if glued {
+            piece_w += glued_space_w + tok_w + if new_run { pad } else { 0.0 };
+        } else {
+            piece_w = tok_w + pad + std::mem::take(&mut piece_indent);
+        }
+        min_w = min_w.max(piece_w);
+        glued_space_w = 0.0;
+        has_glued_space = false;
+        prev = Some(tok);
+    }
+    max_w = max_w.max(line_w);
+    IntrinsicWidths {
+        // Nothing needs to break at the width of the longest line.
+        min: min_w.min(max_w),
+        max: max_w,
+        first_line: first_line_w.unwrap_or(line_w - indent),
     }
 }
 
 /// Single-pass O(L) measurement of a broken overly-long word token (zero heap allocations).
 /// Never splits combining marks away from their base character.
+/// `line_start` is the `text-indent` already used on the line that receives the first piece.
 #[allow(clippy::too_many_arguments)]
 fn measure_broken_token(
     text: &str,
     style: &ComputedStyle,
     max_width: f32,
+    mut line_start: f32,
     fonts: &FontRegistry,
     line_h: f32,
     pad_x: f32,
@@ -875,7 +1149,8 @@ fn measure_broken_token(
         style.font_italic,
     );
     if max_width <= 0.0 || text.chars().nth(1).is_none() {
-        return cached.measure_str_fast(text, style.letter_spacing, style.word_spacing);
+        return line_start
+            + cached.measure_str_fast(text, style.letter_spacing, style.word_spacing);
     }
 
     let ls = if style.letter_spacing.abs() > 0.001 {
@@ -905,9 +1180,10 @@ fn measure_broken_token(
                 break;
             }
         }
-        if has_cluster && (cur_w + cluster_w).max(0.0) > max_width {
-            *max_line_w = (*max_line_w).max(cur_w.max(0.0) + pad_x);
+        if has_cluster && (line_start + cur_w + cluster_w).max(0.0) > max_width {
+            *max_line_w = (*max_line_w).max(line_start + cur_w.max(0.0) + pad_x);
             *total_height += line_h;
+            line_start = 0.0;
             cur_w = cluster_w;
         } else {
             cur_w += cluster_w;
@@ -915,20 +1191,25 @@ fn measure_broken_token(
         }
     }
 
-    cur_w.max(0.0)
+    line_start + cur_w.max(0.0)
 }
 
 /// Single-pass O(L) splitting of an overly-long word token across grapheme boundaries.
 /// Never splits combining marks away from their base character.
+/// `line_start` is the `text-indent` already used on the line that receives the first piece.
 fn break_long_compact_token(
     tok: CompactToken,
     text_buf: &str,
     style: &ComputedStyle,
     max_width: f32,
+    mut line_start: f32,
     fonts: &FontRegistry,
 ) -> Vec<CompactToken> {
     let text = tok.as_str(text_buf);
-    if tok.is_nowrap() || tok.width <= max_width || max_width <= 0.0 || text.chars().nth(1).is_none()
+    if tok.is_nowrap()
+        || line_start + tok.width <= max_width
+        || max_width <= 0.0
+        || text.chars().nth(1).is_none()
     {
         return vec![tok];
     }
@@ -968,7 +1249,7 @@ fn break_long_compact_token(
                 break;
             }
         }
-        if has_cluster && (cur_w + cluster_w).max(0.0) > max_width {
+        if has_cluster && (line_start + cur_w + cluster_w).max(0.0) > max_width {
             let mut piece = tok;
             piece.text_start = tok.text_start + piece_start as u32;
             piece.text_len = (byte_idx - piece_start) as u32;
@@ -976,6 +1257,7 @@ fn break_long_compact_token(
             piece.flags &= !TOK_SOFT_HYPHEN;
             result.push(piece);
             piece_start = byte_idx;
+            line_start = 0.0;
             cur_w = cluster_w;
         } else {
             cur_w += cluster_w;
@@ -994,11 +1276,24 @@ fn break_long_compact_token(
     result
 }
 
+/// Whether `tok`, placed first on a line that already starts at `line_start`, must be split.
+/// A word that only overflows because of `text-indent` is split only when `overflow-wrap` allows it.
+#[inline]
+fn must_break_token(tok: CompactToken, style: &ComputedStyle, max_w: f32, line_start: f32) -> bool {
+    !tok.is_nowrap()
+        && line_start + tok.width > max_w + 0.01
+        && (tok.width > max_w + 0.01
+            || style.overflow_wrap != OverflowWrap::Normal
+            || style.word_break == WordBreak::BreakWord)
+}
+
 /// Fast float-only measurement of a `PreparedInline` for Taffy's measure callback.
+/// `text_indent` is the used first-line indent in px (see `PreparedInline::resolve_text_indent`).
 /// Uses an O(1) unwrapped fast path + 1-slot width cache + zero-allocation wrapping loop.
 pub fn measure_prepared_inline(
     prepared: &PreparedInline,
     max_width: Option<f32>,
+    text_indent: f32,
     allow_wrap: bool,
     fonts: &FontRegistry,
 ) -> (f32, f32) {
@@ -1013,15 +1308,20 @@ pub fn measure_prepared_inline(
     };
 
     // O(1) unwrapped single-line fast path.
+    let single_line_w = if text_indent == 0.0 {
+        prepared.max_content_w
+    } else {
+        (prepared.first_line_w + text_indent).max(0.0)
+    };
     if !prepared.has_hard_break
         && !prepared.has_inline_pad
-        && limit.map_or(true, |mw| prepared.max_content_w <= mw + 0.01)
+        && limit.map_or(true, |mw| single_line_w <= mw + 0.01)
     {
-        return (prepared.max_content_w, prepared.single_line_height);
+        return (single_line_w, prepared.single_line_height);
     }
 
     // 1-slot cache (u32::MAX is NaN so never collides with finite f32::to_bits).
-    let cache_key = limit.map_or(u32::MAX, f32::to_bits);
+    let cache_key = (limit.map_or(u32::MAX, f32::to_bits), text_indent.to_bits());
     if let Some((k, w, h)) = prepared.last_measure.get() {
         if k == cache_key {
             return (w, h);
@@ -1033,7 +1333,7 @@ pub fn measure_prepared_inline(
 
     let mut total_h: f32 = 0.0;
     let mut max_line_w: f32 = 0.0;
-    let mut cur_w: f32 = 0.0;
+    let mut cur_w: f32 = text_indent;
     let mut cur_trimmed_w: f32 = 0.0;
     let mut cur_pad_x: f32 = 0.0;
     let mut cur_line_h: f32 = 0.0;
@@ -1048,6 +1348,7 @@ pub fn measure_prepared_inline(
                 max_line_w = max_line_w.max(cur_trimmed_w + cur_pad_x);
                 total_h += cur_line_h;
             } else {
+                max_line_w = max_line_w.max(cur_w); // `text-indent` of an empty first line.
                 total_h += tok.line_height;
             }
             cur_w = 0.0;
@@ -1101,9 +1402,10 @@ pub fn measure_prepared_inline(
                         .map_or(0.0, |fi| hyphen_width_for_frag(&frags[fi as usize], fonts));
                     max_line_w = max_line_w.max(cur_trimmed_w + shy_extra + cur_pad_x);
                     total_h += cur_line_h;
+                    cur_w = 0.0;
                 }
-                if !tok.is_nowrap() && tok.width > max_w + 0.01 {
-                    let frag = &frags[tok.frag_idx as usize];
+                let frag = &frags[tok.frag_idx as usize];
+                if must_break_token(tok, &frag.style, max_w, cur_w) {
                     let pad_x = if has_pad && frag.inline_bg.is_some() {
                         frag.inline_pad.left + frag.inline_pad.right
                     } else {
@@ -1113,6 +1415,7 @@ pub fn measure_prepared_inline(
                         tok.as_str(&prepared.text_buf),
                         &frag.style,
                         max_w,
+                        cur_w,
                         fonts,
                         tok.line_height,
                         pad_x,
@@ -1129,7 +1432,6 @@ pub fn measure_prepared_inline(
                     prev_run_frag = Some(tok.frag_idx);
                     continue;
                 }
-                cur_w = 0.0;
                 cur_pad_x = 0.0;
                 cur_line_h = 0.0;
                 pending_space_lh = 0.0;
@@ -1196,13 +1498,16 @@ pub fn layout_prepared_inline(
         None
     };
 
+    let container_w = max_width.filter(|w| w.is_finite() && *w > 0.0);
+    let text_indent = prepared.resolve_text_indent(container_w.unwrap_or(0.0));
+
     let frags = &prepared.fragments;
     let text_buf = &prepared.text_buf;
 
     // `(tokens, is_last_or_hard, ends_with_visible_soft_hyphen)`
     let mut raw_lines: Vec<(Vec<CompactToken>, bool, bool)> = Vec::new();
     let mut current: Vec<CompactToken> = Vec::new();
-    let mut current_w: f32 = 0.0;
+    let mut current_w: f32 = text_indent;
 
     for (tok_i, &tok) in prepared.tokens.iter().enumerate() {
         if tok.is_newline() {
@@ -1247,10 +1552,16 @@ pub fn layout_prepared_inline(
                         raw_lines.push((std::mem::take(&mut current), false, show_shy));
                         current_w = 0.0;
                     }
-                    if !tok.is_nowrap() && tok.width > max_w + 0.01 {
-                        let frag = &frags[tok.frag_idx as usize];
-                        let pieces =
-                            break_long_compact_token(tok, text_buf, &frag.style, max_w, fonts);
+                    let frag = &frags[tok.frag_idx as usize];
+                    if must_break_token(tok, &frag.style, max_w, current_w) {
+                        let pieces = break_long_compact_token(
+                            tok,
+                            text_buf,
+                            &frag.style,
+                            max_w,
+                            current_w,
+                            fonts,
+                        );
                         let pieces_len = pieces.len();
                         for (idx, piece) in pieces.into_iter().enumerate() {
                             current_w += piece.width;
@@ -1278,7 +1589,6 @@ pub fn layout_prepared_inline(
     }
 
     // Position runs inside each line and merge adjacent identical-style runs (including spaces!).
-    let container_w = max_width.filter(|w| w.is_finite() && *w > 0.0);
     let resolved_align = text_align.resolve(block_direction);
     let block_is_complex =
         block_direction == Direction::Rtl || block_unicode_bidi != UnicodeBidi::Normal;
@@ -1287,7 +1597,9 @@ pub fn layout_prepared_inline(
     let mut y: f32 = 0.0;
     let mut max_line_w: f32 = 0.0;
 
-    for (line_tokens, is_last_or_hard, show_shy) in raw_lines {
+    for (line_i, (line_tokens, is_last_or_hard, show_shy)) in raw_lines.into_iter().enumerate() {
+        // `text-indent` narrows only the first line, not the one after a forced break.
+        let indent = if line_i == 0 { text_indent } else { 0.0 };
         let mut line_h: f32 = 0.0;
         let mut max_asc: f32 = 0.0;
         let mut max_desc: f32 = 0.0;
@@ -1316,7 +1628,7 @@ pub fn layout_prepared_inline(
         let leading = (line_h - text_box_h).max(0.0);
         let baseline = leading * 0.5 + max_asc;
 
-        let avail = container_w.unwrap_or(total_w);
+        let avail = container_w.map_or(total_w, |w| w - indent);
         let compute_start_x = |w_sum: f32| -> (f32, f32) {
             match resolved_align {
                 TextAlign::Left | TextAlign::Start => (0.0, 0.0),
@@ -1433,12 +1745,20 @@ pub fn layout_prepared_inline(
             (x - start_x).max(total_w)
         };
 
-        max_line_w = max_line_w.max(effective_w);
+        // The runs were aligned inside `avail`. In RTL the indent is on the right, so only LTR moves.
+        if indent != 0.0 && block_direction == Direction::Ltr {
+            for r in &mut runs {
+                r.x += indent;
+            }
+        }
+
+        max_line_w = max_line_w.max(effective_w + indent);
         lines.push(LaidOutLine {
             y,
             height: line_h,
             baseline,
             width: effective_w,
+            indent,
             runs,
         });
         y += line_h;
@@ -1606,6 +1926,7 @@ fn shape_and_reorder_line_runs(
                 ShapeOptions {
                     variation_wght: cached.variation_wght,
                     features: &features,
+                    replace_missing: fonts.replace_missing(),
                 },
             ) {
                 let pad_x = if run.inline_bg.is_some() {
@@ -1781,7 +2102,7 @@ fn shape_and_reorder_line_runs(
     let mut total_w = 0.0f32;
     for ((run, lvl), face_info) in leveled.iter_mut().zip(run_face_indices.into_iter()) {
         let is_rtl = (*lvl & 1) == 1;
-        let pad_x = if run.inline_bg.is_some() && !run.text.trim().is_empty() {
+        let pad_x = if run.inline_bg.is_some() && !run.text.chars().all(is_css_space) {
             run.inline_pad.left + run.inline_pad.right
         } else {
             0.0
@@ -1802,6 +2123,7 @@ fn shape_and_reorder_line_runs(
                     run.style.letter_spacing,
                     run.style.word_spacing,
                     &features,
+                    fonts.replace_missing(),
                 ) {
                     let extra = if justify_extra_space > 0.0 && run.text == " " {
                         justify_extra_space
@@ -1864,19 +2186,21 @@ pub fn apply_ellipsis_to_layout(layout: &mut InlineLayout, max_width: f32, fonts
     }
     let mut new_max_w = 0.0f32;
     for line in &mut layout.lines {
-        if line.width <= max_width + 0.5 || line.runs.is_empty() {
-            new_max_w = new_max_w.max(line.width);
+        if line.width + line.indent <= max_width + 0.5 || line.runs.is_empty() {
+            new_max_w = new_max_w.max(line.width + line.indent);
             continue;
         }
         let ref_cached = resolve_run_cached(&line.runs[0], fonts);
         let ell_w = ref_cached.measure_str_fast("\u{2026}", 0.0, 0.0);
-        let budget = (max_width - ell_w).max(0.0);
+        let budget = (max_width - line.indent - ell_w).max(0.0);
+        // An overflowing line starts at its left edge (0, or the indent in LTR).
+        let start_x = line.runs[0].x;
 
         let mut kept: Vec<LaidOutRun> = Vec::new();
         let mut acc_x = 0.0f32;
         for mut run in std::mem::take(&mut line.runs) {
             if acc_x + run.width <= budget + 0.01 {
-                run.x = acc_x;
+                run.x = start_x + acc_x;
                 acc_x += run.width;
                 kept.push(run);
             } else {
@@ -1900,12 +2224,16 @@ pub fn apply_ellipsis_to_layout(layout: &mut InlineLayout, max_width: f32, fonts
                     cur += step;
                     cut = byte_idx + ch.len_utf8();
                 }
-                let trimmed = run.text[..cut].trim_end();
+                let trimmed = run.text[..cut].trim_end_matches(is_css_space);
                 let mut truncated = trimmed.to_string();
-                truncated.push('\u{2026}');
+                if cached.has_glyph('\u{2026}') {
+                    truncated.push('\u{2026}');
+                } else {
+                    truncated.push_str("...");
+                }
                 let w = cached.measure_str_fast(&truncated, ls, ws) + pad_x;
                 run.text = truncated;
-                run.x = acc_x;
+                run.x = start_x + acc_x;
                 run.width = w;
                 run.shaped = None;
                 acc_x += w;
@@ -1915,7 +2243,7 @@ pub fn apply_ellipsis_to_layout(layout: &mut InlineLayout, max_width: f32, fonts
         }
         line.runs = kept;
         line.width = acc_x;
-        new_max_w = new_max_w.max(acc_x);
+        new_max_w = new_max_w.max(acc_x + line.indent);
     }
     layout.width = new_max_w;
 }
@@ -2090,5 +2418,280 @@ mod tests {
         // With FSI..PDI isolation, `: 3 points` stays LTR AFTER `שלום`, not dragged before it!
         assert_eq!(texts, vec!["User ", "שלום", ": 3 points"]);
         assert!(runs[0].x < runs[1].x && runs[1].x < runs[2].x);
+    }
+
+    fn indented(html_text: &str, style: &ComputedStyle, indent: Length) -> PreparedInline {
+        let fonts = FontRegistry::new();
+        let mut frags = Vec::new();
+        for (i, part) in html_text.split("<br>").enumerate() {
+            if i > 0 {
+                let mut br = make_frag("", style.clone());
+                br.is_hard_break = true;
+                frags.push(br);
+            }
+            frags.push(make_frag(part, style.clone()));
+        }
+        let mut prepared = prepare_inline(frags, &fonts);
+        prepared.set_text_indent(indent, &fonts);
+        prepared
+    }
+
+    fn lay(p: &PreparedInline, w: f32, align: TextAlign, dir: Direction) -> InlineLayout {
+        let fonts = FontRegistry::new();
+        layout_prepared_inline(
+            p,
+            Some(w),
+            align,
+            dir,
+            UnicodeBidi::Normal,
+            WhiteSpace::Normal,
+            &fonts,
+        )
+    }
+
+    fn line_left(line: &LaidOutLine) -> f32 {
+        line.runs.iter().map(|r| r.x).fold(f32::INFINITY, f32::min)
+    }
+
+    fn line_right(line: &LaidOutLine) -> f32 {
+        line.runs
+            .iter()
+            .map(|r| r.x + r.width)
+            .fold(f32::NEG_INFINITY, f32::max)
+    }
+
+    #[test]
+    fn text_indent_moves_only_the_first_line_for_every_alignment() {
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.05, "{a} != {b}");
+        let mut st = ComputedStyle::default();
+        st.font_size = 16.0;
+        let text = "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi";
+
+        for (indent, px) in [
+            (Length::Px(60.0), 60.0),
+            (Length::Px(-24.0), -24.0),
+            (Length::Percent(10.0), 30.0),
+            (Length::Calc { px: 5.0, pct: 10.0 }, 35.0),
+        ] {
+            let p = indented(text, &st, indent);
+            let l = lay(&p, 300.0, TextAlign::Left, Direction::Ltr);
+            assert!(l.lines.len() >= 2);
+            near(line_left(&l.lines[0]), px);
+            near(line_left(&l.lines[1]), 0.0);
+            assert!(line_right(&l.lines[0]) <= 300.05);
+
+            // Justified: both edges of the first line stay on the box, minus the indent.
+            let l = lay(&p, 300.0, TextAlign::Justify, Direction::Ltr);
+            near(line_left(&l.lines[0]), px);
+            near(line_right(&l.lines[0]), 300.0);
+            near(line_left(&l.lines[1]), 0.0);
+        }
+
+        // A forced break does not start a new indented line.
+        let p = indented("ab<br>ab", &st, Length::Px(60.0));
+        let l = lay(&p, 300.0, TextAlign::Left, Direction::Ltr);
+        near(line_left(&l.lines[0]), 60.0);
+        near(line_left(&l.lines[1]), 0.0);
+        let l = lay(&p, 300.0, TextAlign::Center, Direction::Ltr);
+        near(line_left(&l.lines[0]) - line_left(&l.lines[1]), 30.0);
+        let l = lay(&p, 300.0, TextAlign::Right, Direction::Ltr);
+        near(line_right(&l.lines[0]), 300.0);
+        near(line_right(&l.lines[1]), 300.0);
+        let p = indented("<br>ab", &st, Length::Px(60.0));
+        let l = lay(&p, 300.0, TextAlign::Left, Direction::Ltr);
+        near(line_left(&l.lines[1]), 0.0);
+
+        // Lines re-positioned by HarfBuzz shaping (OpenType features) or font fallback.
+        let mut ot = st.clone();
+        ot.font_kerning = crate::css::FontKerning::None;
+        for p in [
+            indented(text, &ot, Length::Px(60.0)),
+            indented("Alpha \u{5e9}\u{5dc} beta gamma delta epsilon zeta eta theta iota", &st, Length::Px(60.0)),
+        ] {
+            assert!(p.has_complex_text || p.has_fallback_fonts);
+            let l = lay(&p, 200.0, TextAlign::Left, Direction::Ltr);
+            near(line_left(&l.lines[0]), 60.0);
+            near(line_left(&l.lines[1]), 0.0);
+        }
+    }
+
+    #[test]
+    fn text_indent_is_on_the_right_in_rtl() {
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.05, "{a} != {b}");
+        let mut st = ComputedStyle::default();
+        st.direction = Direction::Rtl;
+        let shalom = "\u{5e9}\u{5dc}\u{5d5}\u{5dd}";
+        let p = indented(&format!("{shalom}<br>{shalom}"), &st, Length::Px(60.0));
+        let l = lay(&p, 300.0, TextAlign::Start, Direction::Rtl);
+        near(line_right(&l.lines[0]), 240.0);
+        near(line_right(&l.lines[1]), 300.0);
+        let l = lay(&p, 300.0, TextAlign::Left, Direction::Rtl);
+        near(line_left(&l.lines[0]), 0.0);
+        let l = lay(&p, 300.0, TextAlign::Center, Direction::Rtl);
+        near(line_left(&l.lines[1]) - line_left(&l.lines[0]), 30.0);
+
+        let p = indented(&format!("{shalom} ").repeat(20), &st, Length::Px(-20.0));
+        let l = lay(&p, 300.0, TextAlign::Start, Direction::Rtl);
+        near(line_right(&l.lines[0]), 320.0);
+        near(line_right(&l.lines[1]), 300.0);
+    }
+
+    #[test]
+    fn text_indent_counts_in_intrinsic_widths() {
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} != {b}");
+        let fonts = FontRegistry::new();
+        let st = ComputedStyle::default();
+        let w = |t: &str| measure_text_width(t, &st, &fonts).0;
+
+        let p = indented("ab cdefgh", &st, Length::Px(60.0));
+        near(p.min_content_w, 60.0 + w("ab"));
+        near(p.max_content_w, 60.0 + w("ab cdefgh"));
+        let p = indented("abcdefgh cd", &st, Length::Px(-20.0));
+        near(p.min_content_w, w("abcdefgh") - 20.0);
+        near(p.max_content_w, w("abcdefgh cd") - 20.0);
+        // The widest line or word is not the first one.
+        let p = indented("ab<br>abcdefgh", &st, Length::Px(-20.0));
+        near(p.min_content_w, w("abcdefgh"));
+        near(p.max_content_w, w("abcdefgh"));
+        // Percentages count as 0; the px part of calc() does not.
+        let p = indented("ab cd", &st, Length::Percent(10.0));
+        near(p.max_content_w, w("ab cd"));
+        let p = indented("ab cd", &st, Length::Calc { px: 30.0, pct: 10.0 });
+        near(p.max_content_w, 30.0 + w("ab cd"));
+    }
+
+    /// Taffy sizes the box with `measure_prepared_inline`, so it has to wrap like the real layout.
+    #[test]
+    fn text_indent_measure_agrees_with_layout() {
+        let fonts = FontRegistry::new();
+        let mut st = ComputedStyle::default();
+        st.font_size = 16.0;
+        let mut break_word = st.clone();
+        break_word.overflow_wrap = OverflowWrap::BreakWord;
+        let mut rtl = st.clone();
+        rtl.direction = Direction::Rtl;
+        for style in [&st, &break_word, &rtl] {
+            for text in [
+                "Alpha beta gamma delta epsilon zeta eta theta",
+                "wonderful day",
+                "Donaudampfschifffahrtsgesellschaft und mehr",
+                "super\u{ad}cali\u{ad}fragilistic word",
+                "ab<br>gamma delta epsilon",
+                "<br>gamma delta",
+                "x",
+            ] {
+                for indent in [
+                    Length::Px(0.0),
+                    Length::Px(60.0),
+                    Length::Px(-30.0),
+                    Length::Px(-500.0),
+                    Length::Px(160.0),
+                    Length::Percent(25.0),
+                    Length::Percent(-10.0),
+                    Length::Calc { px: -8.0, pct: 50.0 },
+                ] {
+                    let p = indented(text, style, indent);
+                    for w in (20..420).step_by(17).map(|w| w as f32) {
+                        let l = layout_prepared_inline(
+                            &p,
+                            Some(w),
+                            TextAlign::Start,
+                            style.direction,
+                            UnicodeBidi::Normal,
+                            WhiteSpace::Normal,
+                            &fonts,
+                        );
+                        let px = p.resolve_text_indent(w);
+                        let (mw, mh) = measure_prepared_inline(&p, Some(w), px, true, &fonts);
+                        let ctx = format!("{text:?} {indent:?} w={w}");
+                        assert!((l.height - mh).abs() < 0.01, "{ctx}: {} vs {mh}", l.height);
+                        assert!((l.width.max(0.0) - mw).abs() < 0.05, "{ctx}: {} vs {mw}", l.width);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn text_indent_splits_a_word_on_the_first_line_only_when_allowed() {
+        let mut st = ComputedStyle::default();
+        st.font_size = 16.0;
+        let first = |l: &InlineLayout| -> String {
+            l.lines[0].runs.iter().map(|r| r.text.as_str()).collect()
+        };
+        // Fits a normal line but not the indented one: overflows, as in browsers.
+        let p = indented("wonderful day", &st, Length::Px(60.0));
+        let l = lay(&p, 100.0, TextAlign::Left, Direction::Ltr);
+        assert_eq!(first(&l), "wonderful");
+        st.overflow_wrap = OverflowWrap::BreakWord;
+        let p = indented("wonderful day", &st, Length::Px(60.0));
+        let l = lay(&p, 100.0, TextAlign::Left, Direction::Ltr);
+        assert!(first(&l).len() < "wonderful".len());
+        // No room at all on the first line: one character, then full-width lines.
+        let p = indented("wonderful day", &st, Length::Px(160.0));
+        let l = lay(&p, 100.0, TextAlign::Left, Direction::Ltr);
+        assert_eq!(first(&l), "w");
+        assert_eq!(line_left(&l.lines[1]), 0.0);
+    }
+
+    #[test]
+    fn text_indent_is_kept_by_text_overflow_ellipsis() {
+        let fonts = FontRegistry::new();
+        let mut st = ComputedStyle::default();
+        st.white_space = WhiteSpace::NoWrap;
+        let p = indented("Alpha beta gamma delta epsilon", &st, Length::Px(60.0));
+        let mut l = layout_prepared_inline(
+            &p,
+            Some(150.0),
+            TextAlign::Left,
+            Direction::Ltr,
+            UnicodeBidi::Normal,
+            WhiteSpace::NoWrap,
+            &fonts,
+        );
+        apply_ellipsis_to_layout(&mut l, 150.0, &fonts);
+        assert!((line_left(&l.lines[0]) - 60.0).abs() < 0.01);
+        assert!(line_right(&l.lines[0]) <= 150.01);
+        assert!(l.lines[0].runs.last().unwrap().text.ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn intrinsic_widths_follow_break_opportunities() {
+        let fonts = FontRegistry::new();
+        let normal = ComputedStyle::default();
+        let mut nowrap = normal.clone();
+        nowrap.white_space = WhiteSpace::NoWrap;
+        let mut anywhere = normal.clone();
+        anywhere.overflow_wrap = OverflowWrap::Anywhere;
+        let min = |frags: &[(&str, &ComputedStyle)]| {
+            let frags = frags.iter().map(|(t, s)| make_frag(t, (*s).clone())).collect();
+            prepare_inline(frags, &fonts).min_content_w
+        };
+        let width = |text: &str| measure_text_width(text, &normal, &fonts).0;
+        let assert_min = |frags: &[(&str, &ComputedStyle)], text: &str| {
+            let (got, want) = (min(frags), width(text));
+            assert!((got - want).abs() < 0.05, "{frags:?}: {got} != {want} ({text})", frags = frags.iter().map(|f| f.0).collect::<Vec<_>>());
+        };
+
+        assert_min(&[("a longest word", &normal)], "longest");
+        assert_min(&[("all on one line", &nowrap)], "all on one line");
+        // `nowrap` text stays in one piece across nested elements, and no further.
+        assert_min(&[("x ", &normal), ("R$ ", &nowrap), ("12.516,65", &nowrap), (" yy", &normal)], "R$ 12.516,65");
+        // Without a space or another opportunity, an element boundary is not a break.
+        assert_min(&[("Total", &normal), (": 12", &normal)], "Total:");
+        assert_min(&[("12,00", &nowrap), (".", &normal)], "12,00.");
+        assert_min(&[("co-", &normal), ("operate", &normal)], "operate");
+        assert_min(&[("long", &normal), ("\u{200B}", &normal), ("word", &normal)], "word");
+        assert_min(&[("mmmm", &anywhere)], "m");
+        // A broken soft hyphen paints a hyphen.
+        assert_min(&[("hyphen\u{00AD}at", &normal)], "hyphen-");
+
+        let mut badge = make_frag("two words", nowrap.clone());
+        badge.inline_bg = Some(Color::RED);
+        badge.inline_pad.left = 6.0;
+        badge.inline_pad.right = 5.0;
+        let prepared = prepare_inline(vec![badge], &fonts);
+        assert!((prepared.min_content_w - width("two words") - 11.0).abs() < 0.05);
+        assert!((prepared.max_content_w - prepared.min_content_w).abs() < 0.05);
     }
 }

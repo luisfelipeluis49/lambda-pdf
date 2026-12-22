@@ -11,7 +11,11 @@
  */
 
 import type { LambdaPdfWasmModule } from "../_wasm/lambda_pdf_wasm.d.ts";
-import type { NormalizedRenderRequest } from "./types.ts";
+import type {
+  NormalizedRenderRequest,
+  RenderWarning,
+  RenderWarningCallback,
+} from "./types.ts";
 
 /**
  * Factory function that returns an instantiated {@link LambdaPdfWasmModule}.
@@ -25,10 +29,21 @@ export type WasmModuleLoader = (
  * N-API or FFI addon compiled from `native/`).
  *
  * Receives the JSON-serialized render request and returns complete PDF bytes.
+ * Only the bytes cross this hook, so engine warnings such as `"missing_glyph"`
+ * are not reported for renders made by a native renderer.
  */
 export type NativePdfRenderer = (
   requestJson: string,
 ) => Uint8Array | Promise<Uint8Array>;
+
+/**
+ * Engine module whose warning exports may be absent: callers can supply their
+ * own (older) `.wasm` build.
+ */
+type WarningCapableModule = LambdaPdfWasmModule & {
+  _lambda_pdf_warnings_ptr?(): number;
+  _lambda_pdf_warnings_len?(): number;
+};
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: false });
@@ -111,17 +126,51 @@ function getWasmModule(): Promise<LambdaPdfWasmModule> {
 }
 
 /**
+ * Copies the warnings of the last render out of Wasm memory. Diagnostics never
+ * fail a render, so an engine without them or malformed data yields none.
+ */
+function readEngineWarnings(mod: WarningCapableModule): RenderWarning[] {
+  if (
+    typeof mod._lambda_pdf_warnings_ptr !== "function" ||
+    typeof mod._lambda_pdf_warnings_len !== "function"
+  ) {
+    return [];
+  }
+  const ptr = mod._lambda_pdf_warnings_ptr();
+  const len = mod._lambda_pdf_warnings_len();
+  if (ptr === 0 || len === 0) {
+    return [];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(textDecoder.decode(mod.HEAPU8.slice(ptr, ptr + len)));
+  } catch {
+    return [];
+  }
+  const warnings: RenderWarning[] = [];
+  for (const item of Array.isArray(parsed) ? parsed : []) {
+    if (item?.code === "missing_glyph" && typeof item.message === "string") {
+      warnings.push({ code: item.code, message: item.message });
+    }
+  }
+  return warnings;
+}
+
+/**
  * Renders a normalized PDF request through the active WebAssembly Skia engine.
  *
  * All Wasm heap allocations and internal result/error buffers are deterministically
  * freed in a `finally` block so repeated invocations never leak memory.
  *
  * @param request - Fully normalized render payload.
+ * @param onWarning - Receives engine warnings after a successful render, once
+ * the engine buffers are released.
  * @returns Complete PDF document bytes.
  * @throws {Error} If Wasm allocation fails or the renderer returns an error.
  */
 export async function renderPdfWasm(
   request: NormalizedRenderRequest,
+  onWarning?: RenderWarningCallback,
 ): Promise<Uint8Array> {
   const requestJson = JSON.stringify(request);
 
@@ -141,10 +190,12 @@ export async function renderPdfWasm(
     }
   }
 
-  const mod = await getWasmModule();
+  const mod: WarningCapableModule = await getWasmModule();
   const reqBytes = textEncoder.encode(requestJson);
   const reqLen = reqBytes.byteLength;
   let reqPtr = 0;
+  let pdfBytes: Uint8Array;
+  let warnings: RenderWarning[] = [];
 
   try {
     reqPtr = mod._lambda_pdf_alloc(reqLen);
@@ -179,16 +230,18 @@ export async function renderPdfWasm(
 
     const outPtr = mod._lambda_pdf_result_ptr();
     const outLen = mod._lambda_pdf_result_len();
-    if (outPtr === 0 || outLen === 0) {
-      return new Uint8Array(0);
-    }
-
     // Copy output bytes out of Wasm memory before _lambda_pdf_clear() frees them.
-    return mod.HEAPU8.slice(outPtr, outPtr + outLen);
+    pdfBytes = outPtr === 0 || outLen === 0
+      ? new Uint8Array(0)
+      : mod.HEAPU8.slice(outPtr, outPtr + outLen);
+    if (onWarning) {
+      warnings = readEngineWarnings(mod);
+    }
   } catch (err: unknown) {
     // If a Wasm trap/abort occurs, reset the cached instance so subsequent
-    // warm invocations recover cleanly with a fresh Wasm instance.
-    if (err instanceof WebAssembly.RuntimeError) {
+    // warm invocations recover cleanly with a fresh Wasm instance. A RangeError is
+    // the host's own call stack limit, which also abandons the render midway.
+    if (err instanceof WebAssembly.RuntimeError || err instanceof RangeError) {
       cachedModulePromise = null;
       needsFreshInstance = true;
     }
@@ -201,4 +254,9 @@ export async function renderPdfWasm(
       mod._lambda_pdf_clear();
     }
   }
+
+  for (const warning of warnings) {
+    onWarning?.(warning);
+  }
+  return pdfBytes;
 }

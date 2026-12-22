@@ -298,7 +298,7 @@ export default {
 | `imageQuality` *(ext)* | `number` | lossless | Re-encodes decoded photos as compact JPEG (`1`–`101`). |
 | `maxImageDpi` *(ext)* | `number` | lossless | Downsamples oversized raster photos to target print DPI (e.g. `150`). |
 | `security` *(ext)* | `AssetSecurityOptions` | secure defaults | Controls SSRF/IMDS private-IP blocking, `allowedHosts`, `allowFileAccess`, redirect/byte/asset/concurrency limits. |
-| `onWarning` *(ext)* | `RenderWarningCallback` | `undefined` | Receives `RenderWarning` events (`asset_blocked`, `asset_fetch_failed`, `asset_budget_exceeded`, `javascript_unsupported`). |
+| `onWarning` *(ext)* | `RenderWarningCallback` | `undefined` | Receives `RenderWarning` events (`asset_blocked`, `asset_fetch_failed`, `asset_budget_exceeded`, `javascript_unsupported`, `missing_glyph`). `missing_glyph` fires once per render with the code points and `font-family` that no font can draw; with `metadata.pdfa` they are drawn as a replacement character and kept in `/ActualText`. |
 
 ---
 

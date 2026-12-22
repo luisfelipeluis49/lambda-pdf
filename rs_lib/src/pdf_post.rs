@@ -25,10 +25,12 @@ use crate::request::{PdfALevel, PdfAttachmentInput, PdfEncryptionInput};
 pub struct FormPlacement {
     /// 0-based index into the emitted PDF pages (order in `/Pages /Kids`).
     pub emitted_page_idx: usize,
-    /// Horizontal translation in 72-DPI PDF points from page bottom-left.
-    pub tx_pt: f32,
-    /// Vertical translation in 72-DPI PDF points from page bottom-left.
-    pub ty_pt: f32,
+    /// Distance in 72-DPI PDF points from the page's left edge to the form's left edge.
+    pub left_pt: f32,
+    /// Distance in 72-DPI PDF points from the page's top edge down to the form's top edge.
+    /// Measured from the top because Skia rounds the emitted `/MediaBox` height, and page
+    /// content is anchored to the top of that box.
+    pub top_pt: f32,
 }
 
 /// A self-contained 1-page Skia PDF sub-document to transplant as a single
@@ -907,6 +909,9 @@ fn transplant_form_xobjects(
         return Ok(());
     }
 
+    // Placements grouped by target page, so each page's `/Contents` is rewritten exactly once.
+    let mut by_page: BTreeMap<u32, Vec<ResolvedPlacement>> = BTreeMap::new();
+
     for (spec_idx, spec) in specs.iter().enumerate() {
         if spec.placements.is_empty() || spec.sub_pdf.is_empty() {
             continue;
@@ -1006,66 +1011,81 @@ fn transplant_form_xobjects(
 
         let form_name = format!("/Fm{spec_idx}");
 
-        // Place `/Fm{spec_idx} Do` on each target page!
         for pl in &spec.placements {
-            let Some(&target_page_id) = page_ids.get(pl.emitted_page_idx) else {
+            let Some(&page_id) = page_ids.get(pl.emitted_page_idx) else {
                 continue;
             };
+            let page_top = doc
+                .objects
+                .get(&page_id)
+                .and_then(|page| page_top_pt(&page.head))
+                .ok_or_else(|| "Missing /MediaBox on PDF page".to_string())?;
+            by_page.entry(page_id).or_default().push(ResolvedPlacement {
+                form_name: form_name.clone(),
+                form_obj_id,
+                tx_pt: pl.left_pt,
+                ty_pt: page_top - pl.top_pt - spec.height_pt,
+                is_artifact: spec.is_artifact,
+            });
+        }
+    }
 
-            let invoke_stream = if spec.is_artifact {
-                format!(
-                    "/Artifact <</Type /Pagination>> BDC\nq 1 0 0 1 {:.3} {:.3} cm {} Do Q\nEMC\n",
-                    pl.tx_pt, pl.ty_pt, form_name
-                )
-            } else {
-                format!(
-                    "q 1 0 0 1 {:.3} {:.3} cm {} Do Q\n",
-                    pl.tx_pt, pl.ty_pt, form_name
-                )
-            };
-            let invoke_bytes = invoke_stream.into_bytes();
-            let overlay_stream_id = doc.alloc_id();
-            doc.objects.insert(
-                overlay_stream_id,
-                PdfObj {
-                    head: format!("<</Length {}>>", invoke_bytes.len()).into_bytes(),
-                    stream: Some(invoke_bytes),
-                },
+    // Skia opens every page's content with an unrestored `s 0 0 -s 0 H cm`, and a page's
+    // `/Contents` streams run as one. Wrap the page's own content in `q ... Q` so the forms are
+    // placed in the untouched page space. The `q` stream is identical, so all pages share it.
+    let mut save_stream_id: Option<u32> = None;
+    for (page_id, placements) in by_page {
+        let Some(mut page_head) = doc.objects.get(&page_id).map(|o| o.head.clone()) else {
+            continue;
+        };
+        let existing_contents: Option<Vec<u8>> =
+            dict_get_value(&page_head, b"/Contents").map(|existing| {
+                existing
+                    .strip_prefix(b"[")
+                    .and_then(|v| v.strip_suffix(b"]"))
+                    .unwrap_or(existing)
+                    .to_vec()
+            });
+
+        let mut overlay: Vec<u8> = Vec::with_capacity(96 * placements.len() + 2);
+        if existing_contents.is_some() {
+            overlay.extend_from_slice(b"Q\n");
+        }
+        for pl in &placements {
+            if pl.is_artifact {
+                overlay.extend_from_slice(b"/Artifact <</Type /Pagination>> BDC\n");
+            }
+            let _ = write!(
+                overlay,
+                "q 1 0 0 1 {:.3} {:.3} cm {} Do Q\n",
+                pl.tx_pt, pl.ty_pt, pl.form_name
             );
+            if pl.is_artifact {
+                overlay.extend_from_slice(b"EMC\n");
+            }
+        }
+        let overlay_id = insert_plain_stream(doc, overlay);
 
-            // Attach `/Fm{spec_idx}` to target page's `/Resources << /XObject << ... >> >>`
-            // and append `overlay_stream_id 0 R` to target page's `/Contents [...]`.
-            let Some(page_head) = doc.objects.get(&target_page_id).map(|o| o.head.clone()) else {
-                continue;
-            };
+        let new_contents = match existing_contents {
+            Some(existing) => {
+                let save_id =
+                    *save_stream_id.get_or_insert_with(|| insert_plain_stream(doc, b"q\n".to_vec()));
+                let mut v = format!("[{save_id} 0 R ").into_bytes();
+                v.extend_from_slice(&existing);
+                let _ = write!(v, " {overlay_id} 0 R]");
+                v
+            }
+            None => format!("{overlay_id} 0 R").into_bytes(),
+        };
+        page_head = dict_set_entry(&page_head, b"/Contents", &new_contents);
 
-            // Update `/Contents`
-            let new_contents_val = match dict_get_value(&page_head, b"/Contents") {
-                Some(existing) if existing.starts_with(b"[") && existing.ends_with(b"]") => {
-                    let inner = &existing[1..existing.len() - 1];
-                    let mut v = Vec::with_capacity(existing.len() + 20);
-                    v.push(b'[');
-                    v.extend_from_slice(inner);
-                    let _ = write!(v, " {overlay_stream_id} 0 R]");
-                    v
-                }
-                Some(existing) => {
-                    let mut v = Vec::with_capacity(existing.len() + 24);
-                    v.push(b'[');
-                    v.extend_from_slice(existing);
-                    let _ = write!(v, " {overlay_stream_id} 0 R]");
-                    v
-                }
-                None => format!("{overlay_stream_id} 0 R").into_bytes(),
-            };
-            let mut updated_page_head = dict_set_entry(&page_head, b"/Contents", &new_contents_val);
-
-            // Update `/Resources` `/XObject`
-            let xobj_entry = format!("{form_name} {form_obj_id} 0 R");
-            match dict_get_value(&updated_page_head, b"/Resources") {
+        // Register every placed form in the page's `/Resources << /XObject << ... >> >>`.
+        for pl in &placements {
+            let xobj_entry = format!("{} {} 0 R", pl.form_name, pl.form_obj_id);
+            match dict_get_value(&page_head, b"/Resources") {
                 Some(res_val) if res_val.starts_with(b"<<") => {
                     let new_res = add_xobject_to_resources_dict(res_val, &xobj_entry);
-                    updated_page_head = dict_set_entry(&updated_page_head, b"/Resources", &new_res);
+                    page_head = dict_set_entry(&page_head, b"/Resources", &new_res);
                 }
                 Some(res_val) => {
                     if let Some(res_id) = extract_all_indirect_refs(res_val).first().copied() {
@@ -1076,17 +1096,51 @@ fn transplant_form_xobjects(
                 }
                 None => {
                     let new_res = format!("<</XObject <<{xobj_entry}>>>>").into_bytes();
-                    updated_page_head = dict_set_entry(&updated_page_head, b"/Resources", &new_res);
+                    page_head = dict_set_entry(&page_head, b"/Resources", &new_res);
                 }
             }
+        }
 
-            if let Some(page_obj) = doc.objects.get_mut(&target_page_id) {
-                page_obj.head = updated_page_head;
-            }
+        if let Some(page_obj) = doc.objects.get_mut(&page_id) {
+            page_obj.head = page_head;
         }
     }
 
     Ok(())
+}
+
+/// A `FormPlacement` resolved to its form object and PDF user-space translation.
+struct ResolvedPlacement {
+    form_name: String,
+    form_obj_id: u32,
+    tx_pt: f32,
+    ty_pt: f32,
+    is_artifact: bool,
+}
+
+/// Top edge (`y2`) of a page's `/MediaBox [x1 y1 x2 y2]`.
+fn page_top_pt(page_head: &[u8]) -> Option<f32> {
+    let media_box = dict_get_value(page_head, b"/MediaBox")?;
+    let inner = media_box.strip_prefix(b"[")?.strip_suffix(b"]")?;
+    std::str::from_utf8(inner)
+        .ok()?
+        .split_ascii_whitespace()
+        .nth(3)?
+        .parse()
+        .ok()
+}
+
+/// Adds an uncompressed content stream object and returns its ID.
+fn insert_plain_stream(doc: &mut ParsedPdf, data: Vec<u8>) -> u32 {
+    let id = doc.alloc_id();
+    doc.objects.insert(
+        id,
+        PdfObj {
+            head: format!("<</Length {}>>", data.len()).into_bytes(),
+            stream: Some(data),
+        },
+    );
+    id
 }
 
 fn add_xobject_to_resources_dict(res_dict: &[u8], xobj_entry: &str) -> Vec<u8> {
@@ -2335,5 +2389,306 @@ mod tests {
         assert_eq!(bytes[parts[2] - 1], b'>');
         assert_eq!(parts[2] + parts[3], bytes.len());
         assert_eq!(parts[2] - parts[1] - 2, 2048 * 2);
+    }
+
+    // --- Form XObject placement (issue #16) ---
+
+    fn obj(head: &str, stream: Option<&[u8]>) -> PdfObj {
+        PdfObj {
+            head: head.as_bytes().to_vec(),
+            stream: stream.map(<[u8]>::to_vec),
+        }
+    }
+
+    /// Hand-built document: objects 1 (catalog), 2 (pages), then one page per `page_entries` item
+    /// (extra page dictionary entries) from object 10, plus content streams 5 and 6.
+    fn synthetic_doc(page_entries: &[&str]) -> ParsedPdf {
+        let kids: Vec<String> = (0..page_entries.len()).map(|i| format!("{} 0 R", 10 + i)).collect();
+        let mut objects = BTreeMap::new();
+        objects.insert(1, obj("<</Type /Catalog\n/Pages 2 0 R>>", None));
+        objects.insert(
+            2,
+            obj(&format!("<</Type /Pages\n/Kids [{}]>>", kids.join(" ")), None),
+        );
+        let flip = b".75 0 0 -.75 0 800 cm\n";
+        objects.insert(5, obj(&format!("<</Length {}>>", flip.len()), Some(flip)));
+        objects.insert(6, obj("<</Length 4>>", Some(b"q Q\n")));
+        for (i, extra) in page_entries.iter().enumerate() {
+            let head = format!("<</Type /Page\n/Parent 2 0 R\n/MediaBox [0 0 600 800]\n{extra}>>");
+            objects.insert(10 + i as u32, obj(&head, None));
+        }
+        ParsedPdf {
+            header: b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec(),
+            objects,
+            root_id: 1,
+            info_id: None,
+            id_hex: None,
+            next_id: 10 + page_entries.len() as u32,
+        }
+    }
+
+    fn synthetic_form(pages: &[usize], top_pt: f32, is_artifact: bool) -> FormXObjectSpec {
+        let sub = synthetic_doc(&["/Resources <<>>\n/Contents 5 0 R"]);
+        FormXObjectSpec {
+            sub_pdf: serialize_pdf(&sub, None).0,
+            width_pt: 100.0,
+            height_pt: 20.0,
+            placements: pages
+                .iter()
+                .map(|&emitted_page_idx| FormPlacement {
+                    emitted_page_idx,
+                    left_pt: 30.0,
+                    top_pt,
+                })
+                .collect(),
+            is_artifact,
+        }
+    }
+
+    fn page_contents(doc: &ParsedPdf, page_idx: usize) -> Vec<(u32, Vec<u8>)> {
+        let page = &doc.objects[&collect_page_ids(doc)[page_idx]];
+        extract_all_indirect_refs(dict_get_value(&page.head, b"/Contents").expect("/Contents"))
+            .into_iter()
+            .map(|id| (id, doc.objects[&id].stream.clone().expect("content stream")))
+            .collect()
+    }
+
+    fn overlay_text(doc: &ParsedPdf, page_idx: usize) -> String {
+        String::from_utf8(page_contents(doc, page_idx).pop().unwrap().1).unwrap()
+    }
+
+    /// `(final q/Q depth, lowest depth reached)` of string-free content.
+    fn q_depth(content: &[u8]) -> (i32, i32) {
+        let (mut depth, mut lowest) = (0, 0);
+        for tok in content.split(u8::is_ascii_whitespace) {
+            match tok {
+                b"q" => depth += 1,
+                b"Q" => depth -= 1,
+                _ => {}
+            }
+            lowest = lowest.min(depth);
+        }
+        (depth, lowest)
+    }
+
+    #[test]
+    fn form_placement_isolates_single_ref_and_array_contents() {
+        let mut doc = synthetic_doc(&[
+            "/Resources <<>>\n/Contents 5 0 R",
+            "/Resources <<>>\n/Contents [5 0 R 6 0 R]",
+            "/Resources <<>>",
+            "/Resources <<>>\n/Contents 5 0 R",
+        ]);
+        transplant_form_xobjects(&mut doc, &[synthetic_form(&[0, 1, 2], 50.0, false)]).unwrap();
+
+        // Top edge 50pt below the 800pt page top, 20pt tall: bottom edge at 730.
+        let place = "q 1 0 0 1 30.000 730.000 cm /Fm0 Do Q\n";
+        let single = page_contents(&doc, 0);
+        let array = page_contents(&doc, 1);
+        assert_eq!(single.len(), 3);
+        assert_eq!(array.len(), 4);
+        assert_eq!(single[0].1, b"q\n");
+        assert_eq!(single[0].0, array[0].0, "the `q` stream is shared by all pages");
+        assert_eq!(single[1].0, 5);
+        assert_eq!((array[1].0, array[2].0), (5, 6));
+        for page_idx in [0, 1] {
+            assert_eq!(overlay_text(&doc, page_idx), format!("Q\n{place}"));
+        }
+
+        // Without own content there is nothing to isolate, so no `Q` may appear either.
+        assert_eq!(page_contents(&doc, 2).len(), 1);
+        assert_eq!(overlay_text(&doc, 2), place);
+        // A page without placements is left alone.
+        assert_eq!(page_contents(&doc, 3).len(), 1);
+    }
+
+    #[test]
+    fn several_form_placements_on_a_page_share_one_isolation() {
+        let mut doc = synthetic_doc(&["/Resources 7 0 R\n/Contents 5 0 R"]);
+        doc.objects.insert(7, obj("<</XObject <</X1 6 0 R>>>>", None));
+        let specs: Vec<FormXObjectSpec> = [0.0, 100.0, 200.0, 780.0]
+            .iter()
+            .map(|&top| synthetic_form(&[0], top, true))
+            .collect();
+        transplant_form_xobjects(&mut doc, &specs).unwrap();
+
+        let streams = page_contents(&doc, 0);
+        assert_eq!(streams.len(), 3, "q + own content + one overlay");
+        let all: Vec<u8> = streams.iter().flat_map(|(_, s)| s.clone()).collect();
+        assert_eq!(q_depth(&all), (0, 0));
+
+        let overlay = overlay_text(&doc, 0);
+        let expected: String = [780, 680, 580, 0]
+            .iter()
+            .enumerate()
+            .map(|(i, y)| {
+                format!(
+                    "/Artifact <</Type /Pagination>> BDC\nq 1 0 0 1 30.000 {y}.000 cm /Fm{i} Do Q\nEMC\n"
+                )
+            })
+            .collect();
+        assert_eq!(overlay, format!("Q\n{expected}"));
+
+        let resources = String::from_utf8_lossy(&doc.objects[&7].head).into_owned();
+        for name in ["/X1 ", "/Fm0 ", "/Fm1 ", "/Fm2 ", "/Fm3 "] {
+            assert_eq!(resources.matches(name).count(), 1, "{name} in {resources}");
+        }
+    }
+
+    /// The isolation relies on Skia closing every `q` it opens, even for unrestored canvases.
+    #[test]
+    fn skia_page_content_is_balanced_after_its_unrestored_flip() {
+        use skia_safe::{pdf, ClipOp, Color, Paint, Rect};
+        let mut buf = Vec::new();
+        let mut meta = pdf::Metadata::default();
+        meta.compression_level = pdf::CompressionLevel::None;
+        let mut page = pdf::new_document(&mut buf, Some(&meta)).begin_page((600.0, 800.0), None);
+        let canvas = page.canvas();
+        let rect = Rect::from_xywh(10.0, 10.0, 50.0, 50.0);
+        canvas.draw_rect(rect, &Paint::default());
+        canvas.save();
+        canvas.clip_rect(rect, ClipOp::Intersect, false);
+        canvas.rotate(10.0, None);
+        canvas.draw_rect(rect, Paint::default().set_color(Color::RED));
+        canvas.save_layer_alpha(None, 128);
+        canvas.draw_rect(rect, &Paint::default());
+        page.end_page().close();
+
+        let doc = parse_pdf(&buf).unwrap();
+        let content = page_contents(&doc, 0).pop().unwrap().1;
+        let text = String::from_utf8_lossy(&content).into_owned();
+        assert!(text.contains("q\n"), "{text}");
+        assert_eq!(q_depth(&content), (0, 0), "{text}");
+        let first_cm = text.find(" cm").expect("initial flip");
+        assert!(!text[..first_cm].contains('q'), "flip is not inside q/Q: {text}");
+    }
+
+    fn repeated_blocks_request(width_px: f32, height_px: f32, scale: f32) -> RenderRequest {
+        let rows: String = (1..=200)
+            .map(|i| format!("<tr><td>Row {i}</td></tr>"))
+            .collect();
+        RenderRequest {
+            html: format!(
+                "<div style=\"position:fixed;top:0;left:0\">Letterhead</div>\
+<table><thead><tr><th>Name</th></tr></thead><tbody>{rows}</tbody></table>"
+            ),
+            width_px,
+            height_px,
+            scale,
+            margin_top_px: 80.0,
+            margin_right_px: 40.0,
+            margin_bottom_px: 60.0,
+            margin_left_px: 40.0,
+            display_header_footer: true,
+            header_template: "<div>Static header</div>".to_string(),
+            footer_template: "<div>Static footer</div>".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn rendered_forms_land_at_their_css_position() {
+        for (w, h) in [(816.0, 1056.0), (793.699, 1122.518), (1122.518, 793.699), (333.3, 501.7)] {
+            for scale in [0.5, 1.0, 1.5] {
+                let bytes = render_document(&repeated_blocks_request(w, h, scale)).unwrap();
+                let doc = parse_pdf(&bytes).unwrap();
+                let page = &doc.objects[&collect_page_ids(&doc)[1]];
+                let page_top = page_top_pt(&page.head).unwrap();
+                let overlay = overlay_text(&doc, 1);
+                assert!(overlay.starts_with("Q\n"), "{overlay}");
+
+                let xobjects = dict_get_value(
+                    dict_get_value(&page.head, b"/Resources").unwrap(),
+                    b"/XObject",
+                )
+                .unwrap();
+                // (left, top, width, height) in CSS px from the page's top-left corner, in paint order.
+                let placed: Vec<(f32, f32, f32, f32)> = overlay
+                    .lines()
+                    .filter(|l| l.starts_with("q 1 0 0 1 "))
+                    .map(|l| {
+                        let t: Vec<&str> = l.split(' ').collect();
+                        assert_eq!((t[7], t[9], t[10]), ("cm", "Do", "Q"), "{l}");
+                        let form_id = extract_indirect_ref(xobjects, t[8].as_bytes()).unwrap();
+                        let bbox = dict_get_value(&doc.objects[&form_id].head, b"/BBox").unwrap();
+                        let size: Vec<f32> = String::from_utf8_lossy(&bbox[1..bbox.len() - 1])
+                            .split(' ')
+                            .map(|n| n.parse().unwrap())
+                            .collect();
+                        let (form_w, form_h) = (size[2], size[3]);
+                        let (x, y): (f32, f32) = (t[5].parse().unwrap(), t[6].parse().unwrap());
+                        (
+                            x / 0.75,
+                            (page_top - y - form_h) / 0.75,
+                            form_w / 0.75,
+                            form_h / 0.75,
+                        )
+                    })
+                    .collect();
+
+                let ctx = format!("{w}x{h} scale {scale}: {placed:?}");
+                let near = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} != {b} in {ctx}");
+                let [thead, fixed, header, footer] = placed[..] else {
+                    panic!("expected 4 placements in {ctx}");
+                };
+                // Full content width, so borders and shadows outside the `<thead>` box survive.
+                near(thead.0, 40.0);
+                near(thead.1, 80.0);
+                near(thead.2, w - 80.0);
+                near(fixed.0, 40.0);
+                near(fixed.1, 80.0);
+                near(fixed.2, w - 80.0);
+                near(fixed.3, h - 140.0);
+                near(header.0, 0.0);
+                near(header.1, 0.0);
+                near(header.3, 80.0);
+                near(footer.0, 0.0);
+                near(footer.1, h - 60.0);
+                near(footer.3, 60.0);
+            }
+        }
+    }
+
+    #[test]
+    fn isolated_contents_survive_encryption_and_signature() {
+        let req = RenderRequest {
+            encryption: Some(PdfEncryptionInput {
+                user_password: "u".to_string(),
+                owner_password: "o".to_string(),
+                printing: "high".to_string(),
+                modifying: false,
+                copying: true,
+                annotating: false,
+                random_seed_hex: None,
+            }),
+            ..repeated_blocks_request(816.0, 1056.0, 1.0)
+        };
+        let doc = parse_pdf(&render_document(&req).unwrap()).unwrap();
+        let mut save_ids = BTreeSet::new();
+        for page_idx in 0..collect_page_ids(&doc).len() {
+            let streams = page_contents(&doc, page_idx);
+            assert_eq!(streams.len(), 3);
+            save_ids.insert(streams[0].0);
+            // AES-256-CBC: 16-byte IV plus one padded block for `q\n`.
+            assert_eq!(streams[0].1.len(), 32);
+            assert_eq!(streams[2].1.len() % 16, 0);
+        }
+        assert_eq!(save_ids.len(), 1);
+
+        // The signature's incremental update rewrites page 1 and must keep the isolated contents.
+        let signed = render_document(&RenderRequest {
+            reserve_signature: true,
+            ..repeated_blocks_request(816.0, 1056.0, 1.0)
+        })
+        .unwrap();
+        let updated = parse_pdf(&signed).unwrap();
+        let page1 = updated
+            .objects
+            .values()
+            .find(|o| find_subslice(&o.head, b"/MediaBox").is_some())
+            .expect("page 1 in incremental update");
+        let refs = dict_get_value(&page1.head, b"/Contents").map(extract_all_indirect_refs);
+        assert_eq!(refs.map(|r| r.len()), Some(3));
+        assert!(dict_get_value(&page1.head, b"/Annots").is_some());
     }
 }

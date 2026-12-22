@@ -64,3 +64,44 @@ jobs:
 
       - name: Publish @pdfs/lambda-pdf to JSR
         run: deno publish --allow-dirty
+
+  # The registry can alter files after the build that CI tested (issue #15), so
+  # check the package that users actually download.
+  verify-published:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the published version from JSR into an empty folder
+        run: |
+          VERSION="$(node -p 'JSON.parse(fs.readFileSync("deno.json", "utf8")).version')"
+          mkdir "$RUNNER_TEMP/jsr-smoke"
+          cd "$RUNNER_TEMP/jsr-smoke"
+          npm init -y > /dev/null
+          npm pkg set type=module
+          # What `npx jsr add` sets up, but pinned to exactly the version just published.
+          echo "@jsr:registry=https://npm.jsr.io" > .npmrc
+          for attempt in $(seq 1 20); do
+            if npm install --save-exact --prefer-online "@pdfs/lambda-pdf@npm:@jsr/pdfs__lambda-pdf@$VERSION"; then
+              break
+            fi
+            if [ "$attempt" -eq 20 ]; then
+              echo "::error::@pdfs/lambda-pdf@$VERSION is still not installable from JSR."
+              exit 1
+            fi
+            echo "Attempt $attempt failed; waiting for the registry to list $VERSION."
+            sleep 15
+          done
+          npm install --save-dev esbuild@0.25 miniflare@3
+
+      - name: Render one page with Node.js and one in Cloudflare workerd
+        run: node tools/smoke_published.mjs "$RUNNER_TEMP/jsr-smoke"

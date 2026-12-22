@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use crate::render_pdf_from_json;
+use crate::render_pdf_from_json_with_warnings;
 
 const MAX_REQUEST_BYTES: usize = 64 * 1024 * 1024;
 
@@ -8,6 +8,8 @@ const MAX_REQUEST_BYTES: usize = 64 * 1024 * 1024;
 struct FfiState {
     result: Vec<u8>,
     error: Vec<u8>,
+    /// JSON array of `{ code, message }`, empty when the last render had no warnings.
+    warnings: Vec<u8>,
 }
 
 thread_local! {
@@ -54,12 +56,18 @@ pub unsafe extern "C" fn lambda_pdf_render(req_ptr: *const u8, req_len: usize) -
         }
     };
 
-    match render_pdf_from_json(json_str) {
-        Ok(bytes) => {
+    match render_pdf_from_json_with_warnings(json_str) {
+        Ok(out) => {
+            let warnings = if out.warnings.is_empty() {
+                Vec::new()
+            } else {
+                serde_json::to_vec(&out.warnings).unwrap_or_default()
+            };
             STATE.with(|cell| {
                 let mut st = cell.borrow_mut();
                 st.error.clear();
-                st.result = bytes;
+                st.result = out.pdf;
+                st.warnings = warnings;
             });
             0
         }
@@ -90,6 +98,18 @@ pub extern "C" fn lambda_pdf_error_len() -> usize {
     STATE.with(|cell| cell.borrow().error.len())
 }
 
+/// UTF-8 JSON array of `{ "code", "message" }` warnings from the last successful render.
+/// The length is `0` when there were none.
+#[no_mangle]
+pub extern "C" fn lambda_pdf_warnings_ptr() -> *const u8 {
+    STATE.with(|cell| cell.borrow().warnings.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn lambda_pdf_warnings_len() -> usize {
+    STATE.with(|cell| cell.borrow().warnings.len())
+}
+
 #[no_mangle]
 pub extern "C" fn lambda_pdf_clear() {
     STATE.with(|cell| {
@@ -98,6 +118,8 @@ pub extern "C" fn lambda_pdf_clear() {
         st.result.shrink_to_fit();
         st.error.clear();
         st.error.shrink_to_fit();
+        st.warnings.clear();
+        st.warnings.shrink_to_fit();
     });
 }
 
@@ -105,6 +127,42 @@ fn set_error(msg: &str) {
     STATE.with(|cell| {
         let mut st = cell.borrow_mut();
         st.result.clear();
+        st.warnings.clear();
         st.error = msg.as_bytes().to_vec();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render(json: &str) -> (i32, String) {
+        let status = unsafe { lambda_pdf_render(json.as_ptr(), json.len()) };
+        let len = lambda_pdf_warnings_len();
+        let warnings = if len == 0 {
+            String::new()
+        } else {
+            let bytes = unsafe { std::slice::from_raw_parts(lambda_pdf_warnings_ptr(), len) };
+            String::from_utf8(bytes.to_vec()).unwrap()
+        };
+        (status, warnings)
+    }
+
+    #[test]
+    fn warnings_do_not_leak_between_renders() {
+        let missing = "{\"html\":\"<p>\u{2713}</p>\"}";
+        let (status, warnings) = render(missing);
+        assert_eq!(status, 0);
+        assert!(warnings.starts_with("[{\"code\":\"missing_glyph\",\"message\":\""));
+
+        // No `clear` in between: the next render alone must replace the buffer.
+        assert_eq!(render("{\"html\":\"<p>ok</p>\"}"), (0, String::new()));
+
+        render(missing);
+        assert_eq!(render("not json"), (1, String::new()));
+
+        render(missing);
+        lambda_pdf_clear();
+        assert_eq!(lambda_pdf_warnings_len(), 0);
+    }
 }

@@ -160,6 +160,32 @@ async function runCmd(
   }
 }
 
+/**
+ * Makes the Emscripten glue offer its import object under both the original
+ * module names (`env`, `wasi_snapshot_preview1`) and their `./` forms.
+ *
+ * Publishing to JSR rewrites the import module names inside `.wasm` files as if
+ * they were relative specifiers (`env` -> `./env`), so the binary that users
+ * download asks for different names than the one built here (issue #15).
+ *
+ * @throws {Error} If the glue does not contain exactly one known import object.
+ */
+export function addJsrImportAliases(emJs: string): string {
+  // Quotes, whitespace, and the trailing comma vary with Emscripten's -O level.
+  const importObject =
+    /return\s*\{\s*(["']?)env\1\s*:\s*wasmImports\s*,\s*(["']?)wasi_snapshot_preview1\2\s*:\s*wasmImports\s*,?\s*\}/g;
+  const matchCount = emJs.match(importObject)?.length ?? 0;
+  if (matchCount !== 1) {
+    throw new Error(
+      `Expected exactly one { env, wasi_snapshot_preview1 } import object in Emscripten JS output, found ${matchCount}.`,
+    );
+  }
+  return emJs.replace(
+    importObject,
+    'return{env:wasmImports,wasi_snapshot_preview1:wasmImports,"./env":wasmImports,"./wasi_snapshot_preview1":wasmImports}',
+  );
+}
+
 async function main(): Promise<void> {
   const { debug, lite, out } = parseArgs(Deno.args);
   const profile = debug ? "debug" : "release";
@@ -176,6 +202,8 @@ async function main(): Promise<void> {
     "_lambda_pdf_result_len",
     "_lambda_pdf_error_ptr",
     "_lambda_pdf_error_len",
+    "_lambda_pdf_warnings_ptr",
+    "_lambda_pdf_warnings_len",
     "_lambda_pdf_clear",
     "_malloc",
     "_free",
@@ -205,7 +233,9 @@ async function main(): Promise<void> {
     "-C",
     "link-arg=-sALLOW_MEMORY_GROWTH=1",
     "-C",
-    "link-arg=-sSTACK_SIZE=1048576",
+    // Layout recurses once per DOM level, up to MAX_DOM_DEPTH (512) in html.rs. An overflow is
+    // not trapped: it silently corrupts static data. Untouched stack pages cost no real memory.
+    "link-arg=-sSTACK_SIZE=4194304",
     "-C",
     "link-arg=-sENVIRONMENT=web",
     "-C",
@@ -342,7 +372,7 @@ async function main(): Promise<void> {
   // Rewrite Emscripten's `export default Module;` into a local const and strip
   // `import.meta.url` lookups (dead code because we always pass `instantiateWasm`)
   // so Cloudflare Workers / esbuild bundles cleanly with zero warnings.
-  const rewrittenEmJs = emJsRaw
+  const rewrittenEmJs = addJsrImportAliases(emJsRaw)
     .replace(
       /export\s+default\s+Module\s*;?/,
       "const __createEmscriptenModule = Module;",
@@ -555,6 +585,10 @@ export interface LambdaPdfWasmModule {
   _lambda_pdf_result_len(): number;
   _lambda_pdf_error_ptr(): number;
   _lambda_pdf_error_len(): number;
+  /** Absent in older engine builds. */
+  _lambda_pdf_warnings_ptr?(): number;
+  /** Absent in older engine builds. */
+  _lambda_pdf_warnings_len?(): number;
   _lambda_pdf_clear(): void;
 }
 
@@ -675,4 +709,6 @@ export default instantiateFromModule;
   }
 }
 
-await main();
+if (import.meta.main) {
+  await main();
+}

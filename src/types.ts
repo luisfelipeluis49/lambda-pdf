@@ -296,17 +296,25 @@ export interface CookieParam {
 
 /**
  * Machine-readable warning codes emitted via {@link RenderWarningCallback}.
+ *
+ * `"missing_glyph"` is emitted at most once per render, after rendering, when
+ * the page contains characters that none of the fonts used for them can draw.
+ * Its message lists the code points (`U+2713`) by `font-family`. With
+ * `metadata.pdfa` those characters are drawn as a replacement character and
+ * the original text is kept in `/ActualText`.
  */
 export type RenderWarningCode =
   | "asset_blocked"
   | "asset_fetch_failed"
   | "asset_budget_exceeded"
-  | "javascript_unsupported";
+  | "javascript_unsupported"
+  | "missing_glyph";
 
 /**
- * Structured non-fatal diagnostic emitted during asset fetching or page
- * configuration (for example, blocked SSRF URLs, failed remote fetches, or
- * calling `page.setJavaScriptEnabled(true)`).
+ * Structured non-fatal diagnostic emitted during asset fetching, page
+ * configuration, or rendering (for example, blocked SSRF URLs, failed remote
+ * fetches, calling `page.setJavaScriptEnabled(true)`, or characters missing
+ * from every font).
  */
 export interface RenderWarning {
   /** Machine-readable warning category. */
@@ -514,8 +522,8 @@ export interface PDFOptions {
 
   /**
    * Optional diagnostic callback invoked whenever a non-fatal render warning
-   * occurs (such as a failed remote asset fetch or a URL blocked by
-   * {@link AssetSecurityOptions}). Overrides `LaunchOptions.onWarning` for
+   * occurs (such as a failed remote asset fetch, a URL blocked by
+   * {@link AssetSecurityOptions}, or characters missing from every font). Overrides `LaunchOptions.onWarning` for
    * this render call when provided.
    */
   onWarning?: RenderWarningCallback;

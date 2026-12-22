@@ -1073,7 +1073,7 @@ export class Page {
           : {}),
       };
 
-      let bytes = await renderPdfWasm(request);
+      let bytes = await renderPdfWasm(request, onWarning);
       throwIfAborted(controller.signal);
 
       if (hasSign && options.sign) {

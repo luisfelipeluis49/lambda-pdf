@@ -1,8 +1,10 @@
-use rustybuzz::ttf_parser::Tag;
-use rustybuzz::{Direction as HbDirection, Face, Feature, UnicodeBuffer};
+use rustybuzz::ttf_parser::{GlyphId, Tag};
+use rustybuzz::{Direction as HbDirection, Face, Feature, GlyphInfo, UnicodeBuffer};
 use unicode_bidi::{BidiInfo, Level};
 
 use crate::css::{ComputedStyle, Direction, FontKerning, FontVariantNumeric, UnicodeBidi};
+use crate::fonts::replacement_glyph;
+use crate::missing_glyph::{absent_kind, AbsentKind, MAX_REPORTED_MISSING};
 
 /// A single positioned glyph produced by HarfBuzz (`rustybuzz`) text shaping.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -35,6 +37,8 @@ pub struct ShapedRun {
     pub glyphs: Vec<ShapedGlyph>,
     pub segments: Vec<ShapedSegment>,
     pub advance_width: f32,
+    /// Visible characters the font could not draw (distinct, bounded).
+    pub missing: Vec<char>,
 }
 
 /// Optional variable-font coordinates and OpenType features passed into HarfBuzz shaping.
@@ -42,6 +46,8 @@ pub struct ShapedRun {
 pub struct ShapeOptions<'a> {
     pub variation_wght: Option<f32>,
     pub features: &'a [Feature],
+    /// Replace glyph 0 (`.notdef`) with a visible stand-in, as PDF/A requires.
+    pub replace_missing: bool,
 }
 
 /// Builds a `rustybuzz::Feature` list from a `ComputedStyle`'s OpenType properties
@@ -166,6 +172,8 @@ fn shape_segment_into(
     cursor_x: &mut f32,
     out_glyphs: &mut Vec<ShapedGlyph>,
     out_segments: &mut Vec<ShapedSegment>,
+    replace_missing: bool,
+    out_missing: &mut Vec<char>,
 ) {
     if text.is_empty() {
         return;
@@ -191,12 +199,27 @@ fn shape_segment_into(
     let mut cursor_y = 0.0f32;
 
     out_glyphs.reserve(infos.len());
-    for (info, pos) in infos.iter().zip(positions.iter()) {
-        let x_pos = *cursor_x + (pos.x_offset as f32) * scale;
+    for (i, (info, pos)) in infos.iter().zip(positions.iter()).enumerate() {
+        let mut x_pos = *cursor_x + (pos.x_offset as f32) * scale;
         // OpenType/HarfBuzz +Y is upward; Skia canvas +Y is downward.
-        let y_pos = cursor_y - (pos.y_offset as f32) * scale;
+        let mut y_pos = cursor_y - (pos.y_offset as f32) * scale;
         let mut x_adv = (pos.x_advance as f32) * scale;
         let y_adv = -(pos.y_advance as f32) * scale;
+
+        let mut glyph_id = info.glyph_id as u16;
+        if glyph_id == 0 {
+            let cluster = cluster_text(text, infos, i, rtl);
+            let kind = note_missing(face, cluster, out_missing);
+            if replace_missing {
+                let (sub_id, sub_adv) = substitute_glyph(face, kind);
+                glyph_id = sub_id;
+                if let Some(adv) = sub_adv {
+                    // Drop offsets meant for a combining mark so nothing overlaps.
+                    (x_pos, y_pos) = (*cursor_x, cursor_y);
+                    x_adv = adv as f32 * scale;
+                }
+            }
+        }
 
         if has_ls && pos.x_advance != 0 {
             x_adv += letter_spacing;
@@ -205,13 +228,16 @@ fn shape_segment_into(
             x_adv += word_spacing;
         }
 
-        out_glyphs.push(ShapedGlyph {
-            glyph_id: info.glyph_id as u16,
-            x_pos,
-            y_pos,
-            x_advance: x_adv,
-            cluster: cluster_base + info.cluster,
-        });
+        // A stand-in is only unavailable for invisible characters in a font without a space.
+        if glyph_id != 0 || !replace_missing {
+            out_glyphs.push(ShapedGlyph {
+                glyph_id,
+                x_pos,
+                y_pos,
+                x_advance: x_adv,
+                cluster: cluster_base + info.cluster,
+            });
+        }
 
         *cursor_x += x_adv;
         cursor_y += y_adv;
@@ -226,6 +252,58 @@ fn shape_segment_into(
             text_end: cluster_base + text.len() as u32,
             is_rtl: rtl,
         });
+    }
+}
+
+/// Source text of the cluster that glyph `i` belongs to. HarfBuzz clusters are monotonic, so
+/// the cluster ends where the next different one (in logical order) starts.
+fn cluster_text<'t>(text: &'t str, infos: &[GlyphInfo], i: usize, rtl: bool) -> &'t str {
+    let start = infos[i].cluster;
+    let next = if rtl {
+        infos[..i].iter().rev().find(|g| g.cluster != start)
+    } else {
+        infos[i..].iter().find(|g| g.cluster != start)
+    };
+    let end = next.map_or(text.len(), |g| g.cluster as usize);
+    text.get(start as usize..end).unwrap_or("")
+}
+
+/// Records the characters behind a glyph 0 and returns how it should be drawn. HarfBuzz
+/// composes and decomposes, so only characters the font does not map are to blame.
+fn note_missing(face: &Face<'_>, cluster: &str, out_missing: &mut Vec<char>) -> AbsentKind {
+    let unmapped = |ch: char| face.glyph_index(ch).is_none();
+    // A font can also map a character and then substitute `.notdef` for it.
+    let blame_all = !cluster.chars().any(unmapped);
+    let mut kind = AbsentKind::Invisible;
+    for ch in cluster.chars().filter(|&ch| blame_all || unmapped(ch)) {
+        match absent_kind(ch) {
+            AbsentKind::Invisible => {}
+            AbsentKind::Space => {
+                if kind == AbsentKind::Invisible {
+                    kind = AbsentKind::Space;
+                }
+            }
+            AbsentKind::Visible => {
+                kind = AbsentKind::Visible;
+                if out_missing.len() <= MAX_REPORTED_MISSING && !out_missing.contains(&ch) {
+                    out_missing.push(ch);
+                }
+            }
+        }
+    }
+    kind
+}
+
+/// `(glyph, advance override in font units)` for a character the font does not have.
+fn substitute_glyph(face: &Face<'_>, kind: AbsentKind) -> (u16, Option<u16>) {
+    let glyph_for = |ch: char| face.glyph_index(ch).map_or(0, |g| g.0);
+    match kind {
+        AbsentKind::Invisible => (glyph_for(' '), Some(0)),
+        AbsentKind::Space => (glyph_for(' '), None),
+        AbsentKind::Visible => {
+            let glyph = replacement_glyph(glyph_for);
+            (glyph, face.glyph_hor_advance(GlyphId(glyph)))
+        }
     }
 }
 
@@ -253,12 +331,14 @@ pub fn shape_text_with_face(
     letter_spacing: f32,
     word_spacing: f32,
     features: &[Feature],
+    replace_missing: bool,
 ) -> Option<ShapedRun> {
     if text.is_empty() {
         return Some(ShapedRun {
             glyphs: Vec::new(),
             segments: Vec::new(),
             advance_width: 0.0,
+            missing: Vec::new(),
         });
     }
     let upem = face.units_per_em() as f32;
@@ -269,6 +349,7 @@ pub fn shape_text_with_face(
     let mut glyphs = Vec::new();
     let mut segments = Vec::with_capacity(1);
     let mut cursor_x = 0.0f32;
+    let mut missing = Vec::new();
     shape_segment_into(
         face,
         features,
@@ -281,11 +362,14 @@ pub fn shape_text_with_face(
         &mut cursor_x,
         &mut glyphs,
         &mut segments,
+        replace_missing,
+        &mut missing,
     );
     Some(ShapedRun {
         glyphs,
         segments,
         advance_width: cursor_x.max(0.0),
+        missing,
     })
 }
 
@@ -306,6 +390,7 @@ pub fn shape_text_harfbuzz_with_options(
             glyphs: Vec::new(),
             segments: Vec::new(),
             advance_width: 0.0,
+            missing: Vec::new(),
         });
     }
     let face = create_hb_face(font_bytes, opts.variation_wght)?;
@@ -317,6 +402,7 @@ pub fn shape_text_harfbuzz_with_options(
         letter_spacing,
         word_spacing,
         opts.features,
+        opts.replace_missing,
     )
 }
 
@@ -361,6 +447,7 @@ pub fn shape_run_with_options(
             glyphs: Vec::new(),
             segments: Vec::new(),
             advance_width: 0.0,
+            missing: Vec::new(),
         });
     }
 
@@ -376,6 +463,7 @@ pub fn shape_run_with_options(
     let mut glyphs = Vec::new();
     let mut segments = Vec::with_capacity(2);
     let mut cursor_x = 0.0f32;
+    let mut missing = Vec::new();
 
     // `bidi-override` / `isolate-override` force all characters in the run into the
     // explicit `direction` regardless of their intrinsic Unicode BiDi class.
@@ -396,11 +484,14 @@ pub fn shape_run_with_options(
             &mut cursor_x,
             &mut glyphs,
             &mut segments,
+            opts.replace_missing,
+            &mut missing,
         );
         return Some(ShapedRun {
             glyphs,
             segments,
             advance_width: cursor_x.max(0.0),
+            missing,
         });
     }
 
@@ -434,6 +525,8 @@ pub fn shape_run_with_options(
                 &mut cursor_x,
                 &mut glyphs,
                 &mut segments,
+                opts.replace_missing,
+                &mut missing,
             );
         }
     }
@@ -442,6 +535,7 @@ pub fn shape_run_with_options(
         glyphs,
         segments,
         advance_width: cursor_x.max(0.0),
+        missing,
     })
 }
 
@@ -858,6 +952,7 @@ mod tests {
             ShapeOptions {
                 variation_wght: None,
                 features: &features,
+                replace_missing: false,
             },
         )
         .unwrap();
