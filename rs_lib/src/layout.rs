@@ -214,6 +214,31 @@ fn decode_base64_fast(b64: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// Hashes node addresses, which only need their bits spread out.
+#[derive(Default)]
+struct NodeHasher(u64);
+
+impl std::hash::Hasher for NodeHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_usize(b as usize);
+        }
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.0 = (self.0 ^ n as u64)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .rotate_left(26);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// Map keyed by the address of a `StyledNode`, which does not move during layout.
+type NodeMap<V> = HashMap<usize, V, std::hash::BuildHasherDefault<NodeHasher>>;
+
 struct LayoutEngine<'a, 'c> {
     fonts: &'a FontRegistry,
     images: &'a HashMap<String, String>,
@@ -227,6 +252,14 @@ struct LayoutEngine<'a, 'c> {
     break_candidates: Vec<BreakCandidate>,
     table_headers: Vec<RepeatableTableHeader>,
     fixed_boxes: Vec<LaidOutBox>,
+    /// Set while `measure_cell_content` builds a throwaway tree: `position: fixed` is skipped and
+    /// nested tables are measured instead of laid out.
+    measuring: bool,
+    /// Inline contexts tokenized while measuring table cells, by node address, until the real
+    /// layout takes them, so that no text is tokenized twice.
+    prepared_cache: NodeMap<PreparedInline>,
+    /// Content `(min, max)` widths of the cells of measured nested tables, by node address.
+    cell_widths_cache: NodeMap<(f32, f32)>,
 }
 
 impl<'a, 'c> LayoutEngine<'a, 'c> {
@@ -251,7 +284,30 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
             break_candidates: Vec::new(),
             table_headers: Vec::new(),
             fixed_boxes: Vec::new(),
+            measuring: false,
+            prepared_cache: NodeMap::default(),
+            cell_widths_cache: NodeMap::default(),
         }
+    }
+
+    /// Tokenizes the inline content collected from `node`, reusing the table measuring pass.
+    fn prepare_inline(
+        &mut self,
+        node: &StyledNode,
+        mut frags: Vec<InlineFragment>,
+    ) -> PreparedInline {
+        let key = std::ptr::from_ref(node) as usize;
+        if !self.measuring && !self.prepared_cache.is_empty() {
+            if let Some(cached) = self.prepared_cache.remove(&key) {
+                match cached.with_fragments(frags) {
+                    Ok(prepared) => return prepared,
+                    Err(unused) => frags = unused,
+                }
+            }
+        }
+        let mut prepared = prepare_inline(frags, self.fonts);
+        prepared.cache_key = key;
+        prepared
     }
 
     fn alloc_struct_id(&mut self) -> i32 {
@@ -770,6 +826,11 @@ enum TaffyNodePayload<'a> {
         bc_range: (usize, usize),
         th_range: (usize, usize),
     },
+    /// Stand-in for a nested table while measuring the cell around it.
+    MeasuredTable {
+        min_w: f32,
+        max_w: f32,
+    },
 }
 
 fn is_pdf_heading_type(pdf_type: &str) -> bool {
@@ -995,13 +1056,14 @@ fn collect_inline_fragment(
             });
         }
         DomNodeKind::Element(el) => {
-            if el.tag == "br" {
+            if el.tag == "br" || el.tag == "wbr" {
+                let is_hard_break = el.tag == "br";
                 out.push(InlineFragment {
-                    text: String::new(),
+                    text: if is_hard_break { "" } else { "\u{200B}" }.to_string(),
                     style: Arc::clone(&sn.style),
                     href: inherited_href.map(|s| s.to_string()),
                     anchor_id: inherited_anchor.map(|s| s.to_string()),
-                    is_hard_break: true,
+                    is_hard_break,
                     struct_node_id: inherited_struct_id,
                     inline_bg: None,
                     inline_pad: EdgeSizes {
@@ -1141,12 +1203,27 @@ fn collect_inline_fragments_refs(
     }
 }
 
+/// An infinite `basis` means the containing width is not known yet (table cell measuring), where
+/// percentages behave as `auto` for sizes and as zero for margins and padding.
+fn definite_px(px: f32, pct: f32, basis: f32) -> Option<f32> {
+    if pct == 0.0 {
+        Some(px)
+    } else if basis.is_finite() {
+        Some(basis * (pct / 100.0) + px)
+    } else {
+        None
+    }
+}
+
 fn to_taffy_dimension(len: Length, basis: f32) -> Dimension {
     match len {
         Length::Auto => auto(),
         Length::Px(v) => length(v),
         Length::Percent(p) => percent(p / 100.0),
-        Length::Calc { px, pct } => length((basis * (pct / 100.0) + px).max(0.0)),
+        Length::Calc { px, pct } => match definite_px(px, pct, basis) {
+            Some(v) => length(v.max(0.0)),
+            None => auto(),
+        },
     }
 }
 
@@ -1155,7 +1232,7 @@ fn to_taffy_lpa(len: Length, basis: f32) -> LengthPercentageAuto {
         Length::Auto => auto(),
         Length::Px(v) => length(v),
         Length::Percent(p) => percent(p / 100.0),
-        Length::Calc { px, pct } => length(basis * (pct / 100.0) + px),
+        Length::Calc { px, pct } => length(definite_px(px, pct, basis).unwrap_or(px)),
     }
 }
 
@@ -1164,7 +1241,7 @@ fn to_taffy_lp(len: Length, basis: f32) -> LengthPercentage {
         Length::Auto => length(0.0_f32),
         Length::Px(v) => length(v.max(0.0)),
         Length::Percent(p) => percent((p / 100.0).max(0.0)),
-        Length::Calc { px, pct } => length((basis * (pct / 100.0) + px).max(0.0)),
+        Length::Calc { px, pct } => length(definite_px(px, pct, basis).unwrap_or(px).max(0.0)),
     }
 }
 
@@ -1792,6 +1869,17 @@ fn build_taffy_tree<'a>(
 
     // 1. HTML Table: delegate to dedicated table layout engine!
     if tag == "table" || eff_style.display == Display::Table {
+        if engine.measuring {
+            let (min_w, max_w) = measure_nested_table(sn, engine);
+            let mut tstyle =
+                computed_to_taffy_style(eff_style, is_root, eff_avail_w, engine.page_content_h);
+            tstyle.size = Size::auto();
+            tstyle.padding = Rect::zero();
+            tstyle.border = Rect::zero();
+            let pid = payloads.len();
+            payloads.push(TaffyNodePayload::MeasuredTable { min_w, max_w });
+            return finish_node(taffy.new_leaf_with_context(tstyle, pid).ok(), cb_abs);
+        }
         let bc_start = engine.break_candidates.len();
         let th_start = engine.table_headers.len();
         let table_box = layout_table(
@@ -2107,7 +2195,7 @@ fn build_taffy_tree<'a>(
         if frags.is_empty() {
             return None;
         }
-        let prepared = prepare_inline(frags, engine.fonts);
+        let prepared = engine.prepare_inline(sn, frags);
         let tstyle =
             computed_to_taffy_style(eff_style, false, eff_avail_w, engine.page_content_h);
         let pid = payloads.len();
@@ -2143,7 +2231,7 @@ fn build_taffy_tree<'a>(
             engine,
             &mut my_struct_children,
         );
-        let prepared = prepare_inline(frags, engine.fonts);
+        let prepared = engine.prepare_inline(sn, frags);
         let tstyle =
             computed_to_taffy_style(eff_style, is_root, eff_avail_w, engine.page_content_h);
         let pid = payloads.len();
@@ -2297,7 +2385,7 @@ fn build_taffy_tree<'a>(
         anon_style.transform = None;
         anon_style.flex_shrink = if shrink_in_flex { 1.0 } else { 0.0 };
 
-        let prepared = prepare_inline(frags, engine.fonts);
+        let prepared = engine.prepare_inline(nodes[0], frags);
         let tstyle = computed_to_taffy_style(&anon_style, false, child_avail_w, engine.page_content_h);
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::InlineLeaf {
@@ -2403,7 +2491,10 @@ fn build_taffy_tree<'a>(
         row_style.display = Display::Flex;
         row_style.position = Position::Static;
         row_style.flex_direction = FlexDirection::Row;
-        row_style.flex_wrap = FlexWrap::Wrap;
+        // A `nowrap` line of text and boxes is one unbreakable piece of a table column.
+        let one_line = engine.measuring
+            && matches!(parent_style.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre);
+        row_style.flex_wrap = if one_line { FlexWrap::NoWrap } else { FlexWrap::Wrap };
         row_style.align_items = AlignItems::Center;
         row_style.justify_content = match parent_style.text_align.resolve(parent_style.direction) {
             TextAlign::Center => JustifyContent::Center,
@@ -2592,6 +2683,9 @@ fn build_taffy_tree<'a>(
 }
 
 fn resolve_inner_width(s: &ComputedStyle, parent_w: f32) -> f32 {
+    if parent_w.is_infinite() && !matches!(s.width, Length::Px(_)) {
+        return parent_w;
+    }
     let outer = match s.width {
         Length::Px(v) => v,
         Length::Percent(p) => parent_w * (p / 100.0),
@@ -2666,6 +2760,14 @@ fn measure_taffy_payload(
                 height: known_dimensions.height.unwrap_or(tb.height),
             }
         }
+        TaffyNodePayload::MeasuredTable { min_w, max_w } => Size {
+            width: known_dimensions.width.unwrap_or(match available_space.width {
+                AvailableSpace::Definite(w) => w.min(*max_w).max(*min_w),
+                AvailableSpace::MinContent => *min_w,
+                AvailableSpace::MaxContent => *max_w,
+            }),
+            height: 0.0,
+        },
         TaffyNodePayload::Container { .. } => Size::ZERO,
     }
 }
@@ -2679,6 +2781,9 @@ fn layout_fixed_box(
     engine: &mut LayoutEngine<'_, '_>,
     struct_out: &mut Vec<StructureEntry>,
 ) {
+    if engine.measuring {
+        return;
+    }
     let bc_saved = engine.break_candidates.len();
     let th_saved = engine.table_headers.len();
     let vp_w = engine.page_content_w;
@@ -2737,6 +2842,36 @@ fn layout_fixed_box(
     engine.table_headers.truncate(th_saved);
 }
 
+/// Runs Taffy over a built tree. Laying out and measuring share this one function because every
+/// distinct measure closure would compile another copy of Taffy into the Wasm binary.
+#[inline(never)]
+fn compute_taffy_layout(
+    taffy: &mut TaffyTree<usize>,
+    root: NodeId,
+    available_width: AvailableSpace,
+    payloads: &[TaffyNodePayload<'_>],
+    fonts: &FontRegistry,
+    intrinsic: bool,
+) {
+    let _ = taffy.compute_layout_with_measure(
+        root,
+        Size {
+            width: available_width,
+            height: AvailableSpace::MaxContent,
+        },
+        |known_dimensions, available_space, _node_id, node_context, _style| {
+            let Some(&mut pid) = node_context else {
+                return Size::ZERO;
+            };
+            if intrinsic {
+                measure_intrinsic_payload(&payloads[pid], known_dimensions, available_space, fonts)
+            } else {
+                measure_taffy_payload(&payloads[pid], known_dimensions, available_space, fonts)
+            }
+        },
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn layout_subtree(
     root: &StyledNode,
@@ -2769,20 +2904,8 @@ fn layout_subtree(
         return empty_box(root, origin_x, origin_y, available_width, 0.0);
     };
 
-    let fonts = engine.fonts;
-    let _ = taffy.compute_layout_with_measure(
-        root_nid,
-        Size {
-            width: AvailableSpace::Definite(available_width),
-            height: AvailableSpace::MaxContent,
-        },
-        |known_dimensions, available_space, _node_id, node_context, _style| {
-            let Some(&mut pid) = node_context else {
-                return Size::ZERO;
-            };
-            measure_taffy_payload(&payloads[pid], known_dimensions, available_space, fonts)
-        },
-    );
+    let available = AvailableSpace::Definite(available_width);
+    compute_taffy_layout(&mut taffy, root_nid, available, &payloads, engine.fonts, false);
 
     extract_laid_out_box(
         root_nid,
@@ -2927,6 +3050,9 @@ fn extract_laid_out_box(
                 }
             }
             tb
+        }
+        TaffyNodePayload::MeasuredTable { .. } => {
+            unreachable!("measuring trees are never laid out")
         }
         TaffyNodePayload::InlineLeaf {
             styled,
@@ -3191,6 +3317,58 @@ fn cell_is_empty_or_inline_only(sn: &StyledNode) -> Option<bool> {
         }
     }
     Some(saw_non_empty)
+}
+
+/// `cell_is_empty_or_inline_only` for cells simple enough to be laid out without Taffy.
+fn fast_cell_content(cell: &StyledNode) -> Option<bool> {
+    let cs = &cell.style;
+    let eligible = !matches!(cs.display, Display::Flex | Display::InlineFlex | Display::Grid)
+        && matches!(cs.height, Length::Auto | Length::Px(_))
+        && matches!(cs.min_height, Length::Auto | Length::Px(_))
+        && matches!(cs.max_height, Length::Auto | Length::Px(_))
+        && matches!(cs.min_width, Length::Auto)
+        && matches!(cs.max_width, Length::Auto);
+    if eligible {
+        cell_is_empty_or_inline_only(cell)
+    } else {
+        None
+    }
+}
+
+/// Tokenizes the inline content of a table cell, or takes what the measuring pass prepared.
+fn prepare_cell_inline(
+    cell: &StyledNode,
+    cell_struct_id: Option<i32>,
+    engine: &mut LayoutEngine<'_, '_>,
+    struct_children: &mut Vec<StructureEntry>,
+) -> PreparedInline {
+    let is_text_only =
+        cell.children.iter().all(|ch| matches!(ch.node.kind, DomNodeKind::Text(_)));
+    if is_text_only && !engine.measuring {
+        let key = std::ptr::from_ref(cell) as usize;
+        if let Some(mut prepared) = engine.prepared_cache.remove(&key) {
+            prepared.set_struct_node_id(cell_struct_id);
+            return prepared;
+        }
+    }
+    let (href, anchor) = match &cell.node.kind {
+        DomNodeKind::Element(el) => (
+            if el.tag == "a" { el.attr("href") } else { None },
+            el.id.as_deref(),
+        ),
+        _ => (None, None),
+    };
+    let mut frags = Vec::new();
+    collect_inline_fragments(
+        &cell.children,
+        href,
+        anchor,
+        cell_struct_id,
+        &mut frags,
+        engine,
+        struct_children,
+    );
+    engine.prepare_inline(cell, frags)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3569,6 +3747,436 @@ fn resolve_collapsed_cell_borders(
     borders
 }
 
+/// Minimum and maximum width of a table column (CSS 2.1 section 17.5.2.2).
+#[derive(Clone, Copy, Default)]
+struct ColumnWidths {
+    /// Narrowest width at which no cell's content sticks out.
+    min: f32,
+    /// Width the column asks for: its specified width, or else its content without wrapping.
+    max: f32,
+    /// Share of the spare width.
+    weight: f32,
+    has_width: bool,
+}
+
+/// Minimum width needed by the cells that span `colspan` columns from `col_idx`.
+struct SpanMin {
+    colspan: usize,
+    col_idx: usize,
+    min: f32,
+}
+
+#[inline]
+fn wraps(white_space: WhiteSpace) -> bool {
+    !matches!(white_space, WhiteSpace::NoWrap | WhiteSpace::Pre)
+}
+
+#[inline]
+fn has_percentage(len: Length) -> bool {
+    matches!(len, Length::Percent(_)) || matches!(len, Length::Calc { pct, .. } if pct != 0.0)
+}
+
+/// Images and form controls sized relative to their container can shrink with it, so they do not
+/// hold a column open (CSS Sizing 3, section 5.2.2).
+fn is_compressible(style: &ComputedStyle) -> bool {
+    has_percentage(style.width)
+        || (matches!(style.width, Length::Auto) && has_percentage(style.max_width))
+}
+
+fn measure_intrinsic_payload(
+    payload: &TaffyNodePayload<'_>,
+    known_dimensions: Size<Option<f32>>,
+    available_space: Size<AvailableSpace>,
+    fonts: &FontRegistry,
+) -> Size<f32> {
+    let mut size = measure_taffy_payload(payload, known_dimensions, available_space, fonts);
+    if known_dimensions.width.is_some() {
+        return size;
+    }
+    let min_content = available_space.width == AvailableSpace::MinContent;
+    match payload {
+        TaffyNodePayload::InlineLeaf { styled, prepared, .. } if min_content => {
+            if wraps(styled.style().white_space) {
+                size.width = prepared.min_content_w.ceil();
+            }
+        }
+        TaffyNodePayload::HrLeaf { .. } => size.width = 0.0,
+        TaffyNodePayload::ImageLeaf { styled, .. }
+        | TaffyNodePayload::SvgLeaf { styled, .. }
+        | TaffyNodePayload::FormControlLeaf { styled, .. }
+            if min_content && is_compressible(styled.style()) =>
+        {
+            size.width = 0.0;
+        }
+        _ => {}
+    }
+    size
+}
+
+/// Returns the `(min, max)` content width of a table cell, without its padding and borders.
+#[inline(never)]
+fn measure_cell_content(cell: &StyledNode, engine: &mut LayoutEngine<'_, '_>) -> (f32, f32) {
+    let key = std::ptr::from_ref(cell) as usize;
+    let fast_content = fast_cell_content(cell);
+    if fast_content == Some(false) {
+        return (0.0, 0.0);
+    }
+    if let Some(&widths) = engine.cell_widths_cache.get(&key) {
+        return widths;
+    }
+
+    // Structure ids are allocated as in the real layout, since they keep badges apart, and then
+    // handed out again.
+    let saved = (engine.measuring, engine.next_struct_id);
+    engine.measuring = true;
+    let widths = if fast_content.is_some() {
+        let prepared = prepare_cell_inline(cell, None, engine, &mut Vec::new());
+        let max = prepared.max_content_w;
+        let min = if wraps(cell.style.white_space) {
+            prepared.min_content_w
+        } else {
+            max
+        };
+        engine.prepared_cache.insert(key, prepared);
+        (min, max)
+    } else {
+        measure_block_cell_content(cell, engine)
+    };
+    (engine.measuring, engine.next_struct_id) = saved;
+    if engine.measuring {
+        // This table is measured once more when it is laid out.
+        engine.cell_widths_cache.insert(key, widths);
+    }
+    widths
+}
+
+/// Measures a cell with block, flex, grid, image or nested table content through Taffy.
+fn measure_block_cell_content(
+    cell: &StyledNode,
+    engine: &mut LayoutEngine<'_, '_>,
+) -> (f32, f32) {
+    let mut style = (*cell.style).clone();
+    if !matches!(style.display, Display::Flex | Display::InlineFlex | Display::Grid) {
+        style.display = Display::Block;
+    }
+    style.position = Position::Static;
+    style.width = Length::Auto;
+    style.min_width = Length::Auto;
+    style.max_width = Length::Auto;
+    style.margin = crate::css::EdgeLengths::default();
+    style.padding = crate::css::EdgeLengths::default();
+    for side in [
+        &mut style.border_top,
+        &mut style.border_right,
+        &mut style.border_bottom,
+        &mut style.border_left,
+    ] {
+        side.width = 0.0;
+    }
+
+    let mut taffy: TaffyTree<usize> = TaffyTree::new();
+    taffy.disable_rounding();
+    let mut payloads: Vec<TaffyNodePayload<'_>> = Vec::new();
+    let Some(root) = build_taffy_tree(
+        cell,
+        Some(Arc::new(style)),
+        false,
+        false,
+        f32::INFINITY,
+        f32::INFINITY,
+        &mut Vec::new(),
+        None,
+        &mut taffy,
+        &mut payloads,
+        engine,
+        &mut Vec::new(),
+    ) else {
+        return (0.0, 0.0);
+    };
+
+    let fonts = engine.fonts;
+    let mut width_at = |available: AvailableSpace| -> f32 {
+        compute_taffy_layout(&mut taffy, root, available, &payloads, fonts, true);
+        let w = taffy.layout(root).map_or(0.0, |l| l.size.width);
+        // The real layout rounds box edges to whole pixels and can lose up to one.
+        if w > 0.0 {
+            w + 1.0
+        } else {
+            0.0
+        }
+    };
+    let min = width_at(AvailableSpace::MinContent);
+    let max = width_at(AvailableSpace::MaxContent).max(min);
+
+    for payload in payloads {
+        if let TaffyNodePayload::InlineLeaf { prepared, .. } = payload {
+            engine.prepared_cache.insert(prepared.cache_key, prepared);
+        }
+    }
+    (min, max)
+}
+
+/// Returns the `(min, max)` width of a table cell including its padding and borders.
+fn measure_cell(
+    cell: &StyledNode,
+    borders_w: f32,
+    engine: &mut LayoutEngine<'_, '_>,
+) -> (f32, f32) {
+    let (min, max) = measure_cell_content(cell, engine);
+    let cs = &cell.style;
+    let mut frame_w = borders_w;
+    let mut pad_pct = 0.0f32;
+    for pad in [cs.padding.left, cs.padding.right] {
+        match pad {
+            Length::Auto => {}
+            Length::Px(px) => frame_w += px.max(0.0),
+            Length::Percent(pct) => pad_pct += pct.max(0.0),
+            Length::Calc { px, pct } => {
+                frame_w += px;
+                pad_pct += pct;
+            }
+        }
+    }
+    let frame_w = frame_w.max(0.0);
+    // Percentage padding resolves against the width of the cell itself.
+    let content_share = 1.0 - (pad_pct / 100.0).clamp(0.0, 0.9);
+    let mut min = (min + frame_w) / content_share;
+    let mut max = (max + frame_w) / content_share;
+    if let Length::Px(limit) = cs.max_width {
+        let limit = limit.max(frame_w);
+        min = min.min(limit);
+        max = max.min(limit);
+    }
+    if let Length::Px(floor) = cs.min_width {
+        min = min.max(floor);
+        max = max.max(floor);
+    }
+    (min, max.max(min))
+}
+
+/// Fills in the content minimum and maximum of every column from its single-column cells, and
+/// returns the minimums of the spanning cells, narrowest spans first.
+#[inline(never)]
+fn measure_table_columns(
+    columns: &mut [ColumnWidths],
+    placed_rows: &[Vec<PlacedCell<'_>>],
+    collapsed_borders: Option<&[Vec<[BorderSide; 4]>]>,
+    engine: &mut LayoutEngine<'_, '_>,
+) -> Vec<SpanMin> {
+    engine.prepared_cache.reserve(placed_rows.iter().map(Vec::len).sum());
+    let mut spans: Vec<SpanMin> = Vec::new();
+    for (r, row_cells) in placed_rows.iter().enumerate() {
+        for (ci, pc) in row_cells.iter().enumerate() {
+            let borders_w = match collapsed_borders {
+                Some(borders) => borders[r][ci][1].width + borders[r][ci][3].width,
+                None => pc.cell.style.border_right.width + pc.cell.style.border_left.width,
+            };
+            let (min, max) = measure_cell(pc.cell, borders_w, engine);
+            let colspan = pc.colspan.min(columns.len().saturating_sub(pc.col_idx));
+            if colspan == 1 {
+                let col = &mut columns[pc.col_idx];
+                col.min = col.min.max(min);
+                col.max = col.max.max(max);
+            } else if colspan > 1 {
+                spans.push(SpanMin {
+                    colspan,
+                    col_idx: pc.col_idx,
+                    min,
+                });
+            }
+        }
+    }
+    // Keep only the widest cell of each distinct span.
+    spans.sort_by(|a, b| {
+        (a.colspan, a.col_idx)
+            .cmp(&(b.colspan, b.col_idx))
+            .then(b.min.total_cmp(&a.min))
+    });
+    spans.dedup_by_key(|s| (s.colspan, s.col_idx));
+    spans
+}
+
+/// Raises column minimums until every spanning cell fits: first up to the column maximums, then
+/// past them, in columns without a specified width when the span has any.
+fn distribute_span_minimums(columns: &mut [ColumnWidths], spans: &[SpanMin], spacing: f32) {
+    for span in spans {
+        let cols = &mut columns[span.col_idx..span.col_idx + span.colspan];
+        let spanned: f32 = cols.iter().map(|c| c.min).sum();
+        let missing = span.min - spacing * (span.colspan - 1) as f32 - spanned;
+        if missing <= 0.0 {
+            continue;
+        }
+        let headroom: f32 = cols.iter().map(|c| c.max - c.min).sum();
+        if missing <= headroom {
+            let ratio = missing / headroom;
+            for c in cols {
+                c.min += (c.max - c.min) * ratio;
+            }
+            continue;
+        }
+        let any_auto = cols.iter().any(|c| !c.has_width);
+        let takes_more = |c: &ColumnWidths| !any_auto || !c.has_width;
+        let weights: f32 = cols.iter().filter(|c| takes_more(c)).map(|c| c.weight).sum();
+        for c in cols {
+            if takes_more(c) {
+                c.max += (missing - headroom) * (c.weight / weights);
+            }
+            c.min = c.max;
+        }
+    }
+}
+
+/// Shares `available` between the columns of an automatic layout table. Columns with a specified
+/// width get it first, and shrink towards their minimum only when the others need the room.
+fn share_table_width(columns: &[ColumnWidths], available: f32) -> Vec<f32> {
+    let sum = |has_width: bool, width: fn(&ColumnWidths) -> f32| -> f32 {
+        columns.iter().filter(|c| c.has_width == has_width).map(width).sum()
+    };
+    let auto_min = sum(false, |c| c.min);
+    let auto_max = sum(false, |c| c.max);
+    let auto_available = available - sum(true, |c| c.max);
+
+    // Position of a group of columns between its minimums (0) and its maximums (1).
+    let fraction = |available: f32, min: f32, max: f32| -> f32 {
+        if max > min {
+            ((available - min) / (max - min)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let lerp = |c: &ColumnWidths, f: f32| c.min + (c.max - c.min) * f;
+
+    if auto_available >= auto_max {
+        let spare = auto_available - auto_max;
+        let weights = sum(false, |c| c.weight).max(1.0);
+        columns
+            .iter()
+            .map(|c| if c.has_width { c.max } else { c.max + spare * (c.weight / weights) })
+            .collect()
+    } else if auto_available >= auto_min {
+        let f = fraction(auto_available, auto_min, auto_max);
+        columns.iter().map(|c| if c.has_width { c.max } else { lerp(c, f) }).collect()
+    } else {
+        let f = fraction(available - auto_min, sum(true, |c| c.min), sum(true, |c| c.max));
+        columns.iter().map(|c| if c.has_width { lerp(c, f) } else { c.min }).collect()
+    }
+}
+
+/// Applies the column minimums and maximums of automatic table layout to `col_widths`, which holds
+/// the plain proportional shares. Shares that already suit every cell are left as they are.
+/// Returns by how much the minimums exceed `available`.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn fit_columns_to_content(
+    col_widths: &mut Vec<f32>,
+    explicit_px: &[Option<f32>],
+    intrinsic_max: &[f32],
+    placed_rows: &[Vec<PlacedCell<'_>>],
+    collapsed_borders: Option<&[Vec<[BorderSide; 4]>]>,
+    available: f32,
+    spacing: f32,
+    engine: &mut LayoutEngine<'_, '_>,
+) -> f32 {
+    const EPS: f32 = 0.01;
+    let mut columns: Vec<ColumnWidths> = explicit_px
+        .iter()
+        .zip(intrinsic_max)
+        .map(|(explicit, est)| ColumnWidths {
+            weight: est.clamp(30.0, available.max(30.0)),
+            has_width: explicit.is_some(),
+            ..ColumnWidths::default()
+        })
+        .collect();
+    let spans = measure_table_columns(&mut columns, placed_rows, collapsed_borders, engine);
+    for (c, explicit) in columns.iter_mut().zip(explicit_px) {
+        // One long paragraph asks for no more than the whole table.
+        c.max = explicit.unwrap_or(c.max.min(available)).max(c.min);
+    }
+
+    let columns_fit = columns
+        .iter()
+        .zip(col_widths.iter())
+        .all(|(c, w)| w + EPS >= if c.has_width { c.min } else { c.max });
+    if columns_fit {
+        let mut end_x = vec![0.0f32; columns.len() + 1];
+        for (i, w) in col_widths.iter().enumerate() {
+            end_x[i + 1] = end_x[i] + w;
+        }
+        let spans_fit = spans.iter().all(|s| {
+            let spanned = end_x[s.col_idx + s.colspan] - end_x[s.col_idx];
+            spanned + spacing * (s.colspan - 1) as f32 + EPS >= s.min
+        });
+        if spans_fit {
+            return 0.0;
+        }
+    }
+
+    distribute_span_minimums(&mut columns, &spans, spacing);
+    *col_widths = share_table_width(&columns, available);
+    (columns.iter().map(|c| c.min).sum::<f32>() - available).max(0.0)
+}
+
+/// Returns the `(min, max)` outer width of a table inside a cell that is being measured.
+#[inline(never)]
+fn measure_nested_table(table_node: &StyledNode, engine: &mut LayoutEngine<'_, '_>) -> (f32, f32) {
+    let ts = &table_node.style;
+    let (_, col_specs) = collect_table_cols(table_node);
+    let (all_rows, placed_rows, grid_cols) = build_table_grid(table_node);
+    let num_cols = grid_cols.max(col_specs.len());
+    if all_rows.is_empty() || num_cols == 0 {
+        return (0.0, 0.0);
+    }
+    let is_collapse = ts.border_collapse == BorderCollapse::Collapse;
+    let spacing = if is_collapse { 0.0 } else { ts.border_spacing };
+    let collapsed_borders =
+        is_collapse.then(|| resolve_collapsed_cell_borders(&all_rows, &placed_rows, num_cols));
+
+    let mut columns = vec![ColumnWidths::default(); num_cols];
+    let mut spans =
+        measure_table_columns(&mut columns, &placed_rows, collapsed_borders.as_deref(), engine);
+    if ts.table_layout_fixed {
+        // Fixed layout ignores content and fits whatever width it gets.
+        spans.clear();
+        for c in &mut columns {
+            c.min = 0.0;
+        }
+    }
+    // Percentage widths depend on the table width, which is not known here.
+    let mut specify = |col_idx: usize, width: Length| {
+        if let Length::Px(px) = width {
+            if px > 0.0 {
+                let col = &mut columns[col_idx];
+                col.max = if col.has_width { col.max.max(px) } else { px };
+                col.has_width = true;
+            }
+        }
+    };
+    for (i, spec) in col_specs.iter().enumerate() {
+        specify(i, spec.width);
+    }
+    for pc in placed_rows.iter().flatten().filter(|pc| pc.colspan == 1) {
+        specify(pc.col_idx, pc.cell.style.width);
+    }
+    for c in &mut columns {
+        c.max = c.max.max(c.min);
+        c.weight = c.max.max(30.0);
+    }
+    distribute_span_minimums(&mut columns, &spans, spacing);
+
+    let frame_w = ts.padding.left.resolve_px(0.0).unwrap_or(0.0).max(0.0)
+        + ts.padding.right.resolve_px(0.0).unwrap_or(0.0).max(0.0)
+        + ts.border_left.width
+        + ts.border_right.width
+        + spacing * (num_cols + 1) as f32;
+    let min = frame_w + columns.iter().map(|c| c.min).sum::<f32>();
+    let max = match ts.width {
+        // `layout_table` shrinks a table with a specified width to the room it gets.
+        Length::Px(px) => px.max(min),
+        _ => frame_w + columns.iter().map(|c| c.max).sum::<f32>(),
+    };
+    (min, max)
+}
+
 /// Dedicated HTML Table layout (`<table>`, `<caption>`, `<colgroup>`, `<col>`, `<thead>`,
 /// `<tbody>`, `<tfoot>`, `<tr>`, `<th>`, `<td>`, and CSS `display: table-*`).
 /// Supports `colspan`, `rowspan`, `table-layout: fixed`, collapsed shared borders,
@@ -3584,7 +4192,7 @@ fn layout_table(
     let tid = engine.next_table_id;
     engine.next_table_id += 1;
 
-    let table_w = match table_node.style.width {
+    let mut table_w = match table_node.style.width {
         Length::Px(v) => v.min(available_width).max(1.0),
         Length::Percent(p) => (available_width * p / 100.0).max(1.0),
         Length::Calc { px, pct } => (available_width * (pct / 100.0) + px).max(1.0),
@@ -3634,32 +4242,13 @@ fn layout_table(
         .unwrap_or(0.0)
         .max(0.0);
 
-    let inner_table_w = (table_w
+    let mut inner_table_w = (table_w
         - tbl_pad_l
         - tbl_pad_r
         - table_node.style.border_left.width
         - table_node.style.border_right.width
         - spacing * ((num_cols + 1) as f32))
         .max(1.0);
-
-    // Optional `<caption>` laid out above table rows.
-    let caption_box: Option<LaidOutBox> = caption_node.map(|cap| {
-        let mut cap_style = (*cap.style).clone();
-        cap_style.display = Display::Block;
-        cap_style.width = Length::Px(table_w);
-        cap_style.box_sizing = crate::css::BoxSizing::BorderBox;
-        layout_subtree(
-            cap,
-            Some(Arc::new(cap_style)),
-            table_w.max(1.0),
-            0.0,
-            0.0,
-            engine,
-            struct_children,
-            Some(tid),
-        )
-    });
-    let caption_h = caption_box.as_ref().map_or(0.0, |c| c.height);
 
     // Pass 1: seed explicit column widths from `<colgroup>`/`<col>` and cells.
     let mut explicit_px: Vec<Option<f32>> = vec![None; num_cols];
@@ -3719,7 +4308,7 @@ fn layout_table(
             used_explicit += w;
         } else {
             auto_count += 1;
-            auto_weight_sum += intrinsic_max[i].clamp(30.0, inner_table_w);
+            auto_weight_sum += intrinsic_max[i].clamp(30.0, inner_table_w.max(30.0));
         }
     }
 
@@ -3734,7 +4323,7 @@ fn layout_table(
     } else if auto_weight_sum > 0.0 {
         for i in 0..num_cols {
             if explicit_px[i].is_none() {
-                let weight = intrinsic_max[i].clamp(30.0, inner_table_w);
+                let weight = intrinsic_max[i].clamp(30.0, inner_table_w.max(30.0));
                 col_widths[i] = (remaining * (weight / auto_weight_sum)).max(20.0);
             }
         }
@@ -3748,6 +4337,48 @@ fn layout_table(
         }
     }
 
+    let collapsed_borders = if is_collapse {
+        Some(resolve_collapsed_cell_borders(&all_rows, &placed_rows, num_cols))
+    } else {
+        None
+    };
+
+    if !fixed_layout {
+        // No column may be narrower than what its cells cannot wrap. When even that does not fit,
+        // the table grows past its container, as in browsers.
+        let overflow = fit_columns_to_content(
+            &mut col_widths,
+            &explicit_px,
+            &intrinsic_max,
+            &placed_rows,
+            collapsed_borders.as_deref(),
+            inner_table_w,
+            spacing,
+            engine,
+        );
+        table_w += overflow;
+        inner_table_w += overflow;
+    }
+
+    // Optional `<caption>` laid out above table rows.
+    let caption_box: Option<LaidOutBox> = caption_node.map(|cap| {
+        let mut cap_style = (*cap.style).clone();
+        cap_style.display = Display::Block;
+        cap_style.width = Length::Px(table_w);
+        cap_style.box_sizing = crate::css::BoxSizing::BorderBox;
+        layout_subtree(
+            cap,
+            Some(Arc::new(cap_style)),
+            table_w.max(1.0),
+            0.0,
+            0.0,
+            engine,
+            struct_children,
+            Some(tid),
+        )
+    });
+    let caption_h = caption_box.as_ref().map_or(0.0, |c| c.height);
+
     let start_x = table_node.style.border_left.width + tbl_pad_l + spacing;
     let mut col_x: Vec<f32> = Vec::with_capacity(num_cols);
     let mut cx = start_x;
@@ -3755,12 +4386,6 @@ fn layout_table(
         col_x.push(cx);
         cx += w + spacing;
     }
-
-    let collapsed_borders = if is_collapse {
-        Some(resolve_collapsed_cell_borders(&all_rows, &placed_rows, num_cols))
-    } else {
-        None
-    };
 
     let num_rows = all_rows.len();
     let mut row_heights: Vec<f32> = vec![0.0; num_rows];
@@ -3825,18 +4450,8 @@ fn layout_table(
             let c_pad_t = cs.padding.top.resolve_px(cell_w).unwrap_or(0.0).max(0.0);
             let c_pad_b = cs.padding.bottom.resolve_px(cell_w).unwrap_or(0.0).max(0.0);
             let pad_v = c_pad_t + c_borders[0].width + c_pad_b + c_borders[2].width;
-            let fast_eligible = !matches!(
-                cs.display,
-                Display::Flex | Display::InlineFlex | Display::Grid
-            ) && matches!(cs.height, Length::Auto | Length::Px(_))
-                && matches!(cs.min_height, Length::Auto | Length::Px(_))
-                && matches!(cs.max_height, Length::Auto | Length::Px(_))
-                && matches!(cs.min_width, Length::Auto)
-                && matches!(cs.max_width, Length::Auto);
 
-            let mut cbox = if let Some(has_inline) =
-                fast_eligible.then(|| cell_is_empty_or_inline_only(cell)).flatten()
-            {
+            let mut cbox = if let Some(has_inline) = fast_cell_content(cell) {
                 let w = cell_w.max(1.0);
                 let pad_l = c_pad_l + c_borders[3].width;
                 let pad_t = c_pad_t + c_borders[0].width;
@@ -3847,25 +4462,12 @@ fn layout_table(
                 let content_w = (w - pad_l - pad_r).max(0.0);
 
                 let (inline_h, box_content) = if has_inline {
-                    let mut frags = Vec::new();
-                    let my_href = match &cell.node.kind {
-                        DomNodeKind::Element(el) if el.tag == "a" => el.attr("href"),
-                        _ => None,
-                    };
-                    let my_anchor = match &cell.node.kind {
-                        DomNodeKind::Element(el) => el.id.as_deref(),
-                        _ => None,
-                    };
-                    collect_inline_fragments(
-                        &cell.children,
-                        my_href,
-                        my_anchor,
+                    let prepared = prepare_cell_inline(
+                        cell,
                         cell_struct_id,
-                        &mut frags,
                         engine,
                         &mut cell_struct_children,
                     );
-                    let prepared = prepare_inline(frags, engine.fonts);
                     let mut inline_layout = layout_prepared_inline(
                         &prepared,
                         Some(content_w.max(1.0)),
@@ -4570,6 +5172,317 @@ mod tests {
         let b_row = &table.children[2];
         assert_eq!(b_row.children[0].style.display, Display::Flex);
         assert_eq!(b_row.children[0].style.border_top.width, 0.0);
+    }
+
+    // --- Automatic table layout (issue #19) ---
+
+    /// Content width of an A4 page with 20 mm side margins, in CSS px.
+    const A4_CONTENT_W: f32 = 170.0 / 25.4 * 96.0;
+
+    fn layout_html(html: &str, width: f32) -> LayoutOutput {
+        let doc = parse_html(html);
+        let css = "body { margin: 0; font-family: serif; font-size: 14px; }
+                   table { border-collapse: collapse; } td, th { border: 1px solid #999; }";
+        let styled = compute_styles(&doc.body, &[css.to_string()], &test_ctx());
+        compute_layout(&styled.root, width, &FontRegistry::new(), &HashMap::new(), "en")
+    }
+
+    fn collect_boxes<'b>(b: &'b LaidOutBox, tags: &[&str], out: &mut Vec<&'b LaidOutBox>) {
+        if tags.contains(&b.tag.as_str()) {
+            out.push(b);
+        }
+        for ch in &b.children {
+            collect_boxes(ch, tags, out);
+        }
+    }
+
+    fn find<'b>(out: &'b LayoutOutput, tags: &[&str]) -> Vec<&'b LaidOutBox> {
+        let mut found = Vec::new();
+        collect_boxes(&out.root, tags, &mut found);
+        found
+    }
+
+    /// Lines of text of a box and its descendants, as `(text, right edge)`.
+    fn text_lines(b: &LaidOutBox) -> Vec<(String, f32)> {
+        let mut lines = Vec::new();
+        if let BoxContent::InlineText(il) = &b.content {
+            for line in &il.lines {
+                let text = line.runs.iter().map(|r| r.text.as_str()).collect();
+                let right = line.runs.iter().map(|r| r.x + r.width).fold(0.0, f32::max);
+                lines.push((text, b.content_x + right));
+            }
+        }
+        for ch in &b.children {
+            lines.extend(text_lines(ch));
+        }
+        lines
+    }
+
+    /// Asserts that no text or box sticks out of its cell, and returns the cells.
+    fn assert_cells_hold_content<'b>(out: &'b LayoutOutput) -> Vec<&'b LaidOutBox> {
+        fn assert_inside(b: &LaidOutBox, right: f32) {
+            for ch in &b.children {
+                assert!(ch.x + ch.width <= right + 0.6, "<{}> sticks out of its cell", ch.tag);
+                assert_inside(ch, right);
+            }
+        }
+        let cells = find(out, &["td", "th"]);
+        for cell in &cells {
+            let right = cell.x + cell.width;
+            for (text, text_right) in text_lines(cell) {
+                assert!(text_right <= right + 0.05, "{text:?} ends at {text_right}, cell at {right}");
+            }
+            assert_inside(cell, right);
+        }
+        cells
+    }
+
+    fn cell_text(cell: &LaidOutBox) -> Vec<String> {
+        text_lines(cell).into_iter().map(|(text, _)| text).collect()
+    }
+
+    const ISSUE_ROW: &str = r#"<tr>
+        <td style="white-space:nowrap">12/01/2026</td><td>Legal services rendered in the month</td>
+        <td style="white-space:nowrap">1001234-56.2026.8.26.0100</td><td>Senior associate, R$ 516,65/h</td>
+        <td style="white-space:nowrap">1:00</td><td style="white-space:nowrap">R$ 12.516,65</td></tr>"#;
+
+    #[test]
+    fn auto_table_gives_nowrap_columns_their_full_width() {
+        for collapse in ["collapse", "separate"] {
+            let html = format!(
+                r#"<table style="width:100%;border-collapse:{collapse}">{ISSUE_ROW}</table>"#
+            );
+            let out = layout_html(&html, A4_CONTENT_W);
+            let cells = assert_cells_hold_content(&out);
+            assert_eq!(cell_text(cells[2]), ["1001234-56.2026.8.26.0100"]);
+            assert_eq!(cell_text(cells[5]), ["R$ 12.516,65"]);
+            // The two cells that may wrap make the room.
+            assert!(cell_text(cells[1]).len() > 1 && cell_text(cells[3]).len() > 1);
+            let last = cells[5];
+            assert!(last.x + last.width <= A4_CONTENT_W + 0.05);
+            assert!((find(&out, &["table"])[0].width - A4_CONTENT_W).abs() < 0.05);
+        }
+    }
+
+    #[test]
+    fn auto_table_that_fits_keeps_its_proportional_shares() {
+        let html = r#"<table style="width:100%"><tr><td>Date</td><td>Consulting hours</td><td></td></tr>
+            <tr><td colspan="3">A note below the table that is a lot longer than the table is wide,
+            and therefore wraps, without having any say in how the columns share the width.</td></tr></table>"#;
+        let out = layout_html(html, 400.0);
+        let cells = assert_cells_hold_content(&out);
+        let doc = parse_html(html);
+        let css = "body { font-family: serif; font-size: 14px; } td { border: 1px solid #999; }";
+        let styled = compute_styles(&doc.body, &[css.to_string()], &test_ctx());
+        let (_, rows, _) = build_table_grid(&styled.root.children[0]);
+        let fonts = FontRegistry::new();
+        let weights: Vec<f32> = rows[0]
+            .iter()
+            .map(|pc| estimate_cell_max_width(pc.cell, &fonts, &mut String::new()).max(30.0))
+            .collect();
+        for (cell, weight) in cells.iter().zip(&weights) {
+            let share = 400.0 * weight / weights.iter().sum::<f32>();
+            assert!((cell.width - share).abs() < 0.01, "{} != {share}", cell.width);
+        }
+    }
+
+    #[test]
+    fn auto_table_does_not_cut_long_words_unless_css_lets_them_break() {
+        let word = "Pneumonoultramicroscopicsilicovolcanoconiosis";
+        let prose = "The quick brown fox jumps over the lazy dog. ".repeat(20);
+        let html = format!(
+            r#"<table style="width:100%"><tr><td>{word}</td><td>{prose}</td></tr></table>"#
+        );
+        let out = layout_html(&html, 500.0);
+        assert_eq!(cell_text(assert_cells_hold_content(&out)[0]), [word]);
+        assert!((find(&out, &["table"])[0].width - 500.0).abs() < 0.05);
+
+        // `break-word` alone does not lower the minimum, as in browsers.
+        let hash = "a1b2c3d4".repeat(30);
+        for (css, fits) in [
+            ("overflow-wrap:anywhere", true),
+            ("word-break:break-word;overflow-wrap:break-word", true),
+            ("word-break:break-all", true),
+            ("overflow-wrap:break-word", false),
+        ] {
+            let html = format!(
+                r#"<table style="width:100%"><tr><td>Hash</td><td style="{css}">{hash}</td></tr></table>"#
+            );
+            let out = layout_html(&html, 500.0);
+            let cells = assert_cells_hold_content(&out);
+            assert_eq!(cell_text(cells[0]), ["Hash"]);
+            assert_eq!(find(&out, &["table"])[0].width <= 500.05, fits, "{css}");
+        }
+    }
+
+    #[test]
+    fn auto_table_spreads_spanning_minimums_over_the_spanned_columns() {
+        let prose = "long text wraps here ".repeat(20);
+        let html = format!(
+            r#"<table style="width:100%"><tr><td colspan="2" style="white-space:nowrap">Invoice reference 1001234-56.2026.8.26.0100</td>
+            <td>{prose}</td></tr><tr><td>a</td><td>a</td><td>{prose}</td></tr></table>"#
+        );
+        let out = layout_html(&html, 500.0);
+        let cells = assert_cells_hold_content(&out);
+        assert_eq!(cell_text(cells[0]).len(), 1);
+        assert!((cells[3].width + cells[2].width - cells[0].width).abs() < 0.05);
+        // Equal columns share equally, apart from the left border only the first one has.
+        assert!((cells[2].width - 1.0 - cells[3].width).abs() < 0.05);
+        assert!((cells[1].x + cells[1].width - 500.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn auto_table_overflows_when_its_minimums_do_not_fit() {
+        let html = r#"<table style="width:300px;background:#eee"><caption>Caption</caption>
+            <thead><tr><th>A</th><th>B</th></tr></thead><tr>
+            <td style="white-space:nowrap">the first cell that cannot wrap at all</td>
+            <td style="white-space:nowrap">the second cell that cannot wrap at all</td></tr></table>"#;
+        let out = layout_html(html, 320.0);
+        let cells = assert_cells_hold_content(&out);
+        assert!(cells[3].x >= cells[2].x + cells[2].width - 0.05);
+        let table = find(&out, &["table"])[0];
+        let columns_w = cells[2].width + cells[3].width;
+        assert!(table.width > 320.0 && (table.width - columns_w).abs() < 0.05);
+        // Everything that paints across the table grows with it.
+        for b in find(&out, &["caption", "thead", "tr"]) {
+            assert!((b.width - columns_w).abs() < 1.0, "<{}> is {} wide", b.tag, b.width);
+        }
+    }
+
+    #[test]
+    fn fixed_table_ignores_content_widths() {
+        let html = format!(
+            r#"<table style="width:100%;table-layout:fixed"><col style="width:100px">{ISSUE_ROW}</table>"#
+        );
+        let out = layout_html(&html, 600.0);
+        let widths: Vec<f32> = find(&out, &["td"]).iter().map(|c| c.width).collect();
+        assert_eq!(widths, [100.0; 6]);
+    }
+
+    #[test]
+    fn nested_fixed_table_does_not_hold_its_column_open() {
+        let long = "text that may not wrap and is far too long for this table";
+        let html = format!(
+            r#"<table style="width:300px"><tr><td><table style="width:100%;table-layout:fixed"><tr>
+            <td style="white-space:nowrap">{long}</td><td style="white-space:nowrap">{long}</td>
+            </tr></table></td></tr></table>"#
+        );
+        let out = layout_html(&html, 600.0);
+        assert!((find(&out, &["table"])[0].width - 300.0).abs() < 0.05);
+        let cells = find(&out, &["td"]);
+        assert!((cells[1].width - cells[2].width).abs() < 0.05);
+    }
+
+    #[test]
+    fn auto_table_raises_specified_widths_to_the_column_minimum() {
+        let prose = "some prose that wraps ".repeat(20);
+        for cols in [
+            r#"<col style="width:20px"><col style="width:70%"><col>"#,
+            r#"<col style="width:1px"><col style="width:900px"><col>"#,
+            r#"<col style="width:5%"><col style="width:90%"><col style="width:5%">"#,
+        ] {
+            let html = format!(
+                r#"<table style="width:100%">{cols}<tr><td style="white-space:nowrap">12/01/2026 10:00</td>
+                <td>{prose}</td><td style="white-space:nowrap">R$ 12.516,65</td></tr></table>"#
+            );
+            let out = layout_html(&html, 500.0);
+            let cells = assert_cells_hold_content(&out);
+            assert_eq!(cell_text(cells[2]), ["R$ 12.516,65"]);
+            assert!(cells[2].x + cells[2].width <= 500.05, "{cols}");
+        }
+    }
+
+    #[test]
+    fn auto_table_minimums_cover_every_kind_of_cell_content() {
+        let prose = "some prose that wraps ".repeat(30);
+        let nowrap = "white-space:nowrap";
+        for cell in [
+            format!(r#"<td style="{nowrap}">R$ <b style="font-size:22px">12.516,65</b> net</td>"#),
+            format!(r#"<td>Total <span style="{nowrap}">R$ <b>12.516,65</b> and <i>more</i></span></td>"#),
+            format!(r#"<td style="{nowrap};padding:4px 10%">R$ 12.516,65 with padding</td>"#),
+            format!(r#"<td style="{nowrap};padding:0 9px;border:5px solid red">R$ 12.516,65</td>"#),
+            format!(r#"<td style="{nowrap}">is <span style="background:red;padding:0 14px">overdue now</span></td>"#),
+            format!(r#"<td style="{nowrap}"><code style="background:#eee;padding:0 9px">Ctrl</code><code style="background:#eee;padding:0 9px">C</code></td>"#),
+            format!(r#"<td style="white-space:pre">two   preserved   gaps</td>"#),
+            format!(r#"<td><span style="display:inline-block;padding:2px 9px;{nowrap}">Paid in full today</span></td>"#),
+            format!(r#"<td style="{nowrap}">Now <span style="display:inline-block;padding:0 9px">paid in full</span> yes</td>"#),
+            format!(r#"<td><div style="padding:0 7px"><p style="{nowrap};margin:0 3px">block text on a line</p></div></td>"#),
+            format!(r#"<td style="display:flex;gap:8px;{nowrap}"><span>left side</span><span>right side</span></td>"#),
+            r#"<td><svg width="140" height="20"><rect width="140" height="20"/></svg></td>"#.to_string(),
+            r#"<td><div style="width:130px;height:9px;background:red"></div></td>"#.to_string(),
+            format!(r#"<td><table><tr><td style="{nowrap}">nested R$ 12.516,65</td><td>Unbreakable</td></tr></table></td>"#),
+            format!(r#"<td><table style="width:100%"><tr><td><table><tr><td style="{nowrap}">twice nested text</td></tr></table></td></tr></table></td>"#),
+        ] {
+            let html = format!(
+                r#"<table style="width:100%"><tr>{cell}<td>{prose}</td></tr></table>"#
+            );
+            let out = layout_html(&html, 330.0);
+            let table = find(&out, &["table"])[0];
+            assert!(table.width <= 330.05, "{cell} overflows: {}", table.width);
+            let cells = assert_cells_hold_content(&out);
+            let first = cell_text(cells[0]).len();
+            // Text that may not wrap stays on one line; the nested table has one line per cell,
+            // and boxes are laid out beside the text.
+            let expected = match cells[0].children.len() {
+                0 if cell.starts_with("<td>Total") => 3,
+                0 => 1,
+                _ => first,
+            };
+            assert!(first <= expected, "{cell} has {first} lines");
+        }
+    }
+
+    #[test]
+    fn auto_table_lets_relative_images_shrink_and_honors_cell_width_limits() {
+        let svg = |css: &str| {
+            format!(r#"<svg width="900" height="90" style="{css}"><rect width="900" height="90"/></svg>"#)
+        };
+        for (cell, fits) in [
+            (format!("<td>{}</td>", svg("width:auto;max-width:100%")), true),
+            (format!("<td>{}</td>", svg("width:100%")), true),
+            (format!("<td>{}</td>", svg("")), false),
+            (format!(r#"<td style="max-width:90px;white-space:nowrap">{}</td>"#, "text ".repeat(90)), true),
+        ] {
+            let html = format!(r#"<table style="width:100%"><tr>{cell}<td>Invoice</td></tr></table>"#);
+            let out = layout_html(&html, 300.0);
+            assert_eq!(find(&out, &["table"])[0].width <= 300.05, fits, "{cell}");
+        }
+    }
+
+    #[test]
+    fn auto_table_narrower_than_the_smallest_column_share_does_not_panic() {
+        let out = layout_html(r#"<table style="width:12px"><tr><td>wide text</td></tr></table>"#, 300.0);
+        assert_eq!(cell_text(assert_cells_hold_content(&out)[0]), ["wide", "text"]);
+    }
+
+    #[test]
+    fn measuring_nested_tables_stays_linear() {
+        let mut html = "innermost".to_string();
+        for _ in 0..24 {
+            html = format!("<table><tr><td>x</td><td>{html}</td></tr></table>");
+        }
+        // Exponential work per level would not finish.
+        let out = layout_html(&html, 600.0);
+        assert_eq!(find(&out, &["table"]).len(), 24);
+    }
+
+    #[test]
+    fn shared_widths_fill_the_table_between_minimums_and_maximums() {
+        let col = |min: f32, max: f32, has_width: bool| ColumnWidths {
+            min,
+            max,
+            weight: max,
+            has_width,
+        };
+        let columns = [col(50.0, 100.0, true), col(20.0, 220.0, false), col(30.0, 130.0, false)];
+        // Maximums fit: the spare width goes to the columns without a specified width.
+        assert_eq!(share_table_width(&columns, 800.0), [100.0, 440.0, 260.0]);
+        // Specified widths hold while the others can shrink, in proportion to `max - min`.
+        assert_eq!(share_table_width(&columns, 300.0), [100.0, 120.0, 80.0]);
+        assert_eq!(share_table_width(&columns, 150.0), [100.0, 20.0, 30.0]);
+        // Then the specified widths give way, down to their minimums and no further.
+        assert_eq!(share_table_width(&columns, 125.0), [75.0, 20.0, 30.0]);
+        assert_eq!(share_table_width(&columns, 60.0), [50.0, 20.0, 30.0]);
     }
 
     #[test]
