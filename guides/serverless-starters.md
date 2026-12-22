@@ -19,7 +19,7 @@ Every snippet below is verified against the actual `@pdfs/lambda-pdf` `v0.8.7` p
   "name": "lambda-pdf-aws-starter",
   "type": "module",
   "dependencies": {
-    "@pdfs/lambda-pdf": "^0.8.7"
+    "@pdfs/lambda-pdf": "^0.8.8"
   }
 }
 ```
@@ -237,7 +237,7 @@ Runs on standard Node.js 22 (`256 MiB` RAM) with zero Dockerfile or Chromium pac
   "main": "index.mjs",
   "dependencies": {
     "@google-cloud/functions-framework": "^3.4.0",
-    "@pdfs/lambda-pdf": "^0.8.7"
+    "@pdfs/lambda-pdf": "^0.8.8"
   }
 }
 ```
@@ -306,7 +306,7 @@ Headless Chromium routinely OOMs or fails sandbox checks under Azure Functions C
   "main": "src/functions/*.mjs",
   "dependencies": {
     "@azure/functions": "^4.6.0",
-    "@pdfs/lambda-pdf": "^0.8.7"
+    "@pdfs/lambda-pdf": "^0.8.8"
   }
 }
 ```
