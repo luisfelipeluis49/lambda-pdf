@@ -16,8 +16,8 @@ use crate::css::{
 use crate::fonts::FontRegistry;
 use crate::html::DomNodeKind;
 use crate::inline::{
-    apply_ellipsis_to_layout, layout_prepared_inline, measure_prepared_inline, prepare_inline,
-    InlineFragment, InlineLayout, PreparedInline,
+    apply_ellipsis_to_layout, is_css_space, layout_prepared_inline, measure_prepared_inline,
+    prepare_inline, InlineFragment, InlineLayout, PreparedInline,
 };
 use crate::paginate::{BreakCandidate, RepeatableTableHeader};
 use crate::svg::{decode_svg_data_uri, looks_like_svg_bytes, parse_svg, ParsedSvg};
@@ -951,7 +951,8 @@ fn has_only_inline_children(sn: &StyledNode) -> bool {
             return false;
         }
         match &ch.node.kind {
-            DomNodeKind::Text(t) if t.trim().is_empty() && ch.style.white_space == WhiteSpace::Normal => {}
+            DomNodeKind::Text(t)
+                if t.chars().all(is_css_space) && ch.style.white_space == WhiteSpace::Normal => {}
             _ => saw_non_empty = true,
         }
     }
@@ -1582,7 +1583,7 @@ fn build_form_control(
                         if cel.tag == "option" {
                             let mut txt = String::new();
                             gather_plain_text(ch, &mut txt);
-                            let txt = txt.trim().to_string();
+                            let txt = txt.trim_matches(is_css_space).to_string();
                             let (tw, _, _) =
                                 crate::inline::measure_text_width(&txt, eff_style, fonts);
                             *max_w = (*max_w).max(tw);
@@ -1621,7 +1622,7 @@ fn build_form_control(
         "textarea" => {
             let mut raw = String::new();
             gather_plain_text(sn, &mut raw);
-            let (text, is_placeholder) = if !raw.trim().is_empty() {
+            let (text, is_placeholder) = if !raw.chars().all(is_css_space) {
                 (raw, false)
             } else if let Some(ph) = el.attr("placeholder") {
                 (ph.to_string(), true)
@@ -2244,7 +2245,7 @@ fn build_taffy_tree<'a>(
      -> Option<NodeId> {
         let has_meaningful = nodes.iter().any(|n| match &n.node.kind {
             DomNodeKind::Text(t) => {
-                !t.trim().is_empty()
+                !t.chars().all(is_css_space)
                     || matches!(n.style.white_space, WhiteSpace::Pre | WhiteSpace::PreWrap)
             }
             DomNodeKind::Element(_) => true,
@@ -2469,7 +2470,7 @@ fn build_taffy_tree<'a>(
         );
         // Skip pure whitespace text nodes directly inside flex/grid containers.
         if let DomNodeKind::Text(t) = &ch.node.kind {
-            if t.trim().is_empty() {
+            if t.chars().all(is_css_space) {
                 continue;
             }
         }
@@ -3186,7 +3187,7 @@ fn cell_is_empty_or_inline_only(sn: &StyledNode) -> Option<bool> {
         }
         match &ch.node.kind {
             DomNodeKind::Text(t)
-                if t.trim().is_empty() && ch.style.white_space == WhiteSpace::Normal => {}
+                if t.chars().all(is_css_space) && ch.style.white_space == WhiteSpace::Normal => {}
             _ => saw_non_empty = true,
         }
     }
@@ -4304,7 +4305,8 @@ fn cell_rowspan(sn: &StyledNode) -> usize {
 
 fn estimate_cell_max_width(cell: &StyledNode, fonts: &FontRegistry, scratch: &mut String) -> f32 {
     gather_plain_text(cell, scratch);
-    let (w, _, _) = crate::inline::measure_text_width(scratch.trim(), &cell.style, fonts);
+    let text = scratch.trim_matches(is_css_space);
+    let (w, _, _) = crate::inline::measure_text_width(text, &cell.style, fonts);
     w + cell.style.padding.left.resolve_px(0.0).unwrap_or(0.0).max(0.0)
         + cell.style.padding.right.resolve_px(0.0).unwrap_or(0.0).max(0.0)
         + cell.style.border_left.width
@@ -4318,7 +4320,7 @@ fn gather_plain_text(sn: &StyledNode, out: &mut String) {
             if !out.is_empty() && !t.starts_with(' ') {
                 out.push(' ');
             }
-            out.push_str(t.trim());
+            out.push_str(t.trim_matches(is_css_space));
         }
         DomNodeKind::Element(_) => {
             for ch in &sn.children {
