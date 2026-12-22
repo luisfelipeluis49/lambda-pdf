@@ -432,6 +432,7 @@ Use `@pdfs/lambda-pdf/workers` + `@pdfs/lambda-pdf/wasm-lite` (**2.442 MiB** gzi
 
 ```ts
 // worker.ts
+// npm package only. Installed from JSR, import "../node_modules/@pdfs/lambda-pdf/_wasm/lambda_pdf_wasm.wasm" instead.
 import wasm from "@pdfs/lambda-pdf/wasm-lite.wasm";
 import { init, pdf } from "@pdfs/lambda-pdf/workers";
 import {

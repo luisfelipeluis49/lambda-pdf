@@ -8,7 +8,7 @@
  *
  * @example Cloudflare Worker (ES Module format)
  * ```ts
- * import wasm from "@pdfs/lambda-pdf/wasm";
+ * import wasm from "../node_modules/@pdfs/lambda-pdf/_wasm/lambda_pdf_wasm.wasm";
  * import { init, pdf } from "@pdfs/lambda-pdf/workers";
  *
  * init(wasm);
@@ -89,7 +89,7 @@ let registeredModule: WebAssembly.Module | null = null;
 export function init(wasmModule: WebAssembly.Module): void {
   if (!(wasmModule instanceof WebAssembly.Module)) {
     throw new TypeError(
-      'init() requires a pre-compiled WebAssembly.Module (e.g. `import wasm from "@pdfs/lambda-pdf/wasm"`).',
+      'init() requires a pre-compiled WebAssembly.Module (e.g. `import wasm from "../node_modules/@pdfs/lambda-pdf/_wasm/lambda_pdf_wasm.wasm"`).',
     );
   }
   if (registeredModule === wasmModule) {
