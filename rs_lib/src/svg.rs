@@ -10,6 +10,7 @@ use skia_safe::{
 use crate::css::{parse_color, Direction, UnicodeBidi};
 use crate::fonts::{FontRegistry, TextFontRuns};
 use crate::html::decode_html_entities;
+use crate::inline::is_css_space;
 use crate::shaping::{needs_complex_shaping, shape_run_with_options, ShapeOptions};
 
 const MAX_SVG_DEPTH: usize = 256;
@@ -3617,13 +3618,13 @@ fn render_text_node<'a>(
     // Trim leading whitespace on first segment and trailing whitespace on last segment
     // (SVG default whitespace handling).
     if let Some(first) = segments.first_mut() {
-        let trimmed = first.text.trim_start();
+        let trimmed = first.text.trim_start_matches(is_css_space);
         if trimmed.len() != first.text.len() {
             first.text = trimmed.to_string();
         }
     }
     if let Some(last) = segments.last_mut() {
-        let trimmed = last.text.trim_end();
+        let trimmed = last.text.trim_end_matches(is_css_space);
         if trimmed.len() != last.text.len() {
             last.text = trimmed.to_string();
         }

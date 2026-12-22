@@ -4,6 +4,8 @@ pub mod fonts;
 pub mod html;
 pub mod inline;
 pub mod layout;
+#[cfg(test)]
+mod nbsp_tests;
 pub mod paginate;
 pub mod pdf_post;
 pub mod render;

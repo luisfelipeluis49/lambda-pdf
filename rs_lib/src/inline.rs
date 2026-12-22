@@ -236,6 +236,19 @@ pub fn is_combining_mark(ch: char) -> bool {
     )
 }
 
+/// White space that CSS collapses (css-text-3 "document white space"). Every other Unicode space,
+/// including U+00A0, is content.
+#[inline]
+pub fn is_css_space(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\n' | '\r' | '\x0C')
+}
+
+/// Spaces that forbid a line break on both sides (UAX #14 class GL).
+#[inline]
+fn is_no_break_space(ch: char) -> bool {
+    matches!(ch, '\u{00A0}' | '\u{2007}' | '\u{202F}')
+}
+
 pub fn apply_text_transform(text: &str, transform: TextTransform) -> String {
     match transform {
         TextTransform::None => text.to_string(),
@@ -740,6 +753,13 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
                     continue;
                 }
 
+                // UAX #14 LB12/LB12a: no break beside a no-break space, except after a hyphen.
+                if is_no_break_space(c)
+                    || (c != '-' && chars.peek().is_some_and(|&nc| is_no_break_space(nc)))
+                {
+                    continue;
+                }
+
                 if word_break == WordBreak::BreakAll {
                     break;
                 }
@@ -778,6 +798,9 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
                         } else {
                             break;
                         }
+                    }
+                    if chars.peek().is_some_and(|&nc| is_no_break_space(nc)) {
+                        continue;
                     }
                     break;
                 }
@@ -1781,7 +1804,7 @@ fn shape_and_reorder_line_runs(
     let mut total_w = 0.0f32;
     for ((run, lvl), face_info) in leveled.iter_mut().zip(run_face_indices.into_iter()) {
         let is_rtl = (*lvl & 1) == 1;
-        let pad_x = if run.inline_bg.is_some() && !run.text.trim().is_empty() {
+        let pad_x = if run.inline_bg.is_some() && !run.text.chars().all(is_css_space) {
             run.inline_pad.left + run.inline_pad.right
         } else {
             0.0
@@ -1900,7 +1923,7 @@ pub fn apply_ellipsis_to_layout(layout: &mut InlineLayout, max_width: f32, fonts
                     cur += step;
                     cut = byte_idx + ch.len_utf8();
                 }
-                let trimmed = run.text[..cut].trim_end();
+                let trimmed = run.text[..cut].trim_end_matches(is_css_space);
                 let mut truncated = trimmed.to_string();
                 truncated.push('\u{2026}');
                 let w = cached.measure_str_fast(&truncated, ls, ws) + pad_x;
