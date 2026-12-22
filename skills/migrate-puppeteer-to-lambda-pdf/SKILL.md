@@ -93,6 +93,7 @@ const pdfBytes: Uint8Array = await pdf(html, options);
 Use `@pdfs/lambda-pdf/workers` with a static `.wasm` import so Wrangler bundles only ~14 KB JS + the compiled Wasm module (choose `@pdfs/lambda-pdf/wasm` for full embedded Sans/Serif/Mono or `@pdfs/lambda-pdf/wasm-lite` for maximum Free-Plan headroom):
 
 ```ts
+// npm package only. Installed from JSR, import "../node_modules/@pdfs/lambda-pdf/_wasm/lambda_pdf_wasm.wasm" instead.
 import wasm from "@pdfs/lambda-pdf/wasm-lite"; // or "@pdfs/lambda-pdf/wasm"
 import { init, pdf } from "@pdfs/lambda-pdf/workers";
 

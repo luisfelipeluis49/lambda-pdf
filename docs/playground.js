@@ -2015,7 +2015,7 @@ function generateSnippet(tab, opts) {
   if (tab === "workers") {
     return {
       filename: "src/index.ts — Cloudflare Workers (Free Plan, 0 nodejs_compat)",
-      code: `import wasm from "@pdfs/lambda-pdf/wasm";
+      code: `import wasm from "../node_modules/@pdfs/lambda-pdf/_wasm/lambda_pdf_wasm.wasm";
 import { init, pdf } from "@pdfs/lambda-pdf/workers";
 
 // Pre-compiled static Wasm module (< 2.8 MiB gzipped; 2.44 MiB with wasm-lite)
