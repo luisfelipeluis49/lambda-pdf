@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use base64::Engine;
 use skia_safe::{
@@ -8,10 +9,14 @@ use skia_safe::{
 };
 
 use crate::css::{parse_color, Direction, UnicodeBidi};
-use crate::fonts::{FontRegistry, TextFontRuns};
+use crate::fonts::{CachedFont, FontRegistry, ResolvedFontSlot, TextFontRuns};
 use crate::html::decode_html_entities;
 use crate::inline::is_css_space;
-use crate::shaping::{needs_complex_shaping, shape_run_with_options, ShapeOptions};
+use crate::missing_glyph::{absent_kind, draw_unshaped, AbsentKind};
+use crate::shaping::{
+    compute_line_bidi_levels, needs_complex_shaping, reorder_bidi_levels, shape_run_with_options,
+    ShapeOptions, ShapedRun,
+};
 
 const MAX_SVG_DEPTH: usize = 256;
 const MAX_USE_DEPTH: usize = 16;
@@ -3582,6 +3587,153 @@ struct TextSegment {
     dy: f32,
 }
 
+/// Single-font part of a text segment, in visual order.
+struct SvgTextPiece {
+    text: String,
+    cached: Rc<CachedFont>,
+    shaped: Option<ShapedRun>,
+    width: f32,
+}
+
+/// Resolves fonts for a text segment and shapes it. Returns the segment's leading font (used
+/// for its vertical metrics) and its pieces.
+#[inline(never)]
+fn layout_svg_text(
+    text: &str,
+    style: &SvgStyle,
+    fonts: &FontRegistry,
+) -> (Rc<CachedFont>, Vec<SvgTextPiece>) {
+    let piece = |text: &str, cached: Rc<CachedFont>, direction, unicode_bidi| {
+        let shaped = if needs_complex_shaping(text, direction, unicode_bidi) {
+            shape_run_with_options(
+                &cached.raw_bytes,
+                cached.size_px,
+                text,
+                direction,
+                unicode_bidi,
+                0.0,
+                0.0,
+                ShapeOptions {
+                    variation_wght: cached.variation_wght,
+                    features: &[],
+                    replace_missing: fonts.replace_missing(),
+                },
+            )
+        } else {
+            None
+        };
+        let width = shaped
+            .as_ref()
+            .map(|sh| sh.advance_width)
+            .unwrap_or_else(|| cached.measure_str_fast(text, 0.0, 0.0));
+        SvgTextPiece {
+            text: text.to_string(),
+            cached,
+            shaped,
+            width,
+        }
+    };
+
+    let runs = match fonts.itemize_text(
+        text,
+        &style.font_family,
+        style.font_size,
+        style.font_weight,
+        style.font_italic,
+    ) {
+        TextFontRuns::Single(slot) => vec![(0, text.len(), slot)],
+        TextFontRuns::Multiple(runs) => runs,
+    };
+    let lead = fonts.resolve_cached_slot(runs[0].2, style.font_size);
+    let lead_covers_all = runs.len() == 1
+        || text
+            .chars()
+            .all(|ch| lead.has_glyph(ch) || absent_kind(ch) != AbsentKind::Visible);
+    if lead_covers_all {
+        let whole = piece(text, Rc::clone(&lead), style.direction, style.unicode_bidi);
+        return (lead, vec![whole]);
+    }
+
+    // Several fonts: split at font and BiDi level changes, then order the parts visually.
+    let levels = compute_line_bidi_levels(text, style.direction, style.unicode_bidi);
+    let mut parts: Vec<((usize, usize, ResolvedFontSlot), u8)> = Vec::new();
+    for (start, end, slot) in runs {
+        let mut from = start;
+        for (rel, _) in text[start..end].char_indices().skip(1) {
+            let at = start + rel;
+            if levels[at] != levels[from] {
+                parts.push(((from, at, slot), levels[from]));
+                from = at;
+            }
+        }
+        parts.push(((from, end, slot), levels[from]));
+    }
+    reorder_bidi_levels(&mut parts);
+    let pieces = parts
+        .into_iter()
+        .map(|((start, end, slot), level)| {
+            let sub = &text[start..end];
+            let cached = fonts.resolve_cached_slot(slot, style.font_size);
+            if level & 1 == 1 {
+                piece(sub, cached, Direction::Rtl, UnicodeBidi::BidiOverride)
+            } else {
+                piece(sub, cached, Direction::Ltr, UnicodeBidi::Normal)
+            }
+        })
+        .collect();
+    (lead, pieces)
+}
+
+#[inline(never)]
+fn draw_svg_text(
+    canvas: &Canvas,
+    pieces: &[SvgTextPiece],
+    style: &SvgStyle,
+    x: f32,
+    y: f32,
+    paint: &Paint,
+    fonts: &FontRegistry,
+) {
+    let mut x = x;
+    for piece in pieces {
+        let origin = Point::new(x, y);
+        x += piece.width;
+        let Some(shaped) = piece.shaped.as_ref().filter(|sh| !sh.glyphs.is_empty()) else {
+            let text = &piece.text;
+            draw_unshaped(
+                canvas,
+                fonts,
+                &style.font_family,
+                &piece.cached,
+                text,
+                origin,
+                (0.0, 0.0),
+                paint,
+            );
+            continue;
+        };
+        fonts.record_missing(&style.font_family, &shaped.missing);
+        let mut builder = TextBlobBuilder::new();
+        let text_bytes = piece.text.as_bytes();
+        let max_c = text_bytes.len().saturating_sub(1) as u32;
+        let (glyphs, positions, utf8_buf, clusters) = builder.alloc_run_text_pos(
+            &piece.cached.font,
+            shaped.glyphs.len(),
+            text_bytes.len(),
+            None,
+        );
+        utf8_buf.copy_from_slice(text_bytes);
+        for (i, g) in shaped.glyphs.iter().enumerate() {
+            glyphs[i] = g.glyph_id;
+            positions[i] = Point::new(g.x_pos, g.y_pos);
+            clusters[i] = g.cluster.min(max_c);
+        }
+        if let Some(blob) = builder.make() {
+            canvas.draw_text_blob(&blob, origin, paint);
+        }
+    }
+}
+
 #[inline(never)]
 fn render_text_node<'a>(
     canvas: &Canvas,
@@ -3654,49 +3806,10 @@ fn render_text_node<'a>(
         let mut chunk_w = 0.0f32;
         let mut seg_metrics = Vec::with_capacity(chunk_end - chunk_start);
         for seg in &segments[chunk_start..chunk_end] {
-            let slot = match ctx.fonts.itemize_text(
-                &seg.text,
-                &seg.style.font_family,
-                seg.style.font_size,
-                seg.style.font_weight,
-                seg.style.font_italic,
-            ) {
-                TextFontRuns::Single(s) => Some(s),
-                TextFontRuns::Multiple(runs) => runs.first().map(|&(_, _, s)| s),
-            };
-            let cached = match slot {
-                Some(s) => ctx.fonts.resolve_cached_slot(s, seg.style.font_size),
-                None => ctx.fonts.resolve_cached(
-                    &seg.style.font_family,
-                    seg.style.font_size,
-                    seg.style.font_weight,
-                    seg.style.font_italic,
-                ),
-            };
-            let complex = needs_complex_shaping(&seg.text, seg.style.direction, seg.style.unicode_bidi);
-            let shaped = if complex {
-                shape_run_with_options(
-                    &cached.raw_bytes,
-                    cached.size_px,
-                    &seg.text,
-                    seg.style.direction,
-                    seg.style.unicode_bidi,
-                    0.0,
-                    0.0,
-                    ShapeOptions {
-                        variation_wght: cached.variation_wght,
-                        features: &[],
-                    },
-                )
-            } else {
-                None
-            };
-            let w = shaped
-                .as_ref()
-                .map(|sh| sh.advance_width)
-                .unwrap_or_else(|| cached.measure_str_fast(&seg.text, 0.0, 0.0));
+            let (cached, pieces) = layout_svg_text(&seg.text, &seg.style, ctx.fonts);
+            let w: f32 = pieces.iter().map(|p| p.width).sum();
             chunk_w += seg.dx + w;
-            seg_metrics.push((w, cached, shaped));
+            seg_metrics.push((w, cached, pieces));
         }
 
         let anchor = segments[chunk_start].style.text_anchor;
@@ -3714,7 +3827,7 @@ fn render_text_node<'a>(
             draw_x += seg.dx;
             cursor_y += seg.dy;
 
-            let (w, ref cached, ref shaped_opt) = seg_metrics[offset_i];
+            let (w, ref cached, ref pieces) = seg_metrics[offset_i];
             if !seg.text.is_empty() && seg.opacity > 0.001 && !seg.style.visibility_hidden {
                 let baseline_shift = match seg.style.dominant_baseline {
                     DominantBaseline::Auto => 0.0,
@@ -3736,51 +3849,11 @@ fn render_text_node<'a>(
                     canvas.save_layer_alpha_f(None, seg.opacity);
                 }
 
-                let shaped_blob = shaped_opt.as_ref().and_then(|shaped| {
-                    if shaped.glyphs.is_empty() {
-                        return None;
-                    }
-                    let mut builder = TextBlobBuilder::new();
-                    let text_bytes = seg.text.as_bytes();
-                    let max_c = text_bytes.len().saturating_sub(1) as u32;
-                    let (glyphs, positions, utf8_buf, clusters) = builder.alloc_run_text_pos(
-                        &cached.font,
-                        shaped.glyphs.len(),
-                        text_bytes.len(),
-                        None,
-                    );
-                    utf8_buf.copy_from_slice(text_bytes);
-                    for (i, g) in shaped.glyphs.iter().enumerate() {
-                        glyphs[i] = g.glyph_id;
-                        positions[i] = Point::new(g.x_pos, g.y_pos);
-                        clusters[i] = g.cluster.min(max_c);
-                    }
-                    builder.make()
-                });
-
                 if let Some(fill_paint) = build_fill_paint(&seg.style, &text_bounds, ctx) {
-                    if let Some(ref blob) = shaped_blob {
-                        canvas.draw_text_blob(blob, Point::new(draw_x, draw_y), &fill_paint);
-                    } else {
-                        canvas.draw_str(
-                            &seg.text,
-                            Point::new(draw_x, draw_y),
-                            &cached.font,
-                            &fill_paint,
-                        );
-                    }
+                    draw_svg_text(canvas, pieces, &seg.style, draw_x, draw_y, &fill_paint, ctx.fonts);
                 }
                 if let Some(stroke_paint) = build_stroke_paint(&seg.style, &text_bounds, ctx) {
-                    if let Some(ref blob) = shaped_blob {
-                        canvas.draw_text_blob(blob, Point::new(draw_x, draw_y), &stroke_paint);
-                    } else {
-                        canvas.draw_str(
-                            &seg.text,
-                            Point::new(draw_x, draw_y),
-                            &cached.font,
-                            &stroke_paint,
-                        );
-                    }
+                    draw_svg_text(canvas, pieces, &seg.style, draw_x, draw_y, &stroke_paint, ctx.fonts);
                 }
 
                 if need_layer {

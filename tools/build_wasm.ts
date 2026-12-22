@@ -202,6 +202,8 @@ async function main(): Promise<void> {
     "_lambda_pdf_result_len",
     "_lambda_pdf_error_ptr",
     "_lambda_pdf_error_len",
+    "_lambda_pdf_warnings_ptr",
+    "_lambda_pdf_warnings_len",
     "_lambda_pdf_clear",
     "_malloc",
     "_free",
@@ -581,6 +583,10 @@ export interface LambdaPdfWasmModule {
   _lambda_pdf_result_len(): number;
   _lambda_pdf_error_ptr(): number;
   _lambda_pdf_error_len(): number;
+  /** Absent in older engine builds. */
+  _lambda_pdf_warnings_ptr?(): number;
+  /** Absent in older engine builds. */
+  _lambda_pdf_warnings_len?(): number;
   _lambda_pdf_clear(): void;
 }
 

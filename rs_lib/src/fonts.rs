@@ -8,6 +8,7 @@ use base64::Engine;
 use skia_safe::font_arguments::{variation_position, VariationPosition};
 use skia_safe::{Font, FontArguments, FontMgr, FourByteTag, Typeface};
 
+use crate::missing_glyph::{absent_kind, AbsentKind, MissingCell};
 use crate::request::CustomFontPayload;
 
 static SANS_REGULAR_BR: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Regular.ttf.br");
@@ -197,7 +198,10 @@ pub struct CachedFont {
     pub ascii_widths: [f32; 95],
     pub all_ascii_covered: bool,
     pub covers_all_ascii_range: bool,
-    extra_widths: RefCell<HashMap<char, (u16, f32)>>,
+    /// `(glyph, advance, font has the character)`; the first two are already substituted
+    /// when `replace_missing` is set.
+    extra_widths: RefCell<HashMap<char, (u16, f32, bool)>>,
+    pub replace_missing: bool,
 }
 
 impl CachedFont {
@@ -211,6 +215,7 @@ impl CachedFont {
         faux_bold: bool,
         faux_italic: bool,
         covers_all_ascii_range: bool,
+        replace_missing: bool,
     ) -> Self {
         let mut font = Font::from_typeface(typeface, size);
         // PDFs are resolution-independent vector documents: use exact unhinted
@@ -238,6 +243,15 @@ impl CachedFont {
         let mut ascii_widths = [0.0f32; 95];
         font.get_widths(&ascii_glyphs, &mut ascii_widths);
         let all_ascii_covered = ascii_glyphs.iter().all(|&g| g != 0);
+        if replace_missing && !all_ascii_covered {
+            for i in 0..ascii_glyphs.len() {
+                if ascii_glyphs[i] == 0 {
+                    let ch = (b' ' + i as u8) as char;
+                    (ascii_glyphs[i], ascii_widths[i]) =
+                        substitute_glyph(&font, ch, ascii_widths[i]);
+                }
+            }
+        }
 
         Self {
             font,
@@ -254,6 +268,7 @@ impl CachedFont {
             all_ascii_covered,
             covers_all_ascii_range,
             extra_widths: RefCell::new(HashMap::new()),
+            replace_missing,
         }
     }
 
@@ -264,15 +279,33 @@ impl CachedFont {
             let idx = (code - 32) as usize;
             return (self.ascii_glyphs[idx], self.ascii_widths[idx]);
         }
+        let (glyph, width, _) = self.lookup_extra(ch);
+        (glyph, width)
+    }
+
+    fn lookup_extra(&self, ch: char) -> (u16, f32, bool) {
+        let code = ch as u32;
         if let Some(&entry) = self.extra_widths.borrow().get(&ch) {
             return entry;
         }
-        let glyph = self.font.unichar_to_glyph(code as i32);
-        let mut w = [0.0f32; 1];
-        self.font.get_widths(&[glyph], &mut w);
-        let entry = (glyph, w[0]);
+        let mut glyph = self.font.unichar_to_glyph(code as i32);
+        let mut width = glyph_width(&self.font, glyph);
+        let present = glyph != 0;
+        if !present && self.replace_missing {
+            (glyph, width) = substitute_glyph(&self.font, ch, width);
+        }
+        let entry = (glyph, width, present);
         self.extra_widths.borrow_mut().insert(ch, entry);
         entry
+    }
+
+    /// Whether the font itself maps `ch`, regardless of any PDF/A replacement.
+    #[inline]
+    pub fn has_glyph(&self, ch: char) -> bool {
+        if (' '..='~').contains(&ch) {
+            return self.all_ascii_covered || self.font.unichar_to_glyph(ch as i32) != 0;
+        }
+        self.lookup_extra(ch).2
     }
 
     pub fn measure_str_fast(&self, text: &str, letter_spacing: f32, word_spacing: f32) -> f32 {
@@ -308,6 +341,34 @@ impl CachedFont {
             }
         }
         total.max(0.0)
+    }
+}
+
+fn glyph_width(font: &Font, glyph: u16) -> f32 {
+    let mut w = [0.0f32; 1];
+    font.get_widths(&[glyph], &mut w);
+    w[0]
+}
+
+/// Visible stand-in for a missing character: U+FFFD, else `?`, else glyph 0.
+pub(crate) fn replacement_glyph(glyph_for: impl Fn(char) -> u16) -> u16 {
+    match glyph_for('\u{FFFD}') {
+        0 => glyph_for('?'),
+        g => g,
+    }
+}
+
+/// `(glyph, advance)` drawn in PDF/A output for a character `font` does not have.
+/// The glyph is 0 only when the font has no suitable stand-in.
+#[inline(never)]
+fn substitute_glyph(font: &Font, ch: char, notdef_width: f32) -> (u16, f32) {
+    match absent_kind(ch) {
+        AbsentKind::Invisible => (font.unichar_to_glyph(' ' as i32), 0.0),
+        AbsentKind::Space => (font.unichar_to_glyph(' ' as i32), notdef_width),
+        AbsentKind::Visible => {
+            let glyph = replacement_glyph(|c| font.unichar_to_glyph(c as i32));
+            (glyph, glyph_width(font, glyph))
+        }
     }
 }
 
@@ -370,6 +431,8 @@ pub struct FontRegistry {
     custom: Vec<CustomFontEntry>,
     cache: RefCell<HashMap<FontCacheKey, Rc<CachedFont>>>,
     slot_cache: RefCell<HashMap<u64, (Vec<String>, u16, bool, ResolvedFontSlot)>>,
+    replace_missing: bool,
+    pub(crate) missing: MissingCell,
 }
 
 #[inline]
@@ -399,7 +462,20 @@ impl FontRegistry {
             custom: Vec::new(),
             cache: RefCell::new(HashMap::new()),
             slot_cache: RefCell::new(HashMap::new()),
+            replace_missing: false,
+            missing: MissingCell::default(),
         }
+    }
+
+    /// Draws a visible replacement instead of glyph 0 (`.notdef`), as PDF/A requires.
+    pub fn set_replace_missing(&mut self, replace: bool) {
+        self.replace_missing = replace;
+        self.cache.borrow_mut().clear();
+    }
+
+    #[inline]
+    pub fn replace_missing(&self) -> bool {
+        self.replace_missing
     }
 
     pub fn register_base64(&mut self, family: &str, weight: u16, italic: bool, b64: &str) {
@@ -638,6 +714,7 @@ impl FontRegistry {
             resolved.faux_bold,
             resolved.faux_italic,
             covers_all_ascii_range,
+            self.replace_missing,
         ));
         self.cache.borrow_mut().insert(key, Rc::clone(&cached));
         cached
@@ -888,6 +965,18 @@ impl FontRegistry {
             }
         }
 
+        // 3. No font has it. PDF/A output needs a stand-in glyph, which icon and subset
+        // fonts may lack; the embedded faces always have one.
+        if self.replace_missing {
+            if let TypefaceSlot::Custom(idx) = primary.slot {
+                let tf = &self.custom[idx].typeface;
+                let glyph_for = |c: char| tf.unichar_to_glyph(c as i32);
+                if glyph_for(' ') == 0 || replacement_glyph(glyph_for) == 0 {
+                    return Self::make_generic_resolved_slot(primary_generic, weight, italic);
+                }
+            }
+        }
+
         primary
     }
 
@@ -926,7 +1015,7 @@ impl FontRegistry {
             }
             let cp = ch as u32;
             let slot = if self.slot_contains_char(primary.slot, cp)
-                && primary_cached.char_glyph_and_width(ch).0 != 0
+                && primary_cached.has_glyph(ch)
             {
                 primary
             } else {

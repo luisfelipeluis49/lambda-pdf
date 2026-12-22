@@ -361,6 +361,7 @@ fn measure_single_slot(
             ShapeOptions {
                 variation_wght: cached.variation_wght,
                 features,
+                replace_missing: cached.replace_missing,
             },
         )
         .unwrap_or_else(|| cached.measure_str_fast(slice, style.letter_spacing, style.word_spacing))
@@ -1744,6 +1745,7 @@ fn shape_and_reorder_line_runs(
                 ShapeOptions {
                     variation_wght: cached.variation_wght,
                     features: &features,
+                    replace_missing: fonts.replace_missing(),
                 },
             ) {
                 let pad_x = if run.inline_bg.is_some() {
@@ -1940,6 +1942,7 @@ fn shape_and_reorder_line_runs(
                     run.style.letter_spacing,
                     run.style.word_spacing,
                     &features,
+                    fonts.replace_missing(),
                 ) {
                     let extra = if justify_extra_space > 0.0 && run.text == " " {
                         justify_extra_space
@@ -2042,7 +2045,11 @@ pub fn apply_ellipsis_to_layout(layout: &mut InlineLayout, max_width: f32, fonts
                 }
                 let trimmed = run.text[..cut].trim_end_matches(is_css_space);
                 let mut truncated = trimmed.to_string();
-                truncated.push('\u{2026}');
+                if cached.has_glyph('\u{2026}') {
+                    truncated.push('\u{2026}');
+                } else {
+                    truncated.push_str("...");
+                }
                 let w = cached.measure_str_fast(&truncated, ls, ws) + pad_x;
                 run.text = truncated;
                 run.x = start_x + acc_x;
