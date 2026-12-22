@@ -236,7 +236,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
     let max_image_dpi = req.max_image_dpi.filter(|&d| d.is_finite() && d > 0.0);
 
     // Pre-record repeatable `<thead>` & `<tfoot>` bands ONCE per unique table_id into `Picture`s.
-    let mut thead_pictures: HashMap<usize, (f32, Picture)> = HashMap::new();
+    let mut thead_pictures: HashMap<usize, Picture> = HashMap::new();
     let mut tfoot_pictures: HashMap<usize, (f32, Picture)> = HashMap::new();
     if multi_page && (!thead_map.is_empty() || !tfoot_map.is_empty()) {
         for &page_idx in &selected_indices {
@@ -246,12 +246,12 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
                         let bounds = Rect::from_xywh(
                             0.0,
                             0.0,
-                            thead_box.width.max(1.0),
+                            layout_w_px.max(1.0),
                             rh.thead_height.max(1.0),
                         );
                         let mut recorder = PictureRecorder::new();
                         let rec_canvas = recorder.begin_recording(bounds, false);
-                        rec_canvas.translate((-thead_box.x, -rh.thead_top));
+                        rec_canvas.translate((0.0, -rh.thead_top));
                         let paint_ctx = PaintContext {
                             fonts: &fonts,
                             images: &req.images,
@@ -273,7 +273,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
                             true,
                         );
                         if let Some(pic) = recorder.finish_recording_as_picture(None) {
-                            thead_pictures.insert(rh.table_id, (thead_box.x, pic));
+                            thead_pictures.insert(rh.table_id, pic);
                         }
                     }
                 }
@@ -410,7 +410,29 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
     let mut document = pdf::new_document(&mut buffer, Some(&metadata));
 
     // Track true shared `/Subtype /Form` XObject specs for multi-page deduplication.
+    // Specs are placed in this order on each page, so it must match the paint order of the
+    // single-page path: `<thead>`, `position: fixed`, header, footer.
     let mut form_xobjects: Vec<FormXObjectSpec> = Vec::new();
+
+    let mut thead_form_indices: HashMap<usize, usize> = HashMap::new();
+    for (&table_id, pic) in &thead_pictures {
+        if let Some(&thead_box) = thead_map.get(&table_id) {
+            // Full content width: cell borders and shadows may extend past the `<thead>` box.
+            let w_pt = content_w_px * CSS_TO_PDF_SCALE;
+            let h_pt = (thead_box.height.max(1.0) * req.scale) * CSS_TO_PDF_SCALE;
+            let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, req.scale);
+            let idx = form_xobjects.len();
+            form_xobjects.push(FormXObjectSpec {
+                sub_pdf,
+                width_pt: w_pt,
+                height_pt: h_pt,
+                placements: Vec::new(),
+                is_artifact: want_structure,
+            });
+            thead_form_indices.insert(table_id, idx);
+        }
+    }
+
     let fixed_form_idx: Option<usize> = if let Some(ref pic) = fixed_picture {
         let w_pt = content_w_px * CSS_TO_PDF_SCALE;
         let h_pt = content_h_px * CSS_TO_PDF_SCALE;
@@ -428,28 +450,10 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         None
     };
 
-    let static_header_form_idx: Option<(usize, f32)> =
+    let static_header_form_idx: Option<usize> =
         if let Some(PreparedMarginTemplate::StaticPicture(ref pic)) = prepared_header {
             let w_pt = page_w_px * CSS_TO_PDF_SCALE;
             let h_pt = header_band_h * CSS_TO_PDF_SCALE;
-            let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, 1.0);
-            let idx = form_xobjects.len();
-            form_xobjects.push(FormXObjectSpec {
-                sub_pdf,
-                width_pt: w_pt,
-                height_pt: h_pt,
-                placements: Vec::new(),
-                is_artifact: want_structure,
-            });
-            Some((idx, h_pt))
-        } else {
-            None
-        };
-
-    let static_footer_form_idx: Option<usize> =
-        if let Some(PreparedMarginTemplate::StaticPicture(ref pic)) = prepared_footer {
-            let w_pt = page_w_px * CSS_TO_PDF_SCALE;
-            let h_pt = footer_band_h * CSS_TO_PDF_SCALE;
             let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, 1.0);
             let idx = form_xobjects.len();
             form_xobjects.push(FormXObjectSpec {
@@ -464,12 +468,11 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
             None
         };
 
-    let mut thead_form_indices: HashMap<usize, (usize, f32, f32)> = HashMap::new();
-    for (&table_id, (thead_x, pic)) in &thead_pictures {
-        if let Some(&thead_box) = thead_map.get(&table_id) {
-            let w_pt = (thead_box.width.max(1.0) * req.scale) * CSS_TO_PDF_SCALE;
-            let h_pt = (thead_box.height.max(1.0) * req.scale) * CSS_TO_PDF_SCALE;
-            let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, req.scale);
+    let static_footer_form_idx: Option<(usize, f32)> =
+        if let Some(PreparedMarginTemplate::StaticPicture(ref pic)) = prepared_footer {
+            let w_pt = page_w_px * CSS_TO_PDF_SCALE;
+            let h_pt = footer_band_h * CSS_TO_PDF_SCALE;
+            let sub_pdf = picture_to_sub_pdf(pic, w_pt, h_pt, 1.0);
             let idx = form_xobjects.len();
             form_xobjects.push(FormXObjectSpec {
                 sub_pdf,
@@ -478,9 +481,10 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
                 placements: Vec::new(),
                 is_artifact: want_structure,
             });
-            thead_form_indices.insert(table_id, (idx, *thead_x, h_pt));
-        }
-    }
+            Some((idx, h_pt))
+        } else {
+            None
+        };
 
     // Resolve effective `<body>` / page background if `printBackground` is enabled.
     let body_bg = layout_out.root.style.background_color;
@@ -555,14 +559,14 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
 
         // If this is a table continuation page with a repeatable `<thead>`, render it at top!
         if let Some(rh) = &slice.repeat_header {
-            if let Some(&(form_idx, thead_x, thead_h_pt)) = thead_form_indices.get(&rh.table_id) {
+            if let Some(&form_idx) = thead_form_indices.get(&rh.table_id) {
                 form_xobjects[form_idx].placements.push(FormPlacement {
                     emitted_page_idx,
-                    tx_pt: (p_ml + thead_x * req.scale) * CSS_TO_PDF_SCALE,
-                    ty_pt: page_h_pt - p_mt * CSS_TO_PDF_SCALE - thead_h_pt,
+                    left_pt: p_ml * CSS_TO_PDF_SCALE,
+                    top_pt: p_mt * CSS_TO_PDF_SCALE,
                 });
                 content_y_offset = rh.thead_height;
-            } else if let Some((thead_x, pic)) = thead_pictures.get(&rh.table_id) {
+            } else if let Some(pic) = thead_pictures.get(&rh.table_id) {
                 canvas.save();
                 canvas.clip_rect(
                     Rect::from_xywh(0.0, 0.0, p_layout_w_px, rh.thead_height),
@@ -575,8 +579,7 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
                     pdf::set_node_id(canvas, pdf::node_id::PAGINATION_HEADER_ARTIFACT);
                     active_page_node = Some(pdf::node_id::PAGINATION_HEADER_ARTIFACT);
                 }
-                let mat = Matrix::translate((*thead_x, 0.0));
-                canvas.draw_picture(pic, Some(&mat), None);
+                canvas.draw_picture(pic, None, None);
                 canvas.restore();
                 content_y_offset = rh.thead_height;
             } else if let Some(&thead_box) = thead_map.get(&rh.table_id) {
@@ -703,8 +706,8 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
         if let Some(form_idx) = fixed_form_idx {
             form_xobjects[form_idx].placements.push(FormPlacement {
                 emitted_page_idx,
-                tx_pt: p_ml * CSS_TO_PDF_SCALE,
-                ty_pt: page_h_pt - (p_mt + p_content_h_px) * CSS_TO_PDF_SCALE,
+                left_pt: p_ml * CSS_TO_PDF_SCALE,
+                top_pt: (p_mt + p_content_h_px - content_h_px) * CSS_TO_PDF_SCALE,
             });
         } else if let Some(ref fixed_pic) = fixed_picture {
             if want_structure && active_page_node != Some(pdf::node_id::PAGINATION_HEADER_ARTIFACT)
@@ -749,11 +752,11 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
             let p_ftr_h = p_mb.max(24.0);
             let p_ftr_y = (ph_px - p_ftr_h).max(0.0);
 
-            if let Some((form_idx, h_pt)) = static_header_form_idx {
+            if let Some(form_idx) = static_header_form_idx {
                 form_xobjects[form_idx].placements.push(FormPlacement {
                     emitted_page_idx,
-                    tx_pt: 0.0,
-                    ty_pt: page_h_pt - h_pt,
+                    left_pt: 0.0,
+                    top_pt: 0.0,
                 });
             } else if let Some(ref mut hdr) = prepared_header {
                 if want_structure
@@ -778,11 +781,11 @@ pub fn render_document(req: &RenderRequest) -> Result<Vec<u8>, String> {
                 );
             }
 
-            if let Some(form_idx) = static_footer_form_idx {
+            if let Some((form_idx, h_pt)) = static_footer_form_idx {
                 form_xobjects[form_idx].placements.push(FormPlacement {
                     emitted_page_idx,
-                    tx_pt: 0.0,
-                    ty_pt: 0.0,
+                    left_pt: 0.0,
+                    top_pt: page_h_pt - h_pt,
                 });
             } else if let Some(ref mut ftr) = prepared_footer {
                 if want_structure
@@ -983,8 +986,12 @@ fn picture_to_sub_pdf(pic: &Picture, width_pt: f32, height_pt: f32, scale_css: f
     let mut sub_meta = pdf::Metadata::default();
     sub_meta.compression_level = pdf::CompressionLevel::Default;
     let mut sub_doc = pdf::new_document(&mut sub_buf, Some(&sub_meta));
-    let mut page = sub_doc.begin_page((width_pt.max(1.0), height_pt.max(1.0)), None);
+    // Skia rounds page sizes to whole points. Use a whole-point page and push the picture down
+    // by the slack, so it exactly fills the form's `/BBox [0 0 width_pt height_pt]`.
+    let sub_h_pt = height_pt.max(1.0).ceil();
+    let mut page = sub_doc.begin_page((width_pt.max(1.0).ceil(), sub_h_pt), None);
     let canvas = page.canvas();
+    canvas.translate((0.0, sub_h_pt - height_pt));
     canvas.scale((CSS_TO_PDF_SCALE * scale_css, CSS_TO_PDF_SCALE * scale_css));
     canvas.draw_picture(pic, None, None);
     sub_doc = page.end_page();
