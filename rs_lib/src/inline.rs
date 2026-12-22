@@ -129,7 +129,10 @@ pub struct PreparedInline {
     fragments: Vec<InlineFragment>,
     text_buf: String,
     tokens: Vec<CompactToken>,
+    /// Widest unbreakable piece, including inline padding and the hyphen of a broken soft hyphen.
+    /// Lines never wrap in a `nowrap`/`pre` block, so there use `max_content_w` instead.
     pub min_content_w: f32,
+    /// Widest line when nothing wraps, including inline padding.
     pub max_content_w: f32,
     pub single_line_height: f32,
     pub has_hard_break: bool,
@@ -139,62 +142,33 @@ pub struct PreparedInline {
     pub has_soft_hyphen: bool,
     /// `text-indent` of the block container (see `set_text_indent`).
     text_indent: Length,
-    /// Unindented width of the first line; only computed when `text_indent` is non-zero.
+    /// Unindented width of the first line, including inline padding.
     first_line_w: f32,
+    /// Address of the node this was collected from, set while measuring table cells.
+    pub cache_key: usize,
     last_measure: Cell<Option<((u32, u32), f32, f32)>>,
 }
 
 impl PreparedInline {
     /// Applies the block container's `text-indent` and counts it in the intrinsic widths.
     /// Percentages count as 0 there, as in browsers, because the block width is not known yet.
-    pub fn set_text_indent(&mut self, text_indent: Length) {
-        self.text_indent = text_indent;
-        self.last_measure.set(None);
-        if text_indent == Length::Px(0.0) {
+    /// Replaces any indent set before, so a tokenization can be reused with another one.
+    pub fn set_text_indent(&mut self, text_indent: Length, fonts: &FontRegistry) {
+        if self.text_indent == text_indent {
             return;
         }
-
-        // Widest unbreakable token / forced line, split into the first line's and the others'.
-        let (mut first_tok, mut rest_tok) = (None, 0.0f32);
-        let (mut first_line, mut rest_line) = (None, 0.0f32);
-        let mut line_w = 0.0f32;
-        for tok in &self.tokens {
-            if tok.is_newline() {
-                first_tok.get_or_insert(0.0);
-                if first_line.is_none() {
-                    first_line = Some(line_w);
-                } else {
-                    rest_line = rest_line.max(line_w);
-                }
-                line_w = 0.0;
-                continue;
-            }
-            line_w += tok.width;
-            if !tok.is_space() {
-                if first_tok.is_none() {
-                    first_tok = Some(tok.width);
-                } else {
-                    rest_tok = rest_tok.max(tok.width);
-                }
-            }
-        }
-        if first_line.is_some() {
-            rest_line = rest_line.max(line_w);
-        }
-        self.first_line_w = first_line.unwrap_or(line_w);
-
-        let indent = self.resolve_text_indent(0.0);
-        let indented = |current: f32, first: f32, rest: f32| {
-            if indent > 0.0 {
-                current.max(first + indent)
-            } else if first >= current {
-                rest.max(first + indent)
-            } else {
-                current
-            }
-        };
-        self.min_content_w = indented(self.min_content_w, first_tok.unwrap_or(0.0), rest_tok);
-        self.max_content_w = indented(self.max_content_w, self.first_line_w, rest_line);
+        self.text_indent = text_indent;
+        self.last_measure.set(None);
+        let widths = intrinsic_widths(
+            &self.tokens,
+            &self.fragments,
+            &self.text_buf,
+            self.has_inline_pad,
+            self.resolve_text_indent(0.0),
+            fonts,
+        );
+        self.min_content_w = widths.min;
+        self.max_content_w = widths.max;
     }
 
     /// Used `text-indent` in px for a block whose content box is `content_w` wide.
@@ -911,31 +885,16 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
         tokens.pop();
     }
 
-    let mut min_w: f32 = 0.0;
-    let mut max_w: f32 = 0.0;
-    let mut current_line_w: f32 = 0.0;
-    let mut single_line_height: f32 = 0.0;
-
-    for tok in &tokens {
-        single_line_height = single_line_height.max(tok.line_height);
-        if tok.is_newline() {
-            max_w = max_w.max(current_line_w);
-            current_line_w = 0.0;
-            continue;
-        }
-        if !tok.is_space() {
-            min_w = min_w.max(tok.width);
-        }
-        current_line_w += tok.width;
-    }
-    max_w = max_w.max(current_line_w);
+    let single_line_height = tokens.iter().fold(0.0f32, |h, t| h.max(t.line_height));
+    let widths =
+        intrinsic_widths(&tokens, &fragments, &text_buf, has_inline_pad, 0.0, fonts);
 
     PreparedInline {
         fragments,
         text_buf,
         tokens,
-        min_content_w: min_w,
-        max_content_w: max_w,
+        min_content_w: widths.min,
+        max_content_w: widths.max,
         single_line_height,
         has_hard_break,
         has_inline_pad,
@@ -943,8 +902,228 @@ pub fn prepare_inline(fragments: Vec<InlineFragment>, fonts: &FontRegistry) -> P
         has_fallback_fonts,
         has_soft_hyphen,
         text_indent: Length::Px(0.0),
-        first_line_w: 0.0,
+        first_line_w: widths.first_line,
+        cache_key: 0,
         last_measure: Cell::new(None),
+    }
+}
+
+impl PreparedInline {
+    /// Sets the structure element all of the text belongs to.
+    pub fn set_struct_node_id(&mut self, struct_node_id: Option<i32>) {
+        for frag in &mut self.fragments {
+            frag.struct_node_id = struct_node_id;
+        }
+    }
+
+    /// Reuses this tokenization for freshly collected fragments of the same nodes, whose text and
+    /// styles are equal but whose structure and BiDi ids may differ. Hands `fragments` back when
+    /// they do not match.
+    pub fn with_fragments(
+        mut self,
+        fragments: Vec<InlineFragment>,
+    ) -> Result<Self, Vec<InlineFragment>> {
+        let same = self.fragments.len() == fragments.len()
+            && self.fragments.iter().zip(&fragments).all(|(a, b)| {
+                a.is_hard_break == b.is_hard_break
+                    && Arc::ptr_eq(&a.style, &b.style)
+                    && a.text == b.text
+            });
+        if !same {
+            return Err(fragments);
+        }
+        self.fragments = fragments;
+        Ok(self)
+    }
+}
+
+#[inline]
+fn inline_pad_x(frag: &InlineFragment) -> f32 {
+    // Padding is only painted, and only takes up room, on runs with an inline background.
+    if frag.inline_bg.is_some() {
+        frag.inline_pad.left + frag.inline_pad.right
+    } else {
+        0.0
+    }
+}
+
+/// `overflow-wrap: anywhere` (and `word-break: break-word`) let a word break between any two
+/// characters for intrinsic sizing. `overflow-wrap: break-word` does not.
+#[inline]
+fn breaks_anywhere(style: &ComputedStyle) -> bool {
+    style.overflow_wrap == OverflowWrap::Anywhere || style.word_break == WordBreak::BreakWord
+}
+
+fn max_cluster_width(text: &str, style: &ComputedStyle, fonts: &FontRegistry) -> f32 {
+    let cached = fonts.resolve_cached(
+        &style.font_family,
+        style.font_size,
+        style.font_weight,
+        style.font_italic,
+    );
+    let mut widest = 0.0f32;
+    let mut cluster = 0.0f32;
+    for ch in text.chars() {
+        let (_, gw) = cached.char_glyph_and_width(ch);
+        cluster = if is_combining_mark(ch) {
+            cluster + gw
+        } else {
+            gw + style.letter_spacing
+        };
+        widest = widest.max(cluster);
+    }
+    widest
+}
+
+/// Whether a line may break between two tokens that touch, with no collapsible space in between.
+fn can_break_between(
+    prev: CompactToken,
+    next: CompactToken,
+    fragments: &[InlineFragment],
+    text_buf: &str,
+) -> bool {
+    if prev.is_nowrap() && next.is_nowrap() {
+        return false;
+    }
+    // The tokenizer splits a wrapping fragment only where a break is allowed.
+    if prev.frag_idx == next.frag_idx || prev.has_soft_hyphen() {
+        return true;
+    }
+    let (pi, ni) = (prev.frag_idx as usize, next.frag_idx as usize);
+    // A zero-width space (or `<wbr>`) leaves no token behind, so look for it in the source text.
+    if fragments[pi].text.ends_with('\u{200B}')
+        || fragments[ni].text.starts_with('\u{200B}')
+        || fragments[pi + 1..ni].iter().any(|f| f.text.contains('\u{200B}'))
+    {
+        return true;
+    }
+    let prev_text = prev.as_str(text_buf);
+    let (Some(a), Some(b)) = (prev_text.chars().next_back(), next.as_str(text_buf).chars().next())
+    else {
+        return true;
+    };
+    if is_no_break_space(a) || (a != '-' && is_no_break_space(b)) {
+        return false;
+    }
+    let is_space = |c: char| matches!(c, ' ' | '\u{3000}');
+    if is_space(a) || is_space(b) {
+        return true;
+    }
+    if is_combining_mark(b) || is_kinsoku_no_start(b) || is_kinsoku_no_end(a) {
+        return false;
+    }
+    let breaks = |wb: WordBreak| {
+        fragments[pi].style.word_break == wb || fragments[ni].style.word_break == wb
+    };
+    if breaks(WordBreak::BreakAll) || (matches!(a, '-' | '/') && prev_text.len() > 1) {
+        return true;
+    }
+    !breaks(WordBreak::KeepAll) && (is_cjk_breakable(a) || is_cjk_breakable(b))
+}
+
+struct IntrinsicWidths {
+    min: f32,
+    max: f32,
+    /// First line when nothing wraps, without `text-indent`.
+    first_line: f32,
+}
+
+/// Computes the intrinsic widths of a tokenized inline formatting context whose first line is
+/// indented by `indent` px.
+fn intrinsic_widths(
+    tokens: &[CompactToken],
+    fragments: &[InlineFragment],
+    text_buf: &str,
+    has_inline_pad: bool,
+    indent: f32,
+    fonts: &FontRegistry,
+) -> IntrinsicWidths {
+    let mut min_w = 0.0f32;
+    let mut max_w = 0.0f32;
+    let mut line_w = indent;
+    let mut first_line_w: Option<f32> = None;
+    // `text-indent` still to be added to the first unbreakable piece of the first line.
+    let mut piece_indent = indent;
+    // Current unbreakable piece, and the `nowrap` spaces that follow it.
+    let mut piece_w = 0.0f32;
+    let mut glued_space_w = 0.0f32;
+    let mut has_glued_space = false;
+    // Last word of the piece; `None` once a break is allowed.
+    let mut prev: Option<CompactToken> = None;
+    // Fragment of the painted run being extended, only tracked for inline padding.
+    let mut run_frag: Option<u32> = None;
+
+    for (i, &tok) in tokens.iter().enumerate() {
+        if tok.is_newline() {
+            max_w = max_w.max(line_w);
+            first_line_w.get_or_insert(line_w - indent);
+            min_w = min_w.max(std::mem::take(&mut piece_indent));
+            line_w = 0.0;
+            prev = None;
+            run_frag = None;
+            continue;
+        }
+
+        let frag = &fragments[tok.frag_idx as usize];
+        let mut pad = 0.0;
+        let mut new_run = false;
+        if has_inline_pad {
+            new_run = !run_frag.is_some_and(|rf| {
+                rf == tok.frag_idx || frags_mergeable(&fragments[rf as usize], frag)
+            });
+            run_frag = Some(tok.frag_idx);
+            if !tok.is_space() {
+                pad = inline_pad_x(frag);
+            }
+        }
+        line_w += tok.width + if new_run { pad } else { 0.0 };
+
+        if tok.is_space() {
+            if matches!(frag.style.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre) {
+                glued_space_w += tok.width;
+                has_glued_space = true;
+            } else {
+                prev = None;
+            }
+            continue;
+        }
+
+        if !tok.is_nowrap() && breaks_anywhere(&frag.style) {
+            let cluster_w = max_cluster_width(tok.as_str(text_buf), &frag.style, fonts);
+            min_w = min_w.max(cluster_w + pad + std::mem::take(&mut piece_indent));
+            prev = None;
+            continue;
+        }
+
+        let mut tok_w = tok.width;
+        if tok.has_soft_hyphen()
+            && tokens.get(i + 1).is_some_and(|n| !n.is_space() && !n.is_newline())
+        {
+            tok_w += hyphen_width_for_frag(frag, fonts);
+        }
+        let glued = prev.is_some_and(|p| {
+            if has_glued_space {
+                p.is_nowrap() && tok.is_nowrap()
+            } else {
+                !can_break_between(p, tok, fragments, text_buf)
+            }
+        });
+        if glued {
+            piece_w += glued_space_w + tok_w + if new_run { pad } else { 0.0 };
+        } else {
+            piece_w = tok_w + pad + std::mem::take(&mut piece_indent);
+        }
+        min_w = min_w.max(piece_w);
+        glued_space_w = 0.0;
+        has_glued_space = false;
+        prev = Some(tok);
+    }
+    max_w = max_w.max(line_w);
+    IntrinsicWidths {
+        // Nothing needs to break at the width of the longest line.
+        min: min_w.min(max_w),
+        max: max_w,
+        first_line: first_line_w.unwrap_or(line_w - indent),
     }
 }
 
@@ -1103,7 +1282,9 @@ fn break_long_compact_token(
 fn must_break_token(tok: CompactToken, style: &ComputedStyle, max_w: f32, line_start: f32) -> bool {
     !tok.is_nowrap()
         && line_start + tok.width > max_w + 0.01
-        && (tok.width > max_w + 0.01 || style.overflow_wrap != OverflowWrap::Normal)
+        && (tok.width > max_w + 0.01
+            || style.overflow_wrap != OverflowWrap::Normal
+            || style.word_break == WordBreak::BreakWord)
 }
 
 /// Fast float-only measurement of a `PreparedInline` for Taffy's measure callback.
@@ -2251,7 +2432,7 @@ mod tests {
             frags.push(make_frag(part, style.clone()));
         }
         let mut prepared = prepare_inline(frags, &fonts);
-        prepared.set_text_indent(indent);
+        prepared.set_text_indent(indent, &fonts);
         prepared
     }
 
@@ -2472,5 +2653,45 @@ mod tests {
         assert!((line_left(&l.lines[0]) - 60.0).abs() < 0.01);
         assert!(line_right(&l.lines[0]) <= 150.01);
         assert!(l.lines[0].runs.last().unwrap().text.ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn intrinsic_widths_follow_break_opportunities() {
+        let fonts = FontRegistry::new();
+        let normal = ComputedStyle::default();
+        let mut nowrap = normal.clone();
+        nowrap.white_space = WhiteSpace::NoWrap;
+        let mut anywhere = normal.clone();
+        anywhere.overflow_wrap = OverflowWrap::Anywhere;
+        let min = |frags: &[(&str, &ComputedStyle)]| {
+            let frags = frags.iter().map(|(t, s)| make_frag(t, (*s).clone())).collect();
+            prepare_inline(frags, &fonts).min_content_w
+        };
+        let width = |text: &str| measure_text_width(text, &normal, &fonts).0;
+        let assert_min = |frags: &[(&str, &ComputedStyle)], text: &str| {
+            let (got, want) = (min(frags), width(text));
+            assert!((got - want).abs() < 0.05, "{frags:?}: {got} != {want} ({text})", frags = frags.iter().map(|f| f.0).collect::<Vec<_>>());
+        };
+
+        assert_min(&[("a longest word", &normal)], "longest");
+        assert_min(&[("all on one line", &nowrap)], "all on one line");
+        // `nowrap` text stays in one piece across nested elements, and no further.
+        assert_min(&[("x ", &normal), ("R$ ", &nowrap), ("12.516,65", &nowrap), (" yy", &normal)], "R$ 12.516,65");
+        // Without a space or another opportunity, an element boundary is not a break.
+        assert_min(&[("Total", &normal), (": 12", &normal)], "Total:");
+        assert_min(&[("12,00", &nowrap), (".", &normal)], "12,00.");
+        assert_min(&[("co-", &normal), ("operate", &normal)], "operate");
+        assert_min(&[("long", &normal), ("\u{200B}", &normal), ("word", &normal)], "word");
+        assert_min(&[("mmmm", &anywhere)], "m");
+        // A broken soft hyphen paints a hyphen.
+        assert_min(&[("hyphen\u{00AD}at", &normal)], "hyphen-");
+
+        let mut badge = make_frag("two words", nowrap.clone());
+        badge.inline_bg = Some(Color::RED);
+        badge.inline_pad.left = 6.0;
+        badge.inline_pad.right = 5.0;
+        let prepared = prepare_inline(vec![badge], &fonts);
+        assert!((prepared.min_content_w - width("two words") - 11.0).abs() < 0.05);
+        assert!((prepared.max_content_w - prepared.min_content_w).abs() < 0.05);
     }
 }

@@ -241,6 +241,8 @@ pub enum WordBreak {
     Normal,
     BreakAll,
     KeepAll,
+    /// Legacy value: lines break as `normal`, intrinsic sizes behave as `overflow-wrap: anywhere`.
+    BreakWord,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5533,10 +5535,7 @@ fn apply_declaration(
                 "normal" => WordBreak::Normal,
                 "break-all" => WordBreak::BreakAll,
                 "keep-all" => WordBreak::KeepAll,
-                "break-word" => {
-                    style.overflow_wrap = OverflowWrap::BreakWord;
-                    WordBreak::Normal
-                }
+                "break-word" => WordBreak::BreakWord,
                 "inherit" => parent.word_break,
                 _ => style.word_break,
             };
