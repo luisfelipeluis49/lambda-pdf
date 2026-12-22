@@ -239,8 +239,9 @@ export async function renderPdfWasm(
     }
   } catch (err: unknown) {
     // If a Wasm trap/abort occurs, reset the cached instance so subsequent
-    // warm invocations recover cleanly with a fresh Wasm instance.
-    if (err instanceof WebAssembly.RuntimeError) {
+    // warm invocations recover cleanly with a fresh Wasm instance. A RangeError is
+    // the host's own call stack limit, which also abandons the render midway.
+    if (err instanceof WebAssembly.RuntimeError || err instanceof RangeError) {
       cachedModulePromise = null;
       needsFreshInstance = true;
     }

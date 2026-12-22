@@ -233,7 +233,9 @@ async function main(): Promise<void> {
     "-C",
     "link-arg=-sALLOW_MEMORY_GROWTH=1",
     "-C",
-    "link-arg=-sSTACK_SIZE=1048576",
+    // Layout recurses once per DOM level, up to MAX_DOM_DEPTH (512) in html.rs. An overflow is
+    // not trapped: it silently corrupts static data. Untouched stack pages cost no real memory.
+    "link-arg=-sSTACK_SIZE=4194304",
     "-C",
     "link-arg=-sENVIRONMENT=web",
     "-C",
