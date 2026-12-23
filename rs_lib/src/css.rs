@@ -2147,7 +2147,19 @@ fn style_node_owned(
     }
 
     // HTML presentational attributes & inline `style="..."` (both live exclusively in `el.attrs`).
-    if !el.attrs.is_empty() {
+    let cell_table = if matches!(el.tag.as_str(), "td" | "th") {
+        let mut link = ancestors;
+        while let Some(l) = link.filter(|l| l.element.tag != "table") {
+            link = l.parent;
+        }
+        link.map(|l| l.element)
+    } else {
+        None
+    };
+    if !el.attrs.is_empty() || cell_table.is_some() {
+        if let Some(table) = cell_table {
+            table_cell_declarations_into(table, &mut scratch.pres_decls);
+        }
         let style_attr = presentational_declarations_into(el, &mut scratch.pres_decls);
         let mut pres_order = *order;
         for i in 0..scratch.pres_decls.len() {
@@ -2398,6 +2410,33 @@ fn finalize_border_side(side: &mut BorderSide) {
     }
 }
 
+/// Number in a table's `border` attribute; `<table border>` means 1.
+fn table_border_attr(table: &ElementData) -> Option<f32> {
+    let v = table.attr("border")?.trim();
+    if v.is_empty() {
+        return Some(1.0);
+    }
+    v.parse::<f32>().ok().filter(|n| *n > 0.0)
+}
+
+/// What the `cellpadding` and `border` attributes of a table give its cells.
+fn table_cell_declarations_into(table: &ElementData, out: &mut Vec<Declaration>) {
+    let mut push = |name: &str, value: String| {
+        out.push(Declaration {
+            name: name.to_string(),
+            value,
+            important: false,
+            has_var: false,
+        });
+    };
+    if let Some(pad) = table.attr("cellpadding").and_then(|v| v.trim().parse::<f32>().ok()) {
+        push("padding", format!("{}px", pad.max(0.0)));
+    }
+    if table_border_attr(table).is_some() {
+        push("border", "1px solid #808080".to_string());
+    }
+}
+
 fn presentational_declarations_into<'a>(
     el: &'a ElementData,
     out: &mut Vec<Declaration>,
@@ -2425,6 +2464,16 @@ fn presentational_declarations_into<'a>(
                 let t = v.trim();
                 if !t.is_empty() {
                     push("background-color", t.to_string());
+                }
+            }
+            // A table's `align` places the table, not its text.
+            "align" if is_table => {
+                let t = v.trim();
+                if t.eq_ignore_ascii_case("center") || t.eq_ignore_ascii_case("right") {
+                    push("margin-left", "auto".to_string());
+                }
+                if t.eq_ignore_ascii_case("center") {
+                    push("margin-right", "auto".to_string());
                 }
             }
             "align" => {
@@ -2499,10 +2548,8 @@ fn presentational_declarations_into<'a>(
                 }
             }
             "border" if is_table => {
-                if let Ok(n) = v.trim().parse::<f32>() {
-                    if n > 0.0 {
-                        push("border", format!("{n}px solid #808080"));
-                    }
+                if let Some(n) = table_border_attr(el) {
+                    push("border", format!("{n}px solid #808080"));
                 }
             }
             "cellspacing" if is_table => {
@@ -9225,6 +9272,39 @@ mod tests {
         assert_eq!(td.style.background_color, Some(Color::from_rgb(0xff, 0, 0)));
         assert_eq!(td.style.text_align, TextAlign::Left);
         assert_eq!(td.style.grid_column_span, 2);
+    }
+
+    #[test]
+    fn table_attrs_reach_cells_and_place_the_table() {
+        let doc = parse_html(
+            r##"<table border cellpadding="6" align="center"><tr><td>a</td><td class="p">b</td></tr>
+            <tr><td><table><tr><td>c</td></tr></table></td></tr></table>"##,
+        );
+        let css = "td.p { padding: 2px; }";
+        let out = compute_styles(&doc.body, &[css.to_string()], &default_ctx("print"));
+        let table = &out.root.children[0];
+        assert_eq!(table.style.border_top.width, 1.0);
+        assert_eq!(table.style.margin.left, Length::Auto);
+        assert_eq!(table.style.margin.right, Length::Auto);
+        assert_eq!(table.style.text_align, TextAlign::Start);
+        let mut cells = Vec::new();
+        fn walk<'a>(n: &'a StyledNode, out: &mut Vec<&'a StyledNode>) {
+            if matches!(&n.node.kind, DomNodeKind::Element(e) if e.tag == "td") {
+                out.push(n);
+            }
+            for c in &n.children {
+                walk(c, out);
+            }
+        }
+        walk(table, &mut cells);
+        assert_eq!(cells.len(), 4);
+        assert_eq!(cells[0].style.padding.left, Length::Px(6.0));
+        assert_eq!(cells[0].style.border_top.width, 1.0);
+        // Author CSS wins over the attributes.
+        assert_eq!(cells[1].style.padding.left, Length::Px(2.0));
+        // The inner table has neither attribute.
+        assert_eq!(cells[3].style.padding.left, Length::Px(1.0));
+        assert_eq!(cells[3].style.border_top.width, 0.0);
     }
 
     #[test]
