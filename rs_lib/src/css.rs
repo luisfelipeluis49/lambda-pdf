@@ -1546,23 +1546,29 @@ body {
     margin: 0;
 }
 h1, h2, h3, h4, h5, h6 { break-after: avoid; }
-h1 { font-size: 32px; font-weight: bold; margin: 21.44px 0; }
-h2 { font-size: 24px; font-weight: bold; margin: 19.92px 0; }
-h3 { font-size: 18.72px; font-weight: bold; margin: 18.72px 0; }
-h4 { font-size: 16px; font-weight: bold; margin: 21.28px 0; }
-h5 { font-size: 13.28px; font-weight: bold; margin: 22.18px 0; }
-h6 { font-size: 10.72px; font-weight: bold; margin: 24.98px 0; }
-p { margin: 16px 0; }
-blockquote { margin: 16px 40px; }
-ul { list-style-type: disc; margin: 16px 0; padding-left: 40px; }
-ol { list-style-type: decimal; margin: 16px 0; padding-left: 40px; }
+h1 { font-size: 2em; font-weight: bold; margin: 0.67em 0; }
+h2 { font-size: 1.5em; font-weight: bold; margin: 0.83em 0; }
+h3 { font-size: 1.17em; font-weight: bold; margin: 1em 0; }
+h4 { font-weight: bold; margin: 1.33em 0; }
+h5 { font-size: 0.83em; font-weight: bold; margin: 1.67em 0; }
+h6 { font-size: 0.67em; font-weight: bold; margin: 2.33em 0; }
+p { margin: 1em 0; }
+blockquote { margin: 1em 40px; }
+ul { list-style-type: disc; margin: 1em 0; padding-left: 40px; }
+ol { list-style-type: decimal; margin: 1em 0; padding-left: 40px; }
+ul ul, ul ol, ol ul, ol ol { margin-top: 0; margin-bottom: 0; }
+ul ul, ol ul { list-style-type: circle; }
+ul ul ul, ul ol ul, ol ul ul, ol ol ul { list-style-type: square; }
 li { display: list-item; }
+dl { margin: 1em 0; }
+dd { margin-left: 40px; }
+figure { margin: 1em 40px; }
 b, strong { font-weight: bold; }
 i, em { font-style: italic; }
 u { text-decoration: underline; }
 s, del { text-decoration: line-through; }
 code, kbd, samp { font-family: monospace; }
-pre { font-family: monospace; white-space: pre; margin: 16px 0; }
+pre { font-family: monospace; white-space: pre; margin: 1em 0; }
 small { font-size: 0.8333em; }
 sup { vertical-align: super; font-size: 0.8333em; }
 sub { vertical-align: sub; font-size: 0.8333em; }
@@ -2439,6 +2445,25 @@ fn presentational_declarations_into<'a>(
                     push("direction", "ltr".to_string());
                 } else if t.eq_ignore_ascii_case("auto") {
                     push("unicode-bidi", "plaintext".to_string());
+                }
+            }
+            // List marker types; `type="a"` and `type="A"` differ, so case matters for `<ol>`.
+            "type" if matches!(el.tag.as_str(), "ol" | "ul" | "li") => {
+                let t = v.trim();
+                let list_style = match t {
+                    "1" => "decimal",
+                    "a" => "lower-alpha",
+                    "A" => "upper-alpha",
+                    "i" => "lower-roman",
+                    "I" => "upper-roman",
+                    _ if t.eq_ignore_ascii_case("disc") => "disc",
+                    _ if t.eq_ignore_ascii_case("circle") => "circle",
+                    _ if t.eq_ignore_ascii_case("square") => "square",
+                    _ if t.eq_ignore_ascii_case("none") => "none",
+                    _ => "",
+                };
+                if !list_style.is_empty() {
+                    push("list-style-type", list_style.to_string());
                 }
             }
             "valign" => {

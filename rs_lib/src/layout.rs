@@ -2555,9 +2555,18 @@ fn build_taffy_tree_inner<'a>(
 
     // 6. General container (block / flex / grid): group consecutive inline runs into anonymous blocks.
     let mut child_ids: Vec<NodeId> = Vec::new();
-    let mut ol_counter: usize = match &sn.node.kind {
+    // `<ol reversed>` counts down from its number of items, and `<li value>` sets the count.
+    let ol_reversed = matches!(&sn.node.kind,
+        DomNodeKind::Element(el) if el.tag == "ol" && el.attr("reversed").is_some());
+    let mut ol_counter: i64 = match &sn.node.kind {
         DomNodeKind::Element(el) if el.tag == "ol" => {
-            el.attr("start").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1)
+            el.attr("start").and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or_else(|| {
+                if ol_reversed {
+                    sn.children.iter().filter(|c| c.style.display == Display::ListItem).count() as i64
+                } else {
+                    1
+                }
+            })
         }
         _ => 1,
     };
@@ -2863,9 +2872,13 @@ fn build_taffy_tree_inner<'a>(
         }
 
         let item_idx = if ch.style.display == Display::ListItem {
-            let cur = ol_counter;
-            ol_counter += 1;
-            Some(cur)
+            let value = match &ch.node.kind {
+                DomNodeKind::Element(el) => el.attr("value").and_then(|v| v.trim().parse().ok()),
+                DomNodeKind::Text(_) => None,
+            };
+            let cur = value.unwrap_or(ol_counter);
+            ol_counter = if ol_reversed { cur - 1 } else { cur + 1 };
+            Some(cur.max(0) as usize)
         } else {
             None
         };
@@ -6347,5 +6360,41 @@ mod tests {
         // A bottom margin does not make the document longer.
         let out = layout_with_css("body { margin: 0 0 2000px }", "<p style='margin:0'>a</p>");
         assert!(out.total_height < 100.0, "{}", out.total_height);
+    }
+
+    #[test]
+    fn list_numbers_follow_value_reversed_and_type() {
+        let markers = |html: &str| -> Vec<String> {
+            let out = layout_with_css("body { margin: 0 }", html);
+            find(&out, &["li"]).iter().filter_map(|b| b.list_marker.clone()).collect()
+        };
+        let ol = r#"<ol start="7"><li>a</li><li value="20">b</li><li>c</li></ol>"#;
+        assert_eq!(markers(ol), ["7.", "20.", "21."]);
+        assert_eq!(markers("<ol reversed><li>a</li><li>b</li><li>c</li></ol>"), ["3.", "2.", "1."]);
+        let ol = r#"<ol reversed start="10"><li>a</li><li value="5">b</li><li>c</li></ol>"#;
+        assert_eq!(markers(ol), ["10.", "5.", "4."]);
+        assert_eq!(markers(r#"<ol type="a"><li>a</li><li>b</li></ol>"#), ["a.", "b."]);
+        assert_eq!(markers(r#"<ol type="I"><li>a</li><li type="i">b</li></ol>"#), ["I.", "ii."]);
+        assert_eq!(markers(r#"<ol type="a" style="list-style-type: decimal"><li>a</li></ol>"#), ["1."]);
+        assert_eq!(markers(r#"<ul type="square"><li>a</li></ul>"#), ["▪"]);
+        let nested = "<ul><li>a<ul><li>b<ol><li>c<ul><li>d</li></ul></li></ol></li></ul></li></ul>";
+        assert_eq!(markers(nested), ["•", "◦", "1.", "▪"]);
+    }
+
+    #[test]
+    fn default_margins_and_heading_sizes_follow_the_font_size() {
+        let html = "<h1>a</h1><p>b</p><p>c</p><ul><li>d<ol><li>e</li></ol></li></ul>";
+        let out = layout_with_css("body { margin: 0; font-size: 10px }", html);
+        let h1 = find(&out, &["h1"])[0];
+        assert!((h1.style.font_size - 20.0).abs() < 0.01, "{}", h1.style.font_size);
+        assert!((h1.y - 13.4).abs() < 0.5, "{}", h1.y);
+        let p = find(&out, &["p"]);
+        let gap = p[1].y - (p[0].y + p[0].height);
+        assert!((gap - 10.0).abs() < 0.5, "{gap}");
+        // A list inside a list has no margins of its own.
+        let li = find(&out, &["li"]);
+        let ol = find(&out, &["ol"])[0];
+        assert!(ol.y < li[0].y + 15.0, "{} {}", ol.y, li[0].y);
+        assert!((li[0].y + li[0].height - (ol.y + ol.height)).abs() < 0.5);
     }
 }
