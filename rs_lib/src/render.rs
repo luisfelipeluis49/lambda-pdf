@@ -1346,8 +1346,7 @@ fn paint_box(
     let need_clip = b.style.clips_overflow();
     let child_in_transform = in_transform || need_transform;
 
-    let self_visible = child_in_transform
-        || (b.self_max_y >= ctx.slice_top - 2.0 && b.self_min_y <= ctx.slice_bottom + 2.0);
+    let self_visible = child_in_transform || paints_into_slice(b, ctx);
 
     if need_layer {
         canvas.save_layer_alpha_f(None, b.style.opacity);
@@ -3247,10 +3246,54 @@ fn paint_prepared_margin_template(
     canvas.restore();
 }
 
+/// Whether a box paints anything of its own inside the page slice. A box that ends where the slice
+/// starts, as before a forced page break, is left out: viewers draw the edge it shares with the
+/// page clip as a line at the top of the next page.
+fn paints_into_slice(b: &LaidOutBox, ctx: &PaintContext) -> bool {
+    const EPS: f32 = 0.01;
+    b.self_max_y > ctx.slice_top + EPS && b.self_min_y < ctx.slice_bottom - EPS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::request::PdfMetadataInput;
+
+    #[test]
+    fn boxes_that_end_at_a_page_break_are_not_painted_on_the_next_page() {
+        let html = r#"<div style="height:20px;background:#000"></div><p style="margin:0">x</p>"#;
+        let doc = crate::html::parse_html(html);
+        let styled = crate::css::compute_styles(
+            &doc.body,
+            &["body { margin: 0 }".to_string()],
+            &crate::css::StyleContext {
+                media_type: "print".to_string(),
+                media_features: Vec::new(),
+                viewport_width_px: 400.0,
+                viewport_height_px: 400.0,
+            },
+        );
+        let fonts = FontRegistry::new();
+        let images = HashMap::new();
+        let mut out = crate::layout::compute_layout(&styled.root, 400.0, &fonts, &images, "en");
+        finalize_paint_tree(&mut out.root);
+        let block = &out.root.children[0];
+        let ctx = |top: f32, bottom: f32| PaintContext {
+            fonts: &fonts,
+            images: &images,
+            print_background: true,
+            tagged: false,
+            slice_top: top,
+            slice_bottom: bottom,
+            max_image_dpi: None,
+            render_scale: 1.0,
+            active_node_id: Cell::new(None),
+        };
+        assert!(paints_into_slice(block, &ctx(0.0, 20.0)));
+        assert!(paints_into_slice(block, &ctx(19.0, 40.0)));
+        assert!(!paints_into_slice(block, &ctx(20.0, 40.0)));
+        assert!(!paints_into_slice(block, &ctx(-30.0, 0.0)));
+    }
 
     #[test]
     fn extended_metadata_populates_pdf_info_fields() {
