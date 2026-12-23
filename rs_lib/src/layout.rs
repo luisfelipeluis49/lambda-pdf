@@ -2230,8 +2230,12 @@ fn build_taffy_tree_inner<'a>(
             None
         };
         let target_style = &target_sn.style;
-        let tstyle =
-            computed_to_taffy_style(target_style, is_root, eff_avail_w, engine.page_content_h);
+        let tstyle = as_replaced(computed_to_taffy_style(
+            target_style,
+            is_root,
+            eff_avail_w,
+            engine.page_content_h,
+        ));
         let pid = payloads.len();
         match media {
             Some(DecodedMedia::Svg(svg)) => {
@@ -2284,8 +2288,12 @@ fn build_taffy_tree_inner<'a>(
         } else {
             my_struct_id
         };
-        let tstyle =
-            computed_to_taffy_style(eff_style, is_root, eff_avail_w, engine.page_content_h);
+        let tstyle = as_replaced(computed_to_taffy_style(
+            eff_style,
+            is_root,
+            eff_avail_w,
+            engine.page_content_h,
+        ));
         let pid = payloads.len();
         match media {
             Some(DecodedMedia::Svg(svg)) => {
@@ -2350,8 +2358,12 @@ fn build_taffy_tree_inner<'a>(
             my_struct_id
         };
         let parsed_svg = svg_xml.and_then(|xml| engine.decode_svg_xml(xml));
-        let tstyle =
-            computed_to_taffy_style(eff_style, is_root, eff_avail_w, engine.page_content_h);
+        let tstyle = as_replaced(computed_to_taffy_style(
+            eff_style,
+            is_root,
+            eff_avail_w,
+            engine.page_content_h,
+        ));
         let pid = payloads.len();
         payloads.push(TaffyNodePayload::SvgLeaf {
             styled: make_styled_ref(style_override),
@@ -2744,7 +2756,7 @@ fn build_taffy_tree_inner<'a>(
                 }
                 if let Some(nid) = build_taffy_tree(
                     node,
-                    None,
+                    with_percent_heights_of(&node.style, parent_style, child_avail_w).map(Arc::new),
                     false,
                     false,
                     child_avail_w,
@@ -2898,6 +2910,8 @@ fn build_taffy_tree_inner<'a>(
                 Length::Px(0.0)
             };
             with_text_indent(&ch.style, line_indent)
+        } else if !is_flex_or_grid && ch.style.width == Length::Auto && is_replaced(ch) {
+            with_percent_heights_of(&ch.style, eff_style, child_avail_w).map(Arc::new)
         } else {
             None
         };
@@ -3085,6 +3099,52 @@ fn resolve_inner_width(s: &ComputedStyle, parent_w: f32) -> f32 {
     (outer - frame).max(1.0)
 }
 
+/// Taffy stretches a block child without a width across its container, which images and SVGs
+/// do not do. Such a child gets no container height for percentages, so `build_taffy_tree`
+/// resolves its percentage heights beforehand (`with_percent_heights_of`).
+fn as_replaced(mut style: Style) -> Style {
+    style.item_is_table = style.size.width.is_auto();
+    style
+}
+
+fn is_replaced(sn: &StyledNode) -> bool {
+    matches!(&sn.node.kind, DomNodeKind::Element(e) if matches!(e.tag.as_str(), "img" | "svg" | "picture"))
+}
+
+/// A box on a line (`<img style="max-height: 100%">`) sits in an anonymous row of auto height, so
+/// its percentage heights are resolved here against a container with a height in pixels.
+fn with_percent_heights_of(
+    style: &ComputedStyle,
+    container: &ComputedStyle,
+    container_w: f32,
+) -> Option<ComputedStyle> {
+    let Length::Px(h) = container.height else {
+        return None;
+    };
+    let relative = |l: Length| matches!(l, Length::Percent(_) | Length::Calc { .. });
+    if !relative(style.height) && !relative(style.min_height) && !relative(style.max_height) {
+        return None;
+    }
+    let content_h = match container.box_sizing {
+        crate::css::BoxSizing::ContentBox => h,
+        crate::css::BoxSizing::BorderBox => {
+            let pad = |l: Length| l.resolve_px(container_w).unwrap_or(0.0).max(0.0);
+            h - pad(container.padding.top)
+                - pad(container.padding.bottom)
+                - container.border_top.width
+                - container.border_bottom.width
+        }
+    }
+    .max(0.0);
+    let mut st = style.clone();
+    for l in [&mut st.height, &mut st.min_height, &mut st.max_height] {
+        if relative(*l) {
+            *l = Length::Px(l.resolve_px(content_h).unwrap_or(0.0).max(0.0));
+        }
+    }
+    Some(st)
+}
+
 /// Style of the document root, laid out at the full `page_w`. Taffy places a root at its origin
 /// and gives an auto-width root the whole width, so its margins become padding here, and its
 /// width and `max-width` are resolved against the page. The bottom margin is left out, so that it
@@ -3167,19 +3227,21 @@ fn measure_taffy_payload(
                 height: known_dimensions.height.unwrap_or(h.ceil()),
             }
         }
-        TaffyNodePayload::ImageLeaf { decoded, .. } => {
+        TaffyNodePayload::ImageLeaf {
+            decoded, styled, ..
+        } => {
             let (nat_w, nat_h) = decoded
                 .as_ref()
                 .map(|d| (d.natural_width, d.natural_height))
                 .unwrap_or((0.0, 0.0));
-            measure_replaced_size(nat_w, nat_h, known_dimensions, available_space)
+            measure_replaced_size(nat_w, nat_h, known_dimensions, available_space, styled.style())
         }
-        TaffyNodePayload::SvgLeaf { svg, .. } => {
+        TaffyNodePayload::SvgLeaf { svg, styled, .. } => {
             let (nat_w, nat_h) = svg
                 .as_ref()
                 .map(|s| s.intrinsic_size())
                 .unwrap_or((0.0, 0.0));
-            measure_replaced_size(nat_w, nat_h, known_dimensions, available_space)
+            measure_replaced_size(nat_w, nat_h, known_dimensions, available_space, styled.style())
         }
         TaffyNodePayload::HrLeaf { .. } => Size {
             width: known_dimensions.width.unwrap_or(match available_space.width {
@@ -3403,7 +3465,20 @@ fn measure_replaced_size(
     nat_h: f32,
     known_dimensions: Size<Option<f32>>,
     available_space: Size<AvailableSpace>,
+    style: &ComputedStyle,
 ) -> Size<f32> {
+    // While laying out, Taffy gives a specified size only as the available space.
+    let definite = |space: AvailableSpace| match space {
+        AvailableSpace::Definite(v) => Some(v),
+        _ => None,
+    };
+    let specified_w = (style.width != Length::Auto).then(|| definite(available_space.width));
+    let specified_h =
+        matches!(style.height, Length::Px(_)).then(|| definite(available_space.height));
+    let known_dimensions = Size {
+        width: known_dimensions.width.or(specified_w.flatten()),
+        height: known_dimensions.height.or(specified_h.flatten()),
+    };
     match (known_dimensions.width, known_dimensions.height) {
         (Some(w), Some(h)) => Size { width: w, height: h },
         (Some(w), None) if nat_w > 0.0 => Size {
@@ -3415,8 +3490,41 @@ fn measure_replaced_size(
             height: h,
         },
         _ => {
-            let max_w = match available_space.width {
-                AvailableSpace::Definite(w) if nat_w > w && nat_w > 0.0 => w,
+            let avail_w = match available_space.width {
+                AvailableSpace::Definite(w) => Some(w),
+                _ => None,
+            };
+            if nat_w > 0.0
+                && nat_h > 0.0
+                && style.width == Length::Auto
+                && style.height == Length::Auto
+            {
+                // Taffy limits each axis on its own, which would distort the image.
+                let width_limit = |l: Length| match (l, avail_w) {
+                    (Length::Px(v), _) => Some(v),
+                    (l, Some(basis)) => l.resolve_px(basis),
+                    _ => None,
+                };
+                let height_limit = |l: Length| match l {
+                    Length::Px(v) => Some(v),
+                    _ => None,
+                };
+                let max_w = width_limit(style.max_width)
+                    .into_iter()
+                    .chain(avail_w)
+                    .fold(f32::INFINITY, f32::min);
+                let (width, height) = constrain_replaced(
+                    (nat_w, nat_h),
+                    (width_limit(style.min_width).unwrap_or(0.0), max_w),
+                    (
+                        height_limit(style.min_height).unwrap_or(0.0),
+                        height_limit(style.max_height).unwrap_or(f32::INFINITY),
+                    ),
+                );
+                return Size { width, height };
+            }
+            let max_w = match avail_w {
+                Some(w) if nat_w > w && nat_w > 0.0 => w,
                 _ => nat_w,
             };
             let h = if nat_w > 0.0 {
@@ -3429,6 +3537,40 @@ fn measure_replaced_size(
                 height: h,
             }
         }
+    }
+}
+
+/// Size of a replaced element with an automatic width and height within its minimum and maximum
+/// width and height, keeping its aspect ratio where it can (CSS 2.1, section 10.4).
+fn constrain_replaced((w, h): (f32, f32), (min_w, max_w): (f32, f32), (min_h, max_h): (f32, f32)) -> (f32, f32) {
+    let max_w = max_w.max(min_w);
+    let max_h = max_h.max(min_h);
+    if w > max_w && h > max_h {
+        if max_w / w <= max_h / h {
+            (max_w, min_h.max(max_w * h / w))
+        } else {
+            (min_w.max(max_h * w / h), max_h)
+        }
+    } else if w < min_w && h < min_h {
+        if min_w / w <= min_h / h {
+            (max_w.min(min_h * w / h), min_h)
+        } else {
+            (min_w, max_h.min(min_w * h / w))
+        }
+    } else if w < min_w && h > max_h {
+        (min_w, max_h)
+    } else if w > max_w && h < min_h {
+        (max_w, min_h)
+    } else if w > max_w {
+        (max_w, min_h.max(max_w * h / w))
+    } else if w < min_w {
+        (min_w, max_h.min(min_w * h / w))
+    } else if h > max_h {
+        (min_w.max(max_h * w / h), max_h)
+    } else if h < min_h {
+        (max_w.min(min_h * w / h), min_h)
+    } else {
+        (w, h)
     }
 }
 
@@ -6510,5 +6652,51 @@ mod tests {
         }
         let html = r#"<div style="display:flex"><table><tr><td>a</td></tr></table></div>"#;
         assert!(find(&layout_with_css("body { margin: 0 }", html), &["table"])[0].width < 100.0);
+    }
+
+    #[test]
+    fn images_on_a_line_resolve_percent_heights_against_their_container() {
+        let img = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='400'></svg>";
+        for (container, style, w, h) in [
+            ("height:120px", "height:100%", 60.0, 120.0),
+            ("height:60px", "max-height:100%", 30.0, 60.0),
+            ("height:80px;padding:10px;box-sizing:border-box", "height:50%", 15.0, 30.0),
+            ("width:120px;height:120px", "display:block;width:100%;height:100%", 120.0, 120.0),
+            ("height:120px", "display:block;height:100%;width:auto", 60.0, 120.0),
+            ("height:60px", "display:block;max-height:100%", 30.0, 60.0),
+            ("width:300px;padding:0 50px", "display:block;width:100%", 300.0, 600.0),
+        ] {
+            let html = format!(r#"<div style="{container}"><img src="{img}" style="{style}"> text</div>"#);
+            let out = layout_with_css("body { margin: 0 }", &html);
+            let b = find(&out, &["img"])[0];
+            assert!((b.width - w).abs() < 0.5 && (b.height - h).abs() < 0.5, "{container} {style}: {} x {}", b.width, b.height);
+        }
+    }
+
+    #[test]
+    fn images_keep_their_aspect_ratio_and_do_not_stretch() {
+        let img = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'></svg>";
+        for (style, w, h) in [
+            ("display:block", 200.0, 100.0),
+            ("display:block;margin:0 auto", 200.0, 100.0),
+            ("display:block;max-width:100%;height:auto", 200.0, 100.0),
+            ("display:block;height:50px", 100.0, 50.0),
+            ("max-height:50px", 100.0, 50.0),
+            ("display:block;max-height:50px", 100.0, 50.0),
+            ("min-height:150px", 300.0, 150.0),
+            ("max-width:80px", 80.0, 40.0),
+            ("width:100px", 100.0, 50.0),
+            ("width:400px", 400.0, 200.0),
+            ("display:block;width:400px", 400.0, 200.0),
+            ("max-width:150px;max-height:50px", 100.0, 50.0),
+        ] {
+            let html = format!(r#"<img src="{img}" style="{style}">"#);
+            let out = layout_with_css("body { margin: 0 }", &html);
+            let b = find(&out, &["img"])[0];
+            assert!((b.width - w).abs() < 0.5 && (b.height - h).abs() < 0.5, "{style}: {} x {}", b.width, b.height);
+        }
+        let html = format!(r#"<img src="{img}" style="display:block;margin:0 auto">"#);
+        let b = layout_with_css("body { margin: 0 }", &html);
+        assert!((find(&b, &["img"])[0].x - 300.0).abs() < 0.5);
     }
 }
