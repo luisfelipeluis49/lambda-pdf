@@ -43,6 +43,7 @@ Lean engineering contract for coding agents working in this repository. Only non
 ## Releases
 
 - **Website:** Update the website (`docs/`: pages, version numbers, benchmark data, playground engine, OG cards) only in major and minor releases (`0.8.x` -> `0.9.0`), never in patch releases (`0.8.7` -> `0.8.8`). A patch release changes the code, `README.md`, `ROADMAP.md` and the version files. Collect what the website still has to say in the "Next website update" list of `ROADMAP.md`.
+- **Publishing:** A `v*` tag publishes to JSR and npm, both through GitHub OIDC with no stored token. npm trusts the file name `publish-npm.yml`, so do not rename it. npm reviews every version after `npm publish` succeeds and serves it only when that ends; a release is done when both `verify-published` jobs pass.
 
 ## Verification Loops (Run Before Finishing)
 

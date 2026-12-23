@@ -341,7 +341,7 @@ checksum = "7ee5b5339afb4c41626dde77b7a611bd4f2c202b897852b4bcf5d03eddc61010"
 
 [[package]]
 name = "lambda_pdf_rs"
-version = "0.8.9"
+version = "0.8.10"
 dependencies = [
  "aes",
  "base64",

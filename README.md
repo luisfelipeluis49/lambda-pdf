@@ -302,7 +302,7 @@ deno publish --dry-run --allow-dirty                    # Verify JSR package & s
 
 ## CI, JSR & npm Publishing
 
-This repository includes GitHub Actions workflows in `.github/workflows/ci.yml`, `.github/workflows/publish.yml` (OIDC trusted publishing to [`https://jsr.io/@pdfs/lambda-pdf`](https://jsr.io/@pdfs/lambda-pdf)), `.github/workflows/publish-npm.yml` (companion npm package with native `./wasm` & `./wasm-lite` exports), and `.github/workflows/pages.yml` (GitHub Pages deployment). Every push/tag builds the Wasm bundle, enforces the `< 18 MB` JSR ceiling, `<= 120 KB` max Wasm function guard, and a size budget for each `.wasm`, and runs Rust, Deno, `workerd`, and Node.js tests.
+This repository includes GitHub Actions workflows in `.github/workflows/ci.yml`, `.github/workflows/publish.yml` (OIDC trusted publishing to [`https://jsr.io/@pdfs/lambda-pdf`](https://jsr.io/@pdfs/lambda-pdf)), `.github/workflows/publish-npm.yml` (OIDC trusted publishing to [`https://www.npmjs.com/package/@pdfs/lambda-pdf`](https://www.npmjs.com/package/@pdfs/lambda-pdf), with native `./wasm` & `./wasm-lite` exports), and `.github/workflows/pages.yml` (GitHub Pages deployment). Every push/tag builds the Wasm bundle, enforces the `< 18 MB` JSR ceiling, `<= 120 KB` max Wasm function guard, and a size budget for each `.wasm`, and runs Rust, Deno, `workerd`, and Node.js tests.
 
 ## Support
 
