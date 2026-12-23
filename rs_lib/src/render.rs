@@ -3558,6 +3558,8 @@ mod tests {
             max_image_dpi: None,
             render_scale: 1.0,
             active_node_id: Cell::new(None),
+            ua: None,
+            pdfua: false,
         };
         paint_inline_line(surface.canvas(), 0.0, 0.0, line, &paint_ctx, 0, false);
         let info = skia_safe::ImageInfo::new(

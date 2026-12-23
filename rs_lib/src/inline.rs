@@ -114,6 +114,8 @@ const TOK_NOWRAP: u8 = 1 << 3;
 /// The token's width includes the left / right padding of its fragment.
 const TOK_PAD_LEFT: u8 = 1 << 4;
 const TOK_PAD_RIGHT: u8 = 1 << 5;
+/// Preserved spaces that hang past the end of a full line instead of wrapping (`pre-wrap`).
+const TOK_HANGING: u8 = 1 << 6;
 
 #[derive(Debug, Clone, Copy)]
 struct CompactToken {
@@ -153,6 +155,12 @@ impl CompactToken {
     #[inline]
     fn is_nowrap(self) -> bool {
         (self.flags & TOK_NOWRAP) != 0
+    }
+
+    /// Whether these are preserved spaces that never start a line because of wrapping.
+    #[inline]
+    fn is_hanging(self) -> bool {
+        (self.flags & (TOK_HANGING | TOK_PAD_LEFT | TOK_PAD_RIGHT)) == TOK_HANGING
     }
 
     /// Left and right padding included in the width.
@@ -778,7 +786,7 @@ pub fn prepare_inline(mut fragments: Vec<InlineFragment>, fonts: &FontRegistry) 
                         ascent: asc,
                         descent: desc,
                         line_height,
-                        flags: if frag_nowrap { TOK_NOWRAP } else { 0 },
+                        flags: if frag_nowrap { TOK_NOWRAP } else { TOK_HANGING },
                     });
                     prev_was_collapsible_space = false;
                 } else {
@@ -1474,15 +1482,21 @@ pub fn measure_prepared_inline(
     let mut max_line_w: f32 = 0.0;
     let mut cur_w: f32 = text_indent;
     let mut cur_trimmed_w: f32 = 0.0;
+    // `cur_trimmed_w` plus preserved spaces, which count unless they hang past the end.
+    let mut cur_full_w: f32 = 0.0;
     let mut cur_line_h: f32 = 0.0;
     let mut pending_space_lh: f32 = 0.0;
     let mut has_non_space = false;
     let mut last_non_space_shy: Option<u32> = None;
 
+    let ended_line_w = |full: f32, trimmed: f32| {
+        if limit.is_some_and(|max_w| full > max_w + 0.01) { trimmed } else { full }
+    };
+
     for (tok_i, &tok) in prepared.tokens.iter().enumerate() {
         if tok.is_newline() {
             if has_non_space {
-                max_line_w = max_line_w.max(cur_trimmed_w);
+                max_line_w = max_line_w.max(ended_line_w(cur_full_w, cur_trimmed_w));
                 total_h += cur_line_h;
             } else {
                 max_line_w = max_line_w.max(cur_w); // `text-indent` of an empty first line.
@@ -1490,6 +1504,7 @@ pub fn measure_prepared_inline(
             }
             cur_w = 0.0;
             cur_trimmed_w = 0.0;
+            cur_full_w = 0.0;
             cur_line_h = 0.0;
             pending_space_lh = 0.0;
             has_non_space = false;
@@ -1506,7 +1521,7 @@ pub fn measure_prepared_inline(
             continue;
         }
 
-        if let Some(max_w) = limit {
+        if let Some(max_w) = limit.filter(|_| !tok.is_hanging()) {
             let need_shy_space = if tok.has_soft_hyphen() {
                 let next_w = prepared
                     .tokens
@@ -1547,6 +1562,7 @@ pub fn measure_prepared_inline(
                     );
                     cur_w = last_w;
                     cur_trimmed_w = last_w;
+                    cur_full_w = last_w;
                     cur_line_h = tok.line_height;
                     pending_space_lh = 0.0;
                     has_non_space = true;
@@ -1564,14 +1580,17 @@ pub fn measure_prepared_inline(
         }
 
         cur_w += tok.width;
-        cur_trimmed_w = cur_w;
+        cur_full_w = cur_w;
         cur_line_h = cur_line_h.max(tok.line_height);
+        if !tok.is_hanging() || !has_non_space {
+            cur_trimmed_w = cur_w;
+            last_non_space_shy = tok.has_soft_hyphen().then_some(tok.frag_idx);
+        }
         has_non_space = true;
-        last_non_space_shy = tok.has_soft_hyphen().then_some(tok.frag_idx);
     }
 
     if has_non_space {
-        max_line_w = max_line_w.max(cur_trimmed_w);
+        max_line_w = max_line_w.max(ended_line_w(cur_full_w, cur_trimmed_w));
         total_h += cur_line_h;
     }
 
@@ -1615,11 +1634,21 @@ pub fn layout_prepared_inline(
     let mut current: Vec<CompactToken> = Vec::new();
     let mut current_w: f32 = text_indent;
 
+    // Preserved spaces that do not fit hang past the end of the line, so they are left out.
+    let trim_hanging = |line: &mut Vec<CompactToken>, line_w: f32| {
+        if limit.is_some_and(|max_w| line_w > max_w + 0.01) {
+            while line.len() > 1 && line.last().is_some_and(|t| t.is_hanging()) {
+                line.pop();
+            }
+        }
+    };
+
     for (tok_i, &tok) in prepared.tokens.iter().enumerate() {
         if tok.is_newline() {
             while matches!(current.last(), Some(t) if t.is_space()) {
                 current.pop();
             }
+            trim_hanging(&mut current, current_w);
             if current.is_empty() {
                 current.push(tok);
             }
@@ -1633,7 +1662,7 @@ pub fn layout_prepared_inline(
         }
 
         if let Some(max_w) = limit {
-            if !tok.is_space() {
+            if !tok.is_space() && !tok.is_hanging() {
                 let need_shy_space = if tok.has_soft_hyphen() {
                     let next_w = prepared
                         .tokens
@@ -1653,7 +1682,9 @@ pub fn layout_prepared_inline(
                 let needed = tok.width + need_shy_space + glued;
                 if current_w + needed > max_w + 0.01 {
                     if !current.is_empty() {
-                        while matches!(current.last(), Some(t) if t.is_space()) {
+                        while current.len() > 1
+                            && current.last().is_some_and(|t| t.is_space() || t.is_hanging())
+                        {
                             current.pop();
                         }
                         let show_shy = current.last().is_some_and(|t| t.has_soft_hyphen());
@@ -1692,6 +1723,7 @@ pub fn layout_prepared_inline(
     while matches!(current.last(), Some(t) if t.is_space()) {
         current.pop();
     }
+    trim_hanging(&mut current, current_w);
     if !current.is_empty() {
         raw_lines.push((current, true, false));
     }
@@ -2285,30 +2317,30 @@ fn shape_and_reorder_line_runs(
                     &features,
                     fonts.replace_missing(),
                 ) {
-                    let extra = if justify_extra_space > 0.0 && run.text == " " {
-                        justify_extra_space
-                    } else {
-                        0.0
-                    };
-                    run.width = shaped.advance_width + pad_x + extra;
+                    run.width = shaped.advance_width + pad_x;
                     run.shaped = Some(Box::new(shaped));
                 }
             }
         } else if run.shaped.is_none() {
             // Re-measure split non-complex sub-run if it was split from a larger run.
-            let extra = if justify_extra_space > 0.0 && run.text == " " {
-                justify_extra_space
-            } else {
-                0.0
-            };
             run.width = cached.measure_str_fast(
                 &run.text,
                 run.style.letter_spacing,
                 run.style.word_spacing,
-            ) + pad_x
-                + extra;
+            ) + pad_x;
         }
         total_w += run.width;
+    }
+
+    // Shaped runs can be wider or narrower than the words measured to break the line, so the room
+    // for justified spaces is only known now.
+    if justify_extra_space > 0.0 && avail > total_w {
+        let spaces = leveled.iter().filter(|(run, _)| run.text == " ").count();
+        let extra = (avail - total_w) / spaces.max(1) as f32;
+        for (run, _) in leveled.iter_mut().filter(|(run, _)| run.text == " ") {
+            run.width += extra;
+            total_w += extra;
+        }
     }
 
     let start_x = match resolved_align {
@@ -2506,6 +2538,8 @@ mod tests {
         let bold = ComputedStyle { font_weight: 700, ..normal.clone() };
         let kern = ComputedStyle { font_kerning: crate::css::FontKerning::Normal, ..normal.clone() };
         let anywhere = ComputedStyle { overflow_wrap: OverflowWrap::Anywhere, ..normal.clone() };
+        let pre_wrap = ComputedStyle { white_space: WhiteSpace::PreWrap, ..normal.clone() };
+        let rtl_pre = ComputedStyle { white_space: WhiteSpace::PreWrap, ..rtl.clone() };
         // `(text, style, left padding, right padding)`
         type Case<'a> = Vec<(&'a str, &'a ComputedStyle, f32, f32)>;
         let cases: Vec<(&str, Case<'_>)> = vec![
@@ -2519,6 +2553,8 @@ mod tests {
             ("kern", vec![("AV one ", &kern, 0., 0.), ("To two", &kern, 9., 5.), (" three four", &kern, 0., 0.)]),
             ("fallback", vec![("one ", &normal, 0., 0.), ("a\u{2713}b \u{4E2D}c", &normal, 9., 5.), (" three", &normal, 0., 0.)]),
             ("mixed", vec![("one ", &normal, 0., 0.), ("\u{5D0}\u{5D1} ab \u{5D2}", &normal, 9., 5.), (" three", &normal, 0., 0.)]),
+            ("pre-wrap", vec![("one  two ", &pre_wrap, 0., 0.), ("three four", &pre_wrap, 9., 5.), (" five six ", &pre_wrap, 0., 0.)]),
+            ("rtl pre-wrap", vec![("\u{5D0}\u{5D1} \u{5D0} ", &rtl_pre, 0., 0.), ("two \u{5D2}\u{5D3} three", &rtl_pre, 9., 5.), (" \u{5D4}\u{5D5} \u{5D0}", &rtl_pre, 0., 0.)]),
             ("rtl", vec![("\u{5D0}\u{5D1} ", &rtl, 0., 0.), ("two \u{5D2}\u{5D3} three", &rtl, 9., 5.), (" \u{5D4}\u{5D5}", &rtl, 0., 0.)]),
         ];
         let aligns = [TextAlign::Left, TextAlign::Right, TextAlign::Center, TextAlign::Justify];
@@ -2604,6 +2640,21 @@ mod tests {
             outer_pad: None,
             inline_radius: 0.0,
             bidi_group: 0,
+        }
+    }
+
+    #[test]
+    fn preserved_spaces_hang_at_the_end_of_a_wrapped_line() {
+        let fonts = FontRegistry::new();
+        let style = ComputedStyle { white_space: WhiteSpace::PreWrap, ..Default::default() };
+        let frag = make_frag("  one two  three four five six seven", style);
+        for w in 40..260 {
+            let layout = layout_inline(
+                &[frag.clone()], Some(w as f32), TextAlign::Left, WhiteSpace::PreWrap, &fonts,
+            );
+            let text: Vec<&str> = layout.lines.iter().map(|l| l.runs[0].text.as_str()).collect();
+            assert!(text[0].starts_with("  "), "{w}: {text:?}");
+            assert!(text[1..].iter().all(|t| !t.starts_with(' ')), "{w}: {text:?}");
         }
     }
 

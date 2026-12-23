@@ -268,6 +268,9 @@ struct LayoutEngine<'a, 'c> {
     /// Set while an element with a structure entry encloses the node being built, so that its
     /// content is tagged when painted.
     in_tagged: bool,
+    /// Structure element whose inline content is being collected, and whether its own text needs
+    /// `Span`s (see `has_tagged_inline`).
+    span_text: (Option<i32>, bool),
     /// Set inside an `aria-hidden` element, whose untagged content stays an artifact.
     in_hidden: bool,
     /// Inline contexts tokenized while measuring table cells, by node address, until the real
@@ -303,6 +306,7 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
             measuring: false,
             in_tagged: false,
             in_hidden: false,
+            span_text: (None, false),
             prepared_cache: NodeMap::default(),
             cell_widths_cache: NodeMap::default(),
             styles: StyleCache::default(),
@@ -1113,13 +1117,22 @@ fn collect_inline_fragment(
     }
     match &sn.node.kind {
         DomNodeKind::Text(text) => {
+            let mut struct_id = inherited_struct_id;
+            if engine.span_text == (struct_id, true) && !text.chars().all(is_css_space) {
+                let id = engine.alloc_struct_id();
+                struct_children.push(StructureEntry {
+                    pdf_type: "Span",
+                    ..paragraph_entry(id, Vec::new())
+                });
+                struct_id = Some(id);
+            }
             out.push(InlineFragment {
                 text: text.clone(),
                 style: Arc::clone(&sn.style),
                 href: inherited_href.map(Arc::from),
                 anchor_id: inherited_anchor.map(Arc::from),
                 is_hard_break: false,
-                struct_node_id: inherited_struct_id,
+                struct_node_id: struct_id,
                 inline_bg: None,
                 inline_pad: EdgeSizes {
                     top: 0.0,
@@ -1165,9 +1178,7 @@ fn collect_inline_fragment(
             let inline_lang = extract_elem_lang(sn);
             // Elements inside this one become its children, so a link keeps the `Code` it wraps.
             let mut own_entry = None;
-            if engine.want_structure
-                && (el.tag == "a" || el.tag == "code" || (el.tag == "span" && inline_lang.is_some()))
-            {
+            if engine.want_structure && is_tagged_inline(sn) {
                 let pdf_type = map_pdf_struct_type(&el.tag).unwrap_or("Span");
                 let id = engine.alloc_struct_id();
                 own_entry = Some(StructureEntry {
@@ -1282,6 +1293,22 @@ fn add_edge_padding(
     }
 }
 
+/// Inline elements with a structure entry of their own.
+fn is_tagged_inline(sn: &StyledNode) -> bool {
+    match &sn.node.kind {
+        DomNodeKind::Element(el) => {
+            el.tag == "a" || el.tag == "code" || (el.tag == "span" && extract_elem_lang(sn).is_some())
+        }
+        DomNodeKind::Text(_) => false,
+    }
+}
+
+/// Whether text is mixed with elements such as links. Skia lists the child elements of a
+/// structure element before its own text, so such text needs elements too to be read in order.
+fn has_tagged_inline(nodes: &[StyledNode]) -> bool {
+    nodes.iter().any(|sn| is_tagged_inline(sn) || has_tagged_inline(&sn.children))
+}
+
 fn collect_inline_fragments(
     nodes: &[StyledNode],
     inherited_href: Option<&str>,
@@ -1291,6 +1318,10 @@ fn collect_inline_fragments(
     engine: &mut LayoutEngine<'_, '_>,
     struct_children: &mut Vec<StructureEntry>,
 ) {
+    let outer = engine.span_text;
+    if engine.want_structure && inherited_struct_id.is_some() && outer.0 != inherited_struct_id {
+        engine.span_text = (inherited_struct_id, has_tagged_inline(nodes));
+    }
     for sn in nodes {
         collect_inline_fragment(
             sn,
@@ -1302,17 +1333,27 @@ fn collect_inline_fragments(
             struct_children,
         );
     }
+    engine.span_text = outer;
 }
 
+/// Like `collect_inline_fragments`, for a run of inline children. `beside_blocks` tells that their
+/// structure element also has block children.
 fn collect_inline_fragments_refs(
     nodes: &[&StyledNode],
     inherited_href: Option<&str>,
     inherited_anchor: Option<&str>,
     inherited_struct_id: Option<i32>,
+    beside_blocks: bool,
     out: &mut Vec<InlineFragment>,
     engine: &mut LayoutEngine<'_, '_>,
     struct_children: &mut Vec<StructureEntry>,
 ) {
+    let outer = engine.span_text;
+    if engine.want_structure && inherited_struct_id.is_some() {
+        let mixed = beside_blocks
+            || nodes.iter().any(|&sn| is_tagged_inline(sn) || has_tagged_inline(&sn.children));
+        engine.span_text = (inherited_struct_id, mixed);
+    }
     for &sn in nodes {
         collect_inline_fragment(
             sn,
@@ -1324,6 +1365,7 @@ fn collect_inline_fragments_refs(
             struct_children,
         );
     }
+    engine.span_text = outer;
 }
 
 /// An infinite `basis` means the containing width is not known yet (table cell measuring), where
@@ -2560,6 +2602,7 @@ fn build_taffy_tree_inner<'a>(
             None,
             None,
             content_struct_id.or(p_id),
+            p_id.is_none(),
             &mut frags,
             engine,
             if p_id.is_some() { &mut p_children } else { struct_children },
@@ -6136,6 +6179,53 @@ mod tests {
             let run = found.iter().find(|r| r.text == text).expect(html);
             assert_eq!(run.inline_bg, bg, "{html}");
             assert_eq!(run.outer_pad.as_deref().copied(), outer_pad, "{html}");
+        }
+    }
+
+    /// Skia writes the child elements of a structure element before the element's own text.
+    #[test]
+    fn structure_follows_the_order_of_the_text() {
+        fn collect(b: &LaidOutBox, text: &mut HashMap<i32, String>, visual: &mut String) {
+            if let BoxContent::InlineText(il) = &b.content {
+                for run in il.lines.iter().flat_map(|l| &l.runs) {
+                    let id = run.struct_node_id.or(b.struct_node_id).unwrap_or(0);
+                    text.entry(id).or_default().push_str(run.text.trim());
+                    visual.push_str(run.text.trim());
+                }
+            }
+            for ch in &b.children {
+                collect(ch, text, visual);
+            }
+        }
+        fn read(e: &StructureEntry, text: &HashMap<i32, String>, out: &mut String) {
+            for ch in &e.children {
+                read(ch, text, out);
+            }
+            out.push_str(text.get(&e.node_id).map_or("", String::as_str));
+        }
+        for html in [
+            "<p>one <a href='#x'>two <code>three</code> four</a> five <b>six <a href='#y'>seven</a></b> eight</p>",
+            "<table><tr><td>one <a href='#x'>two</a> three</td><td>four</td></tr></table>",
+            "<ul><li>one<ul><li>two <code>three</code> four</li></ul></li><li>five</li></ul>",
+            "<blockquote>one<p>two</p>three</blockquote>",
+            "<p>one <b>two</b> three</p>",
+        ] {
+            let ctx = StyleContext {
+                media_type: "print".to_string(),
+                media_features: Vec::new(),
+                viewport_width_px: 700.0,
+                viewport_height_px: 900.0,
+            };
+            let doc = parse_html(html);
+            let styled = crate::css::compute_styles(&doc.body, &[], &ctx);
+            let fonts = FontRegistry::new();
+            let out = compute_layout_with_cache(
+                &styled.root, 700.0, 900.0, &fonts, &HashMap::new(), "en", true, &mut ImageCache::new(),
+            );
+            let (mut text, mut visual, mut spoken) = (HashMap::new(), String::new(), String::new());
+            collect(&out.root, &mut text, &mut visual);
+            read(&out.structure_root, &text, &mut spoken);
+            assert_eq!(spoken.replace(' ', ""), visual.replace(' ', ""), "{html}");
         }
     }
 }
