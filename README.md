@@ -15,12 +15,13 @@ Lightweight, Puppeteer-compatible HTML/CSS-to-PDF engine powered by **Rust + Goo
 # Deno
 deno add jsr:@pdfs/lambda-pdf
 
-# Node.js / npm / AWS Lambda
-npx jsr add @pdfs/lambda-pdf
+# Node.js / AWS Lambda / Cloudflare Workers
+npm install @pdfs/lambda-pdf
+pnpm add @pdfs/lambda-pdf
+bun add @pdfs/lambda-pdf
 
-# pnpm / bun
-pnpm dlx jsr add @pdfs/lambda-pdf
-bunx jsr add @pdfs/lambda-pdf
+# The same version from JSR
+npx jsr add @pdfs/lambda-pdf
 ```
 
 ## Quick Start

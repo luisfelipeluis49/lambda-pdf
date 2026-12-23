@@ -22,6 +22,7 @@ All releases follow pre-1.0 SemVer (`0.x.x`, never `1.0.0`):
 | **`v0.8.6`** ✅ | Patch | [#13](https://github.com/luisfelipeluis49/lambda-pdf/issues/13) | Enterprise PDF compliance & XObjects | **Shipped:** Pure-Rust `pdf_post.rs` (PDF/A-3b ZUGFeRD/Factur-X `/EmbeddedFiles`+`/AF`, PDF/UA-1, ISO 32000-2 AES-256 R=6 encryption verified w/ Poppler, PAdES `/ByteRange` `sign` hook, true `/Subtype /Form` XObjects, CSS `@page` margin boxes) + subsetted embedded fonts -> **`2.780 MiB`** full CF upload (`24 ms` warm p50, `3.71 MB` inline ESM) |
 | **`v0.8.7`** ✅ | Patch | [#14](https://github.com/luisfelipeluis49/lambda-pdf/issues/14) | Puppeteer DX, `<2.45 MiB` lite & `native/` | **Shipped:** `setExtraHTTPHeaders`/`setCookie`/`setUserAgent`/`setJavaScriptEnabled`/`setDefaultNavigationTimeout`/`browser.isConnected`/`onWarning`, updated `SKILL.md` & npm `.d.ts`, O(N log N) `paginate.rs` + O(N) `html.rs` + 96-DPI blur + cached `FontRegistry`/`rustybuzz::Face` (**`20 ms`** full / **`17 ms`** lite warm p50 in `workerd`, **`2.788 MiB`** full / **`2.442 MiB`** lite CF upload = **571 KB headroom**), `native/` release profile & ESM loader |
 | **`v0.8.8`** ✅ | Patch | [#15](https://github.com/luisfelipeluis49/lambda-pdf/issues/15)–[#20](https://github.com/luisfelipeluis49/lambda-pdf/issues/20) | JSR loading on Node/Workers & rendering fixes | **Shipped:** loader accepts the `.wasm` import names JSR rewrites + post-publish check, upright repeated `<thead>`/`position: fixed`/static header & footer, `text-indent`, `&nbsp;`-only paragraphs, content minimums for auto table columns, `missing_glyph` warning + no `.notdef` in PDF/A, 4 MiB Wasm stack (`2.815 MiB` full / `2.459 MiB` lite CF upload) |
+| **`v0.8.9`** ✅ | Patch | [#21](https://github.com/luisfelipeluis49/lambda-pdf/issues/21), [#22](https://github.com/luisfelipeluis49/lambda-pdf/issues/22) | Memory, rendering fixes & first npm release | **Shipped:** justified text in 26 MiB instead of 125 MiB, `maxMemoryBytes` + `PDFMemoryLimitError`, `table_overflow` warning, raw `.wasm` size budgets, inline padding, table, list and image fixes, 2–4x faster mixed scripts, PDF/A combined with PDF/UA (`7.37 MiB` full / `6.49 MiB` lite `.wasm`) |
 
 ## Execution Policy per Release
 1. Implement issue scope cleanly with unit & integration tests (Rust + Deno + Node + real Cloudflare `workerd`).
@@ -35,13 +36,5 @@ All releases follow pre-1.0 SemVer (`0.x.x`, never `1.0.0`):
 - Document `maxMemoryBytes`, `PDFMemoryLimitError` and the document sizes that fit in 128 MB ([#22](https://github.com/luisfelipeluis49/lambda-pdf/issues/22)).
 - Document the `table_overflow` warning.
 - Playground engine, version numbers and benchmark figures are from 0.8.7.
-
-## Visible changes for the 0.9.0 release notes
-
-- Tables without a width are as wide as their content, as in browsers. Add `width: 100%` to fill the page.
-- `margin`, `padding`, `width` and `max-width` of `<body>` take effect. The default body margin stays 0.
-- Default heading sizes and margins follow the font size (`em`), and nested lists have no extra margins.
-- `cellpadding` and `<table border>` apply to cells; `<li value>`, `<ol reversed>` and list `type` work.
-- Images keep their proportions with `display: block`, `max-height` and `min-height`.
-- Padding of inline elements takes up room also without a background.
-- PDF/UA output has no clickable links in page headers, footers and other artifacts.
+- Tell readers about the layout changes of 0.8.9 (see its release notes): tables without a width shrink to their content, and `<body>` margins and widths take effect.
+- Lead the install instructions with `npm install @pdfs/lambda-pdf`.
