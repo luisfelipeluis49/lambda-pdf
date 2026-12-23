@@ -27,9 +27,21 @@ pub struct InlineFragment {
     pub inline_bg: Option<Color>,
     /// `left` and `right` are set only on the fragments at the edges of the padded element.
     pub inline_pad: EdgeSizes,
+    /// The part of `inline_pad` that belongs to ancestors without `inline_bg`.
+    pub outer_pad: Option<Box<OuterPadding>>,
     pub inline_radius: f32,
     /// Non-zero group ID for inline BiDi isolate elements (`<bdi>`, `<span dir="...">`).
     pub bidi_group: u32,
+}
+
+/// Padding of an element around a descendant with a background of its own, as in
+/// `<a style="padding: 0 9px"><code>x</code></a>`. It is painted with `bg`, the background of the
+/// element, if any, and not with the background of the descendant.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OuterPadding {
+    pub left: f32,
+    pub right: f32,
+    pub bg: Option<Color>,
 }
 
 impl InlineFragment {
@@ -58,6 +70,8 @@ pub struct LaidOutRun {
     pub struct_node_id: Option<i32>,
     pub inline_bg: Option<Color>,
     pub inline_pad: EdgeSizes,
+    /// The part of `inline_pad.left` / `right` painted without `inline_bg`.
+    pub outer_pad: Option<Box<OuterPadding>>,
     pub inline_radius: f32,
     /// Optional explicit font slot when font fallback itemization chose a non-primary face.
     pub font_slot: Option<ResolvedFontSlot>,
@@ -515,13 +529,27 @@ fn add_inline_padding(tokens: &mut [CompactToken], fragments: &[InlineFragment])
 }
 
 /// Keeps the padding of a run only on the pieces at its edges when it is split.
-fn split_padding(pad: &mut EdgeSizes, direction: Direction, is_first: bool, is_last: bool) {
+fn split_padding(run: &mut LaidOutRun, is_first: bool, is_last: bool) {
+    let direction = run.style.direction;
+    let pad = &mut run.inline_pad;
     let (start, end) = reading_order(&mut pad.left, &mut pad.right, direction);
     if !is_first {
         *start = 0.0;
     }
     if !is_last {
         *end = 0.0;
+    }
+    if let Some(outer) = &mut run.outer_pad {
+        let (start, end) = reading_order(&mut outer.left, &mut outer.right, direction);
+        if !is_first {
+            *start = 0.0;
+        }
+        if !is_last {
+            *end = 0.0;
+        }
+        if outer.left == 0.0 && outer.right == 0.0 {
+            run.outer_pad = None;
+        }
     }
 }
 
@@ -1075,26 +1103,31 @@ fn can_break_between(
 const MAX_GLUED_TOKENS: usize = 256;
 
 /// Width of what must stay on the same line after `tokens[i]`, such as the comma in
-/// `<code>x</code>,`. 0 if the whole piece is wider than `max_w`, so that it breaks anyway.
-/// Follows the same rules as `intrinsic_widths`.
+/// `<code>x</code>,`, when the line holds `line_w` before it. 0 if the whole piece is wider than
+/// `max_w`, so that it breaks anyway.
+/// Follows the same rules as `intrinsic_widths`, except that `overflow-wrap: anywhere` keeps a
+/// piece together too: it only breaks inside words that fit on no line.
 #[inline(never)]
-fn glued_width(prepared: &PreparedInline, i: usize, max_w: f32) -> f32 {
+fn glued_width(
+    prepared: &PreparedInline,
+    i: usize,
+    line_w: f32,
+    max_w: f32,
+    fonts: &FontRegistry,
+) -> f32 {
     let frags = &prepared.fragments;
-    let style = |t: CompactToken| &frags[t.frag_idx as usize].style;
-    let breaks_inside = |t: CompactToken| !t.is_nowrap() && breaks_anywhere(style(t));
-    let mut prev = prepared.tokens[i];
-    if breaks_inside(prev) {
-        return 0.0;
-    }
+    let tokens = &prepared.tokens;
+    let mut prev = tokens[i];
     let budget = max_w + 0.01 - prev.width;
     let mut glued = 0.0f32;
     let mut space: Option<f32> = None;
-    for &tok in prepared.tokens[i + 1..].iter().take(MAX_GLUED_TOKENS) {
+    for (j, &tok) in tokens.iter().enumerate().skip(i + 1).take(MAX_GLUED_TOKENS) {
         if tok.is_newline() {
             break;
         }
         if tok.is_space() {
-            if !matches!(style(tok).white_space, WhiteSpace::NoWrap | WhiteSpace::Pre) {
+            let white_space = frags[tok.frag_idx as usize].style.white_space;
+            if !matches!(white_space, WhiteSpace::NoWrap | WhiteSpace::Pre) {
                 break;
             }
             space = Some(space.unwrap_or(0.0) + tok.width);
@@ -1105,10 +1138,18 @@ fn glued_width(prepared: &PreparedInline, i: usize, max_w: f32) -> f32 {
         } else {
             !can_break_between(prev, tok, frags, &prepared.text_buf)
         };
-        if !is_glued || breaks_inside(tok) {
+        if !is_glued {
             break;
         }
         glued += space.take().unwrap_or(0.0) + tok.width;
+        // The piece ends at a soft hyphen. Its hyphen is shown if the next word does not fit,
+        // as in the line breaking loops.
+        if tok.has_soft_hyphen() {
+            let next = tokens.get(j + 1).filter(|n| !n.is_space() && !n.is_newline());
+            if next.is_some_and(|n| line_w + tokens[i].width + glued + n.width > max_w + 0.01) {
+                glued += hyphen_width_for_frag(&frags[tok.frag_idx as usize], fonts);
+            }
+        }
         if glued > budget {
             return 0.0;
         }
@@ -1481,7 +1522,8 @@ pub fn measure_prepared_inline(
                 0.0
             };
 
-            let needed = tok.width + need_shy_space + glued_width(prepared, tok_i, max_w);
+            let glued = glued_width(prepared, tok_i, cur_w, max_w, fonts);
+            let needed = tok.width + need_shy_space + glued;
             if cur_w + needed > max_w + 0.01 {
                 if has_non_space {
                     let shy_extra = last_non_space_shy
@@ -1607,7 +1649,8 @@ pub fn layout_prepared_inline(
                     0.0
                 };
 
-                let needed = tok.width + need_shy_space + glued_width(prepared, tok_i, max_w);
+                let glued = glued_width(prepared, tok_i, current_w, max_w, fonts);
+                let needed = tok.width + need_shy_space + glued;
                 if current_w + needed > max_w + 0.01 {
                     if !current.is_empty() {
                         while matches!(current.last(), Some(t) if t.is_space()) {
@@ -1734,12 +1777,19 @@ pub fn layout_prepared_inline(
             let run_w = t.width + if t.is_space() { extra_space } else { 0.0 };
             let (pad_left, pad_right) = t.padding(frag);
             let (pad_start, _) = reading_order(pad_left, pad_right, frag.style.direction);
+            let outer_pad = frag.outer_pad.as_deref().and_then(|outer| {
+                let left = if pad_left > 0.0 { outer.left } else { 0.0 };
+                let right = if pad_right > 0.0 { outer.right } else { 0.0 };
+                (left > 0.0 || right > 0.0)
+                    .then(|| Box::new(OuterPadding { left, right, bg: outer.bg }))
+            });
             let can_merge = if let Some(prev) = runs.last() {
                 let (_, prev_end) =
                     reading_order(prev.inline_pad.left, prev.inline_pad.right, prev.style.direction);
                 (extra_space == 0.0 || merge_justified)
                     && prev_end == 0.0
                     && pad_start == 0.0
+                    && outer_pad.is_none()
                     && prev.inline_bg == frag.inline_bg
                     && prev.inline_pad.top == frag.inline_pad.top
                     && prev.inline_pad.bottom == frag.inline_pad.bottom
@@ -1782,6 +1832,7 @@ pub fn layout_prepared_inline(
                         right: pad_right,
                         ..frag.inline_pad
                     },
+                    outer_pad,
                     inline_radius: frag.inline_radius,
                     font_slot: None,
                     bidi_group: frag.bidi_group,
@@ -1890,7 +1941,7 @@ fn itemize_line_runs(runs: &mut Vec<LaidOutRun>, fonts: &FontRegistry, justify_e
                     sub.text = run.text[a..b].to_string();
                     sub.font_slot = Some(slot);
                     sub.shaped = None;
-                    split_padding(&mut sub.inline_pad, run.style.direction, i == 0, i + 1 == count);
+                    split_padding(&mut sub, i == 0, i + 1 == count);
                     let pad_x = sub.inline_pad.left + sub.inline_pad.right;
                     let extra = if justify_extra_space > 0.0 && sub.text == " " {
                         justify_extra_space
@@ -1994,12 +2045,29 @@ fn reorder_padded_runs(mut runs: Vec<(LaidOutRun, u8)>) -> Vec<(LaidOutRun, u8)>
         let len = tagged[left..].iter().take_while(|((_, e), _)| *e == element).count();
         if element != 0 && len == sizes[element] {
             let mut pad = (0.0f32, 0.0f32);
+            let mut outer = OuterPadding { left: 0.0, right: 0.0, bg: None };
             for ((run, _), _) in &mut tagged[left..left + len] {
                 pad.0 += std::mem::take(&mut run.inline_pad.left);
                 pad.1 += std::mem::take(&mut run.inline_pad.right);
+                if let Some(o) = run.outer_pad.take() {
+                    outer.left += o.left;
+                    outer.right += o.right;
+                    outer.bg = outer.bg.or(o.bg);
+                }
             }
-            tagged[left].0 .0.inline_pad.left = pad.0;
-            tagged[left + len - 1].0 .0.inline_pad.right = pad.1;
+            let first = &mut tagged[left].0 .0;
+            first.inline_pad.left = pad.0;
+            if outer.left > 0.0 {
+                first.outer_pad = Some(Box::new(OuterPadding { right: 0.0, ..outer }));
+            }
+            let last = &mut tagged[left + len - 1].0 .0;
+            last.inline_pad.right = pad.1;
+            if outer.right > 0.0 {
+                let last_outer = last
+                    .outer_pad
+                    .get_or_insert_with(|| Box::new(OuterPadding { left: 0.0, ..outer }));
+                last_outer.right = outer.right;
+            }
         }
         left += len;
     }
@@ -2179,7 +2247,7 @@ fn shape_and_reorder_line_runs(
             let count = split_points.len();
             for (i, (a, b, lvl)) in split_points.into_iter().enumerate() {
                 let mut sub = run.clone();
-                split_padding(&mut sub.inline_pad, run.style.direction, i == 0, i + 1 == count);
+                split_padding(&mut sub, i == 0, i + 1 == count);
                 sub.text = run.text[a..b].to_string();
                 sub.shaped = None;
                 leveled.push((sub, lvl));
@@ -2463,6 +2531,9 @@ mod tests {
                     frag.inline_pad.right = right;
                     if left + right > 0.0 {
                         frag.inline_bg = Some(Color::RED);
+                        // A third belongs to an element around the one with the background.
+                        let (left, right, bg) = (left / 3.0, right / 3.0, Some(Color::BLUE));
+                        frag.outer_pad = Some(Box::new(OuterPadding { left, right, bg }));
                     }
                     frag
                 });
@@ -2486,6 +2557,7 @@ mod tests {
                         assert!((mw - out.width).abs() < 0.05, "{at}: width {mw} {}", out.width);
                     }
                     let (mut left, mut right) = (0.0, 0.0);
+                    let (mut outer_left, mut outer_right) = (0.0, 0.0);
                     for line in &out.lines {
                         if w >= prepared.min_content_w {
                             assert!(line.width + line.indent <= w + 0.5, "{at}: {}", line.width);
@@ -2503,9 +2575,17 @@ mod tests {
                         for run in &line.runs {
                             left += run.inline_pad.left;
                             right += run.inline_pad.right;
+                            if let Some(outer) = run.outer_pad.as_deref() {
+                                assert!(outer.left <= run.inline_pad.left + 0.01, "{at}");
+                                assert!(outer.right <= run.inline_pad.right + 0.01, "{at}");
+                                outer_left += outer.left;
+                                outer_right += outer.right;
+                            }
                         }
                     }
                     assert_eq!((left, right), (total(0), total(1)), "{at}");
+                    let outer = (total(0) / 3.0 - outer_left, total(1) / 3.0 - outer_right);
+                    assert!(outer.0.abs() < 0.01 && outer.1.abs() < 0.01, "{at}: {outer:?}");
                 }
             }
         }
@@ -2521,8 +2601,42 @@ mod tests {
             struct_node_id: None,
             inline_bg: None,
             inline_pad: EdgeSizes::default(),
+            outer_pad: None,
             inline_radius: 0.0,
             bidi_group: 0,
+        }
+    }
+
+    /// Text with no break opportunity between two elements stays on one line: with
+    /// `overflow-wrap: anywhere`, which breaks inside words only when nothing else fits, and up to
+    /// a soft hyphen, whose hyphen needs room too.
+    #[test]
+    fn glued_pieces_wrap_together() {
+        let fonts = FontRegistry::new();
+        let normal = ComputedStyle::default();
+        let anywhere = ComputedStyle { overflow_wrap: OverflowWrap::Anywhere, ..normal.clone() };
+        let break_word = ComputedStyle { word_break: WordBreak::BreakWord, ..normal.clone() };
+        let bold = ComputedStyle { font_weight: 700, ..normal.clone() };
+        let cases: Vec<(Vec<(&str, &ComputedStyle)>, &str, &str)> = vec![
+            (vec![("see the ", &anywhere), ("thing", &anywhere), (", which", &anywhere)], "thing", ","),
+            (vec![("see the ", &break_word), ("thing", &break_word), (", which", &break_word)], "thing", ","),
+            (vec![("one ", &normal), ("a", &bold), ("hy\u{AD}phen", &normal)], "a", "hy"),
+        ];
+        for (case, before, after) in &cases {
+            let frags: Vec<InlineFragment> =
+                case.iter().map(|&(text, style)| make_frag(text, style.clone())).collect();
+            let prepared = prepare_inline(frags.clone(), &fonts);
+            let mut w = prepared.min_content_w.max(prepared.max_content_w - 80.0);
+            while w < prepared.max_content_w {
+                let layout =
+                    layout_inline(&frags, Some(w), TextAlign::Left, WhiteSpace::Normal, &fonts);
+                for pair in layout.lines.windows(2) {
+                    let ends = pair[0].runs.last().is_some_and(|r| r.text.ends_with(before));
+                    let starts = pair[1].runs[0].text.starts_with(after);
+                    assert!(!(ends && starts), "{before}|{after} split at width {w}");
+                }
+                w += 0.5;
+            }
         }
     }
 

@@ -17,7 +17,7 @@ use crate::fonts::FontRegistry;
 use crate::html::DomNodeKind;
 use crate::inline::{
     apply_ellipsis_to_layout, is_css_space, layout_prepared_inline, measure_prepared_inline,
-    prepare_inline, InlineFragment, InlineLayout, PreparedInline,
+    prepare_inline, InlineFragment, InlineLayout, OuterPadding, PreparedInline,
 };
 use crate::paginate::{BreakCandidate, RepeatableTableHeader};
 use crate::svg::{decode_svg_data_uri, looks_like_svg_bytes, parse_svg, ParsedSvg};
@@ -1127,6 +1127,7 @@ fn collect_inline_fragment(
                     bottom: 0.0,
                     left: 0.0,
                 },
+                outer_pad: None,
                 inline_radius: 0.0,
                 bidi_group: 0,
             });
@@ -1148,6 +1149,7 @@ fn collect_inline_fragment(
                         bottom: 0.0,
                         left: 0.0,
                     },
+                    outer_pad: None,
                     inline_radius: 0.0,
                     bidi_group: 0,
                 });
@@ -1229,6 +1231,9 @@ fn collect_inline_fragment(
                         frag.inline_pad.bottom = inline_pad.bottom;
                         frag.inline_radius = inline_radius;
                     }
+                    if let Some(outer) = frag.outer_pad.as_mut().filter(|o| o.bg.is_none()) {
+                        outer.bg = inline_bg;
+                    }
                     if bidi_group != 0 && frag.bidi_group == 0 {
                         frag.bidi_group = bidi_group;
                     }
@@ -1244,11 +1249,36 @@ fn collect_inline_fragment(
                     } else {
                         (first, last)
                     };
-                    frags[left].inline_pad.left += inline_pad.left;
-                    frags[right].inline_pad.right += inline_pad.right;
+                    add_edge_padding(&mut frags[left], inline_pad.left, 0.0, inline_bg);
+                    add_edge_padding(&mut frags[right], 0.0, inline_pad.right, inline_bg);
                 }
             }
         }
+    }
+}
+
+/// Adds the left / right padding of an element whose background is `bg` to one of its fragments.
+/// A fragment with the background of a descendant does not paint it over that padding.
+fn add_edge_padding(
+    frag: &mut InlineFragment,
+    left: f32,
+    right: f32,
+    bg: Option<skia_safe::Color>,
+) {
+    frag.inline_pad.left += left;
+    frag.inline_pad.right += right;
+    if frag.inline_bg != bg {
+        let outer = frag.outer_pad.get_or_insert_with(|| {
+            Box::new(OuterPadding {
+                left: 0.0,
+                right: 0.0,
+                bg: None,
+            })
+        });
+        outer.left += left;
+        outer.right += right;
+        // Between nested elements, the padding of one without a background shows the next.
+        outer.bg = outer.bg.or(bg);
     }
 }
 
@@ -6072,5 +6102,40 @@ mod tests {
         let mut lines = Vec::new();
         collect_text_lines(&lay_out_html(html), &mut lines);
         assert!(lines[1].1 > 400.0, "{lines:?}");
+    }
+
+    /// Padding of an element around a descendant with another background is painted with the
+    /// background of the element, as in Chrome, not with that of the descendant.
+    #[test]
+    fn outer_inline_padding_keeps_the_background_of_its_element() {
+        fn runs(b: &LaidOutBox, out: &mut Vec<crate::inline::LaidOutRun>) {
+            if let BoxContent::InlineText(il) = &b.content {
+                out.extend(il.lines.iter().flat_map(|l| l.runs.iter().cloned()));
+            }
+            for ch in &b.children {
+                runs(ch, out);
+            }
+        }
+        let yellow = Some(skia_safe::Color::from_rgb(255, 255, 0));
+        let blue = Some(skia_safe::Color::from_rgb(0, 0, 255));
+        let gray = Some(skia_safe::Color::from_rgb(128, 128, 128));
+        let outer = |left: f32, right: f32, bg| Some(OuterPadding { left, right, bg });
+        let cases = [
+            // The padding of an element without a background stays transparent.
+            (r#"<p>a <a style="padding:0 20px"><mark style="background:#ff0">x</mark></a></p>"#, "x", yellow, outer(20.0, 20.0, None)),
+            // The padding of an element with a background shows it.
+            (r#"<p><span style="background:#00f;padding:0 10px">a <mark style="background:#ff0;padding:0 8px">x</mark></span></p>"#, "x", yellow, outer(0.0, 10.0, blue)),
+            // So does that of an element without one, inside an element with one.
+            (r#"<p><mark style="background:#00f"><a style="padding:0 12px"><code style="background:#808080">x</code></a></mark></p>"#, "x", gray, outer(12.0, 12.0, blue)),
+            // The padding of the element that gives the background is painted with it.
+            (r#"<p><span style="background:#00f;padding:0 10px"><b>x</b></span></p>"#, "x", blue, None),
+        ];
+        for (html, text, bg, outer_pad) in cases {
+            let mut found = Vec::new();
+            runs(&lay_out_html(html), &mut found);
+            let run = found.iter().find(|r| r.text == text).expect(html);
+            assert_eq!(run.inline_bg, bg, "{html}");
+            assert_eq!(run.outer_pad.as_deref().copied(), outer_pad, "{html}");
+        }
     }
 }

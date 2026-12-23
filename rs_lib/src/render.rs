@@ -1784,11 +1784,11 @@ fn paint_inline_line(
     let baseline_y = line_top + line.baseline;
     for (i, run) in line.runs.iter().enumerate() {
         // Runs of one highlighted element share a background, so its corners are at the ends.
-        let bg_width = if i > 0 && shares_background(&line.runs[i - 1], run) {
+        let bg_end = if i > 0 && shares_background(&line.runs[i - 1], run) {
             None
         } else {
             let joined = line.runs[i..].windows(2).take_while(|w| shares_background(&w[0], &w[1]));
-            Some(run.width + joined.map(|w| w[1].width).sum::<f32>())
+            Some(&line.runs[i + joined.count()])
         };
         paint_inline_run(
             canvas,
@@ -1796,7 +1796,7 @@ fn paint_inline_line(
             baseline_y,
             line.height,
             run,
-            bg_width,
+            bg_end,
             ctx,
             inherited_node_id,
             is_repeat_header,
@@ -1818,7 +1818,7 @@ fn shares_background(a: &LaidOutRun, b: &LaidOutRun) -> bool {
         && (a.x + a.width - b.x).abs() < 0.01
 }
 
-/// `bg_width` is the width of the background that starts at this run, if any.
+/// `bg_end` is the last run of the background that starts at this run, if any.
 #[allow(clippy::too_many_arguments)]
 fn paint_inline_run(
     canvas: &Canvas,
@@ -1826,7 +1826,7 @@ fn paint_inline_run(
     baseline_y: f32,
     line_height: f32,
     run: &LaidOutRun,
-    bg_width: Option<f32>,
+    bg_end: Option<&LaidOutRun>,
     ctx: &PaintContext<'_>,
     inherited_node_id: i32,
     is_repeat_header: bool,
@@ -1846,23 +1846,33 @@ fn paint_inline_run(
     // Optional inline highlight/background (e.g. `<mark>`, `<code>`).
     let allow_bg = ctx.print_background || run.style.print_color_adjust_exact;
     if allow_bg {
-        if let (Some(bg), Some(bg_width)) = (run.inline_bg, bg_width) {
-            if bg.a() > 0 {
-                let bg_rect = Rect::from_xywh(
-                    rx,
-                    baseline_y - run.ascent - run.inline_pad.top,
-                    bg_width,
-                    run.ascent + run.descent + run.inline_pad.top + run.inline_pad.bottom,
-                );
+        if let (Some(bg), Some(last)) = (run.inline_bg, bg_end) {
+            let top = baseline_y - run.ascent - run.inline_pad.top;
+            let height = run.ascent + run.descent + run.inline_pad.top + run.inline_pad.bottom;
+            let fill = |left: f32, right: f32, color: Color, radius: f32| {
+                if color.a() == 0 || right <= left {
+                    return;
+                }
+                let rect = Rect::from_ltrb(left, top, right, top + height);
                 let mut bp = Paint::default();
                 bp.set_anti_alias(true);
-                bp.set_color(bg);
-                if run.inline_radius > 0.1 {
-                    let rr = RRect::new_rect_xy(bg_rect, run.inline_radius, run.inline_radius);
-                    canvas.draw_rrect(rr, &bp);
+                bp.set_color(color);
+                if radius > 0.1 {
+                    canvas.draw_rrect(RRect::new_rect_xy(rect, radius, radius), &bp);
                 } else {
-                    canvas.draw_rect(bg_rect, &bp);
+                    canvas.draw_rect(rect, &bp);
                 }
+            };
+            // Padding of an outer element is painted with its own background, if any.
+            let end = origin_x + last.x + last.width;
+            let outer_left = run.outer_pad.as_deref().map_or(0.0, |o| o.left);
+            let outer_right = last.outer_pad.as_deref().map_or(0.0, |o| o.right);
+            fill(rx + outer_left, end - outer_right, bg, run.inline_radius);
+            if let Some(outer) = run.outer_pad.as_deref() {
+                fill(rx, rx + outer.left, outer.bg.unwrap_or(Color::TRANSPARENT), 0.0);
+            }
+            if let Some(outer) = last.outer_pad.as_deref() {
+                fill(end - outer.right, end, outer.bg.unwrap_or(Color::TRANSPARENT), 0.0);
             }
         }
     }
@@ -3497,5 +3507,74 @@ mod tests {
         let form_raw = String::from_utf8_lossy(&form_bytes);
         assert!(form_raw.contains("/Subtype /Form"), "expected genuine /Subtype /Form XObject");
         assert!(form_raw.contains("/Fm0 "), "expected /Fm0 Form XObject reference");
+    }
+
+    /// The padding of `<a>` around a `<mark>` stays transparent, and the yellow of the mark only
+    /// covers its own text.
+    #[test]
+    fn outer_inline_padding_is_not_painted_with_the_inner_background() {
+        let html = r#"<p><a style="padding:0 20px"><mark style="background:#ff0">x</mark></a></p>"#;
+        let ctx = StyleContext {
+            media_type: "print".to_string(),
+            media_features: Vec::new(),
+            viewport_width_px: 200.0,
+            viewport_height_px: 100.0,
+        };
+        let doc = parse_html(html);
+        let css = "body { margin: 0; font-size: 16px; } p { margin: 0; }".to_string();
+        let styled = crate::css::compute_styles(&doc.body, &[css], &ctx);
+        let fonts = FontRegistry::new();
+        let layout = compute_layout_with_cache(
+            &styled.root,
+            200.0,
+            100.0,
+            &fonts,
+            &HashMap::new(),
+            "en",
+            false,
+            &mut ImageCache::new(),
+        );
+        fn first_line(b: &LaidOutBox) -> Option<&LaidOutLine> {
+            match &b.content {
+                BoxContent::InlineText(il) if !il.lines.is_empty() => Some(&il.lines[0]),
+                _ => b.children.iter().find_map(first_line),
+            }
+        }
+        let line = first_line(&layout.root).expect("a line of text");
+        let mark = line.runs.iter().find(|r| r.text == "x").expect("the run of the mark");
+        let text_w = mark.width - mark.inline_pad.left - mark.inline_pad.right;
+        assert!(mark.inline_pad.left >= 20.0 && mark.inline_pad.right >= 20.0);
+
+        let mut surface = surfaces::raster_n32_premul((200, 40)).unwrap();
+        surface.canvas().clear(Color::WHITE);
+        let images = HashMap::new();
+        let paint_ctx = PaintContext {
+            fonts: &fonts,
+            images: &images,
+            print_background: true,
+            tagged: false,
+            slice_top: 0.0,
+            slice_bottom: 100.0,
+            max_image_dpi: None,
+            render_scale: 1.0,
+            active_node_id: Cell::new(None),
+        };
+        paint_inline_line(surface.canvas(), 0.0, 0.0, line, &paint_ctx, 0, false);
+        let info = skia_safe::ImageInfo::new(
+            (200, 1),
+            skia_safe::ColorType::RGBA8888,
+            skia_safe::AlphaType::Premul,
+            None,
+        );
+        let mut row = vec![0u8; 200 * 4];
+        // A row above the glyph, inside the background.
+        let y = (line.baseline - mark.ascent * 0.8) as i32;
+        assert!(surface.read_pixels(&info, &mut row, 200 * 4, (0, y)));
+        let is_yellow = |p: &[u8]| p[0] > 200 && p[1] > 200 && p[2] < 80;
+        let yellow: Vec<usize> =
+            row.chunks(4).enumerate().filter(|(_, p)| is_yellow(p)).map(|(i, _)| i).collect();
+        let (first, last) = (yellow[0] as f32, *yellow.last().unwrap() as f32);
+        assert!((first - (mark.x + 20.0)).abs() <= 1.5, "yellow starts at {first}");
+        assert!((last + 1.0 - first - text_w).abs() <= 2.0, "yellow is {} wide", last + 1.0 - first);
     }
 }
