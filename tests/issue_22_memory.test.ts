@@ -97,6 +97,22 @@ Deno.test("issue #22: maxMemoryBytes rejects a document that is too large", asyn
   assert.ok(memory() > limit);
 });
 
+Deno.test("a refused allocation is not logged as a crash", async () => {
+  freshEngine();
+  const logged: unknown[][] = [];
+  const original = { error: console.error, log: console.log };
+  console.error = console.log = (...args: unknown[]) => void logged.push(args);
+  try {
+    await assert.rejects(
+      pdf(longParagraphs(2048), { maxMemoryBytes: 16 * MIB }),
+      PDFMemoryLimitError,
+    );
+  } finally {
+    Object.assign(console, original);
+  }
+  assert.deepEqual(logged, []);
+});
+
 Deno.test("issue #22: a warm engine above the limit is replaced", async () => {
   const memory = freshEngine();
   await pdf(longParagraphs(1024));

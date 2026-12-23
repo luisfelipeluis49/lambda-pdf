@@ -211,8 +211,14 @@ export function addMemoryLimit(emJs: string): string {
     // Memory grows in pages of 64 KiB, rounded up.
     'getHeapMax=()=>Math.min($1,Math.floor((Module["maxMemoryBytes"]??$1)/65536)*65536);',
   );
-  return replaceOnce(
+  // The host gets an error for a refused allocation, so the engine need not log it.
+  const quiet = replaceOnce(
     capped,
+    /if\s*\(\s*Module\["printErr"\]\s*\)\s*err\s*=\s*Module\["printErr"\];?/g,
+    '{const log=Module["printErr"]||err;err=(...args)=>{Module["memoryDenied"]||log(...args)}}',
+  );
+  return replaceOnce(
+    quiet,
     /(["']?)\bemscripten_resize_heap\1\s*:\s*_emscripten_resize_heap\b/g,
     'emscripten_resize_heap:size=>_emscripten_resize_heap(size)||(Module["memoryDenied"]=true,false)',
   );

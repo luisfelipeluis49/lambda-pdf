@@ -306,6 +306,8 @@ pub enum ObjectFit {
     Fill,
     Contain,
     Cover,
+    None,
+    ScaleDown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5896,7 +5898,9 @@ fn apply_declaration(
         }
         "object-fit" => {
             style.object_fit = match lower_keyword(val, &mut kw_buf) {
-                "contain" | "scale-down" => ObjectFit::Contain,
+                "contain" => ObjectFit::Contain,
+                "none" => ObjectFit::None,
+                "scale-down" => ObjectFit::ScaleDown,
                 "cover" => ObjectFit::Cover,
                 "fill" => ObjectFit::Fill,
                 _ => style.object_fit,
