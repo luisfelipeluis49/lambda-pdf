@@ -1,5 +1,8 @@
 # `@pdfs/lambda-pdf`
 
+[![npm version](https://img.shields.io/npm/v/@pdfs/lambda-pdf)](https://www.npmjs.com/package/@pdfs/lambda-pdf)
+[![JSR version](https://jsr.io/badges/@pdfs/lambda-pdf)](https://jsr.io/@pdfs/lambda-pdf)
+
 Lightweight, Puppeteer-compatible HTML/CSS-to-PDF engine powered by **Rust + Google Skia** compiled to WebAssembly — built for **AWS Lambda**, **Cloudflare Workers**, **Deno**, **Node.js 18+**, and **Bun** without headless Chromium or system fonts.
 
 > **Live Benchmarks, Cost Calculator (USD/EUR/BRL) & Docs:** [`https://luis-silva.me/lambda-pdf/`](https://luis-silva.me/lambda-pdf/) · **JSR Package:** [`@pdfs/lambda-pdf`](https://jsr.io/@pdfs/lambda-pdf)
