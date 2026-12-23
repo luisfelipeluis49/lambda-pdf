@@ -32,6 +32,11 @@ Lean engineering contract for coding agents working in this repository. Only non
 - **Whitespace:** Use `is_css_space` (`inline.rs`), never `str::trim()` or `is_whitespace()`, to decide whether text collapses: U+00A0 and other Unicode spaces are content.
 - **Intrinsic Widths:** Table column measuring caches `PreparedInline` for the real layout pass (`LayoutEngine::prepare_inline`). Anything that changes a width (such as `text-indent`) belongs inside `intrinsic_widths`, or it is counted twice.
 
+- **Inline Padding:** Left/right padding is part of the width of an element's first and last word (`add_inline_padding`), so every pass counts it. Never add it again per painted run. `measure_prepared_inline` and `layout_prepared_inline` must break lines at the same places.
+- **Shaping:** Shape through `CachedFont::shape_font()`, which keeps the parsed face and its shape plans. `rustybuzz::shape()` builds a new plan per call, which costs more than shaping a word.
+- **Structure Tree:** Skia writes the child elements of a structure element before its own text, so text next to a link or a block needs its own `Span` (`has_tagged_inline`). Attributes such as `/Scope` need a pass over the finished PDF; add them only for PDF/UA.
+- **Formatting:** Never run `cargo fmt`. The Rust code is not formatted with rustfmt, and it rewrites every file.
+
 - **Memory:** Wasm memory never shrinks, so the peak of one render counts, and layout is the peak. What lives per word, line or box is multiplied by thousands: share styles through `StyleCache`, keep adjacent words in one `LaidOutRun`, shrink vectors that outlive their function (a `Vec` of large items starts with room for four), and free inputs once they are consumed. `tests/issue_22_memory.test.ts` holds a budget per kind of document.
 - **Memory Limit:** `addMemoryLimit()` in `tools/build_wasm.ts` patches the Emscripten glue so that `Module.maxMemoryBytes` caps growth and `Module.memoryDenied` reports a refusal. The bridge treats a refusal as an error even if the render returned 0, and drops the instance.
 

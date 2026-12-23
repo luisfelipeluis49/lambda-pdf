@@ -645,6 +645,26 @@ fn subtree_x_bounds(b: &LaidOutBox) -> (f32, f32) {
     (min_x, max_x)
 }
 
+/// Baseline of a list marker: that of the first line of the item, which is in a child box when the
+/// item holds paragraphs or a nested list.
+pub fn list_marker_baseline(b: &LaidOutBox) -> f32 {
+    fn first_line(b: &LaidOutBox) -> Option<f32> {
+        match &b.content {
+            BoxContent::InlineText(il) if !il.lines.is_empty() => {
+                Some(b.content_y + il.lines[0].y + il.lines[0].baseline)
+            }
+            BoxContent::Image(_) | BoxContent::Svg(_) => None,
+            _ => {
+                let mut in_flow = b.children.iter().filter(|ch| {
+                    !matches!(ch.style.position, Position::Absolute | Position::Fixed)
+                });
+                in_flow.next().and_then(first_line)
+            }
+        }
+    }
+    first_line(b).unwrap_or(b.content_y + b.style.font_size * 0.85)
+}
+
 /// Bottom-up pass that populates exact `self_min_y`/`self_max_y`, subtree `paint_min_y`/`paint_max_y`
 /// (accounting for outset box-shadows, list markers, inline lines, overflow clipping, and CSS transforms),
 /// and pre-sorted `paint_order` for boxes with non-monotonic child `z_index`.
@@ -669,12 +689,7 @@ pub fn finalize_paint_tree(b: &mut LaidOutBox) {
     }
 
     if b.list_marker.is_some() {
-        let marker_y = match &b.content {
-            BoxContent::InlineText(il) if !il.lines.is_empty() => {
-                b.content_y + il.lines[0].y + il.lines[0].baseline
-            }
-            _ => b.content_y + b.style.font_size * 0.85,
-        };
+        let marker_y = list_marker_baseline(b);
         smin = smin.min(marker_y - b.style.font_size);
         smax = smax.max(marker_y + b.style.font_size);
     }
@@ -6698,5 +6713,36 @@ mod tests {
         let html = format!(r#"<img src="{img}" style="display:block;margin:0 auto">"#);
         let b = layout_with_css("body { margin: 0 }", &html);
         assert!((find(&b, &["img"])[0].x - 300.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn list_markers_sit_on_the_first_line_of_their_item() {
+        for (html, marker) in [
+            ("<ol><li>one</li></ol>", "1."),
+            ("<ol><li>one<ul><li>two</li></ul></li></ol>", "1."),
+            ("<ol><li><p style='margin:9px 0'>one</p><p>two</p></li></ol>", "1."),
+            ("<ol><li style='line-height:40px'><div><b>one</b></div><div>two</div></li></ol>", "1."),
+        ] {
+            let out = lay_out_html(html);
+            let items = find_boxes(&out, &|b| b.list_marker.as_deref() == Some(marker));
+            let text = find_boxes(&out, &|b| {
+                matches!(&b.content, BoxContent::InlineText(il)
+                    if il.lines[0].runs[0].text.starts_with("one"))
+            });
+            let BoxContent::InlineText(il) = &text[0].content else { unreachable!() };
+            let baseline = text[0].content_y + il.lines[0].y + il.lines[0].baseline;
+            assert!((list_marker_baseline(items[0]) - baseline).abs() < 0.01, "{html}");
+        }
+    }
+
+    fn find_boxes<'a>(b: &'a LaidOutBox, want: &dyn Fn(&LaidOutBox) -> bool) -> Vec<&'a LaidOutBox> {
+        let mut found = Vec::new();
+        if want(b) {
+            found.push(b);
+        }
+        for ch in &b.children {
+            found.extend(find_boxes(ch, want));
+        }
+        found
     }
 }

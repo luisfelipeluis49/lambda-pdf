@@ -19,8 +19,8 @@ use crate::fonts::FontRegistry;
 use crate::html::{parse_html, DomNode, DomNodeKind};
 use crate::inline::{LaidOutLine, LaidOutRun};
 use crate::layout::{
-    compute_layout_with_cache, finalize_paint_tree, BoxContent, DecodedMedia, FormControl,
-    HeaderScope, ImageCache, LaidOutBox, StructureEntry,
+    compute_layout_with_cache, finalize_paint_tree, list_marker_baseline, BoxContent,
+    DecodedMedia, FormControl, HeaderScope, ImageCache, LaidOutBox, StructureEntry,
 };
 use crate::paginate::{compute_page_slices_with_heights, parse_page_ranges};
 use crate::missing_glyph::{draw_unshaped, RenderWarning};
@@ -1539,12 +1539,7 @@ fn paint_box(
     if self_visible {
         // 6. List marker (`<li>`).
         if let Some(marker) = &b.list_marker {
-            let marker_y = match &b.content {
-                BoxContent::InlineText(il) if !il.lines.is_empty() => {
-                    b.content_y + il.lines[0].y + il.lines[0].baseline
-                }
-                _ => b.content_y + b.style.font_size * 0.85,
-            };
+            let marker_y = list_marker_baseline(b);
             if child_in_transform
                 || (marker_y >= ctx.slice_top - b.style.font_size
                     && marker_y <= ctx.slice_bottom + b.style.font_size)
@@ -3288,6 +3283,8 @@ mod tests {
             max_image_dpi: None,
             render_scale: 1.0,
             active_node_id: Cell::new(None),
+            ua: None,
+            pdfua: false,
         };
         assert!(paints_into_slice(block, &ctx(0.0, 20.0)));
         assert!(paints_into_slice(block, &ctx(19.0, 40.0)));

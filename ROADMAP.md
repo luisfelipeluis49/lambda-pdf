@@ -35,3 +35,13 @@ All releases follow pre-1.0 SemVer (`0.x.x`, never `1.0.0`):
 - Document `maxMemoryBytes`, `PDFMemoryLimitError` and the document sizes that fit in 128 MB ([#22](https://github.com/luisfelipeluis49/lambda-pdf/issues/22)).
 - Document the `table_overflow` warning.
 - Playground engine, version numbers and benchmark figures are from 0.8.7.
+
+## Visible changes for the 0.9.0 release notes
+
+- Tables without a width are as wide as their content, as in browsers. Add `width: 100%` to fill the page.
+- `margin`, `padding`, `width` and `max-width` of `<body>` take effect. The default body margin stays 0.
+- Default heading sizes and margins follow the font size (`em`), and nested lists have no extra margins.
+- `cellpadding` and `<table border>` apply to cells; `<li value>`, `<ol reversed>` and list `type` work.
+- Images keep their proportions with `display: block`, `max-height` and `min-height`.
+- Padding of inline elements takes up room also without a background.
+- PDF/UA output has no clickable links in page headers, footers and other artifacts.
