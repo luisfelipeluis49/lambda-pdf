@@ -13,8 +13,9 @@ pub mod render;
 pub mod request;
 pub mod shaping;
 pub mod svg;
+pub mod table_overflow;
 
-use crate::render::{render_document, render_document_with_warnings, RenderOutput};
+use crate::render::{render_document, render_owned_document, RenderOutput};
 use crate::request::RenderRequest;
 
 /// Renders a PDF from a structured `RenderRequest`.
@@ -31,5 +32,5 @@ pub fn render_pdf_from_json(json_str: &str) -> Result<Vec<u8>, String> {
 pub fn render_pdf_from_json_with_warnings(json_str: &str) -> Result<RenderOutput, String> {
     let req: RenderRequest = serde_json::from_str(json_str)
         .map_err(|e| format!("Failed to parse render request JSON: {e}"))?;
-    render_document_with_warnings(&req)
+    render_owned_document(req)
 }

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -18,8 +19,8 @@ use crate::fonts::FontRegistry;
 use crate::html::{parse_html, DomNode, DomNodeKind};
 use crate::inline::{LaidOutLine, LaidOutRun};
 use crate::layout::{
-    compute_layout_with_cache, finalize_paint_tree, BoxContent, DecodedMedia, FormControl,
-    ImageCache, LaidOutBox, StructureEntry,
+    compute_layout_with_cache, finalize_paint_tree, list_marker_baseline, BoxContent,
+    DecodedMedia, FormControl, HeaderScope, ImageCache, LaidOutBox, StructureEntry,
 };
 use crate::paginate::{compute_page_slices_with_heights, parse_page_ranges};
 use crate::missing_glyph::{draw_unshaped, RenderWarning};
@@ -27,6 +28,7 @@ use crate::pdf_post::{
     post_process_pdf, FormPlacement, FormXObjectSpec, PostProcessOptions, StructAttrPatch,
 };
 use crate::request::{PdfALevel, RenderRequest};
+use crate::table_overflow::table_overflow_warning;
 
 const CSS_TO_PDF_SCALE: f32 = 72.0 / 96.0; // 0.75
 
@@ -49,6 +51,16 @@ pub struct RenderOutput {
 
 /// Same as [`render_document`], also returning the warnings of this render.
 pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput, String> {
+    render_html(req, Cow::Borrowed(&req.html))
+}
+
+/// Same as [`render_document_with_warnings`], freeing the HTML source as soon as it is parsed.
+pub fn render_owned_document(mut req: RenderRequest) -> Result<RenderOutput, String> {
+    let html = std::mem::take(&mut req.html);
+    render_html(&req, Cow::Owned(html))
+}
+
+fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, String> {
     INIT_SKIA_CACHES.get_or_init(|| {
         skia_safe::graphics::set_resource_cache_total_bytes_limit(4 * 1024 * 1024);
         skia_safe::graphics::set_font_cache_limit(1024 * 1024);
@@ -74,7 +86,8 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
     }
 
     // 1. Parse HTML DOM, title, lang, and embedded <style> sheets.
-    let parsed = parse_html(&req.html);
+    let parsed = parse_html(&html);
+    drop(html);
 
     let mut all_stylesheets: Vec<String> = parsed.styles;
     all_stylesheets.extend(req.extra_css.iter().cloned());
@@ -110,7 +123,8 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
 
     // 4. Initialize font registry (embedded Sans/Serif/Mono + @font-face + customFonts).
     let mut fonts = FontRegistry::new();
-    fonts.set_replace_missing(pdfa_level.is_enabled());
+    // PDF/A and PDF/UA both forbid references to `.notdef`.
+    fonts.set_replace_missing(pdfa_level.is_enabled() || pdfua);
     for ff in &styled.font_faces {
         if let Some(b64) = &ff.data_base64 {
             fonts.register_base64_full(
@@ -139,6 +153,8 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
         want_structure,
         &mut image_cache,
     );
+    // The laid-out boxes share or copy what they need from the styled tree.
+    drop(styled.root);
     finalize_paint_tree(&mut layout_out.root);
     for fb in &mut layout_out.fixed_boxes {
         finalize_paint_tree(fb);
@@ -164,6 +180,8 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
     );
     let total_pages = slices.len();
     let selected_indices = parse_page_ranges(&req.page_ranges, total_pages)?;
+    let table_warning =
+        table_overflow_warning(&layout_out.root, layout_w_px, &slices, &selected_indices);
 
     // 7. Build Skia PDF metadata (including Tagged PDF structure tree & Document Outline).
     let mut metadata = pdf::Metadata::default();
@@ -225,6 +243,7 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
     };
 
     let mut struct_attr_patches: Vec<StructAttrPatch> = Vec::new();
+    let mut ua_paint = UaPaint::default();
     if want_structure {
         let mut figure_bboxes: HashMap<i32, [f32; 4]> = HashMap::new();
         collect_figure_bboxes(
@@ -238,8 +257,25 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
         if !figure_bboxes.is_empty() {
             apply_figure_bboxes(&mut layout_out.structure_root, &figure_bboxes);
         }
+        if pdfua {
+            struct_attr_patches.extend([HeaderScope::Column, HeaderScope::Row].map(|scope| {
+                StructAttrPatch {
+                    marker: header_marker(scope).to_string(),
+                    real_type: "TH".to_string(),
+                    col_span: None,
+                    row_span: None,
+                    bbox: None,
+                    scope: Some(scope),
+                    link_contents: None,
+                }
+            }));
+        }
+        if pdfua {
+            collect_link_owners(&layout_out.structure_root, None, &mut ua_paint.link_of);
+        }
         let root_struct =
-            build_skia_structure_tree(&layout_out.structure_root, &mut struct_attr_patches);
+            build_skia_structure_tree(&layout_out.structure_root, &mut struct_attr_patches, pdfua);
+        layout_out.structure_root.children = Vec::new();
         metadata.structure_element_tree_root = Some(root_struct);
     }
     if req.outline {
@@ -276,6 +312,8 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
                             max_image_dpi,
                             render_scale: req.scale,
                             active_node_id: Cell::new(None),
+                            ua: None,
+                            pdfua,
                         };
                         paint_box(
                             rec_canvas,
@@ -314,6 +352,8 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
                             max_image_dpi,
                             render_scale: req.scale,
                             active_node_id: Cell::new(None),
+                            ua: None,
+                            pdfua,
                         };
                         paint_box(
                             rec_canvas,
@@ -348,6 +388,8 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
             max_image_dpi,
             render_scale: req.scale,
             active_node_id: Cell::new(None),
+            ua: None,
+            pdfua,
         };
         for fb in &layout_out.fixed_boxes {
             paint_box(
@@ -400,6 +442,7 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
                 req.print_background,
                 multi_page,
                 max_image_dpi,
+                pdfua,
             )),
             Some(prepare_margin_template(
                 footer_html,
@@ -412,6 +455,7 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
                 req.print_background,
                 multi_page,
                 max_image_dpi,
+                pdfua,
             )),
         )
     } else {
@@ -614,6 +658,8 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
                     max_image_dpi,
                     render_scale: req.scale,
                     active_node_id: Cell::new(active_page_node),
+                    ua: None,
+                    pdfua,
                 };
                 paint_box(
                     canvas,
@@ -650,13 +696,16 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
             max_image_dpi,
             render_scale: req.scale,
             active_node_id: Cell::new(active_page_node),
+            ua: pdfua.then_some(&ua_paint),
+            pdfua,
         };
+        // Whatever no element tags, such as the border of a `<form>`, is decoration.
         paint_box(
             canvas,
             &layout_out.root,
             &paint_ctx,
             true,
-            pdf::node_id::NOTHING,
+            pdf::node_id::LAYOUT_ARTIFACT,
             false,
             false,
         );
@@ -700,6 +749,8 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
                     max_image_dpi,
                     render_scale: req.scale,
                     active_node_id: Cell::new(active_page_node),
+                    ua: None,
+                    pdfua,
                 };
                 paint_box(
                     canvas,
@@ -741,6 +792,8 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
                 max_image_dpi,
                 render_scale: req.scale,
                 active_node_id: Cell::new(active_page_node),
+                ua: pdfua.then_some(&ua_paint),
+                pdfua,
             };
             let is_repeat_fixed = !is_first_emitted_page;
             for fb in &layout_out.fixed_boxes {
@@ -749,7 +802,7 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
                     fb,
                     &fixed_ctx,
                     false,
-                    pdf::node_id::NOTHING,
+                    pdf::node_id::LAYOUT_ARTIFACT,
                     false,
                     is_repeat_fixed,
                 );
@@ -792,6 +845,7 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
                     &mut image_cache,
                     req.print_background,
                     max_image_dpi,
+                    pdfua,
                 );
             }
 
@@ -821,6 +875,7 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
                     &mut image_cache,
                     req.print_background,
                     max_image_dpi,
+                    pdfua,
                 );
             }
         }
@@ -872,7 +927,11 @@ pub fn render_document_with_warnings(req: &RenderRequest) -> Result<RenderOutput
     let pdf = post_process_pdf(buffer, &post_opts)?;
     Ok(RenderOutput {
         pdf,
-        warnings: fonts.missing_glyph_warning().into_iter().collect(),
+        warnings: fonts
+            .missing_glyph_warning()
+            .into_iter()
+            .chain(table_warning)
+            .collect(),
     })
 }
 
@@ -926,28 +985,50 @@ fn resolve_page_geometry(
     (w, h, mt.max(0.0), mr.max(0.0), mb.max(0.0), ml.max(0.0))
 }
 
+/// Structure type shared by all header cells whose only attribute is `scope`.
+fn header_marker(scope: HeaderScope) -> &'static str {
+    match scope {
+        HeaderScope::Column => "TH__Column",
+        HeaderScope::Row => "TH__Row",
+    }
+}
+
+/// `/Scope` and the `/Contents` of link annotations (taken from the `alt` of a `Link`) are
+/// written only when `with_scope` is set (PDF/UA requires them), because they cost a pass over
+/// the finished PDF.
 fn build_skia_structure_tree(
     entry: &StructureEntry,
     patches: &mut Vec<StructAttrPatch>,
+    with_scope: bool,
 ) -> pdf::StructureElementNode {
-    let has_attrs = entry.col_span.is_some() || entry.row_span.is_some() || entry.bbox.is_some();
+    let is_link = entry.pdf_type == "Link";
+    let link_contents = entry.alt.clone().filter(|_| is_link && with_scope);
+    let has_attrs = entry.col_span.is_some()
+        || entry.row_span.is_some()
+        || entry.bbox.is_some()
+        || link_contents.is_some();
+    let scope = entry.scope.filter(|_| with_scope);
     let type_name = if has_attrs {
         let idx = patches.len();
         let marker = format!("{}__A{idx}", entry.pdf_type);
         patches.push(StructAttrPatch {
             marker: marker.clone(),
-            real_type: entry.pdf_type.clone(),
+            real_type: entry.pdf_type.to_string(),
             col_span: entry.col_span,
             row_span: entry.row_span,
             bbox: entry.bbox,
+            scope,
+            link_contents,
         });
         marker
+    } else if let Some(scope) = scope {
+        header_marker(scope).to_string()
     } else {
-        entry.pdf_type.clone()
+        entry.pdf_type.to_string()
     };
     let mut node = pdf::StructureElementNode::new(&type_name);
     node.set_node_id(entry.node_id);
-    if let Some(alt) = &entry.alt {
+    if let Some(alt) = entry.alt.as_ref().filter(|_| !is_link) {
         if !alt.is_empty() {
             node.set_alt(alt);
         }
@@ -959,7 +1040,7 @@ fn build_skia_structure_tree(
     }
     for child in &entry.children {
         // IMPORTANT: Use `append_child` (never `set_child_vector` which has ownership bugs).
-        node.append_child(build_skia_structure_tree(child, patches));
+        node.append_child(build_skia_structure_tree(child, patches, with_scope));
     }
     node
 }
@@ -1160,6 +1241,34 @@ struct PaintContext<'a> {
     max_image_dpi: Option<f32>,
     render_scale: f32,
     active_node_id: Cell<Option<i32>>,
+    ua: Option<&'a UaPaint>,
+    /// Links outside any structure element are left out, because PDF/UA wants every link
+    /// annotation under a `Link`.
+    pdfua: bool,
+}
+
+/// What painting a PDF/UA document needs on top of tags.
+#[derive(Default)]
+struct UaPaint {
+    /// Link that owns the annotation of text tagged with an element inside the link, such as
+    /// `<a><code>`: PDF/UA wants the annotation under the `Link` itself.
+    link_of: HashMap<i32, i32>,
+    /// Count of drawing done for structure elements, to find table cells that drew nothing.
+    tagged_draws: Cell<u32>,
+}
+
+fn collect_link_owners(entry: &StructureEntry, link: Option<i32>, out: &mut HashMap<i32, i32>) {
+    let link = if entry.pdf_type == "Link" {
+        Some(entry.node_id)
+    } else {
+        link
+    };
+    for child in &entry.children {
+        if let Some(link) = link {
+            out.insert(child.node_id, link);
+        }
+        collect_link_owners(child, link, out);
+    }
 }
 
 impl PaintContext<'_> {
@@ -1167,6 +1276,9 @@ impl PaintContext<'_> {
     fn ensure_node_id(&self, canvas: &Canvas, node_id: i32) {
         if !self.tagged {
             return;
+        }
+        if let Some(ua) = self.ua.filter(|_| node_id > 0) {
+            ua.tagged_draws.set(ua.tagged_draws.get().wrapping_add(1));
         }
         if self.active_node_id.get() != Some(node_id) {
             pdf::set_node_id(canvas, node_id);
@@ -1209,23 +1321,32 @@ fn paint_box(
         return;
     }
 
-    if b.style.visibility_hidden || b.style.opacity <= 0.001 {
-        return;
-    }
-
     let eff_id = if is_repeat_header {
         pdf::node_id::PAGINATION_HEADER_ARTIFACT
     } else {
         b.struct_node_id.unwrap_or(inherited_node_id)
     };
 
+    // Skia leaves out structure elements without content, and a table whose rows lose a cell
+    // breaks PDF/UA, so a cell that draws nothing gets a space.
+    let empty_cell_check = ctx
+        .ua
+        .filter(|_| eff_id > 0 && !is_repeat_header && matches!(b.tag, "td" | "th"))
+        .map(|ua| ua.tagged_draws.get());
+
+    if b.style.visibility_hidden || b.style.opacity <= 0.001 {
+        if empty_cell_check.is_some() {
+            paint_empty_cell(canvas, b, ctx, eff_id);
+        }
+        return;
+    }
+
     let need_layer = b.style.opacity < 0.999;
     let need_transform = b.style.transform.is_some();
     let need_clip = b.style.clips_overflow();
     let child_in_transform = in_transform || need_transform;
 
-    let self_visible = child_in_transform
-        || (b.self_max_y >= ctx.slice_top - 2.0 && b.self_min_y <= ctx.slice_bottom + 2.0);
+    let self_visible = child_in_transform || paints_into_slice(b, ctx);
 
     if need_layer {
         canvas.save_layer_alpha_f(None, b.style.opacity);
@@ -1383,7 +1504,7 @@ fn paint_box(
 
         // 4. Block-level `<a href="...">` annotation.
         if let Some(href) = &b.href {
-            if b.tag == "a" && b.width > 0.0 && b.height > 0.0 {
+            if b.tag == "a" && b.width > 0.0 && b.height > 0.0 && !(ctx.pdfua && eff_id <= 0) {
                 ctx.ensure_node_id(canvas, eff_id);
                 emit_link_annotation(canvas, rect, href);
             }
@@ -1418,12 +1539,7 @@ fn paint_box(
     if self_visible {
         // 6. List marker (`<li>`).
         if let Some(marker) = &b.list_marker {
-            let marker_y = match &b.content {
-                BoxContent::InlineText(il) if !il.lines.is_empty() => {
-                    b.content_y + il.lines[0].y + il.lines[0].baseline
-                }
-                _ => b.content_y + b.style.font_size * 0.85,
-            };
+            let marker_y = list_marker_baseline(b);
             if child_in_transform
                 || (marker_y >= ctx.slice_top - b.style.font_size
                     && marker_y <= ctx.slice_bottom + b.style.font_size)
@@ -1589,6 +1705,23 @@ fn paint_box(
     if need_layer || need_transform || need_clip {
         canvas.restore();
     }
+
+    if let (Some(ua), Some(draws)) = (ctx.ua, empty_cell_check) {
+        if self_visible && ua.tagged_draws.get() == draws {
+            paint_empty_cell(canvas, b, ctx, eff_id);
+        }
+    }
+}
+
+#[inline(never)]
+fn paint_empty_cell(canvas: &Canvas, b: &LaidOutBox, ctx: &PaintContext<'_>, node_id: i32) {
+    ctx.ensure_node_id(canvas, node_id);
+    let size = b.style.font_size.max(1.0);
+    let text = ctx.fonts.plain_text(" ", &b.style.font_family, size, 400, false);
+    let mut paint = Paint::default();
+    paint.set_color(b.style.color);
+    let at = Point::new(b.content_x, b.content_y + size);
+    text.draw(canvas, ctx.fonts, &b.style.font_family, at, &paint);
 }
 
 /// Kept out of `paint_box` so its locals do not grow that function's recursive stack frame.
@@ -1643,13 +1776,21 @@ fn paint_inline_line(
     is_repeat_header: bool,
 ) {
     let baseline_y = line_top + line.baseline;
-    for run in &line.runs {
+    for (i, run) in line.runs.iter().enumerate() {
+        // Runs of one highlighted element share a background, so its corners are at the ends.
+        let bg_end = if i > 0 && shares_background(&line.runs[i - 1], run) {
+            None
+        } else {
+            let joined = line.runs[i..].windows(2).take_while(|w| shares_background(&w[0], &w[1]));
+            Some(&line.runs[i + joined.count()])
+        };
         paint_inline_run(
             canvas,
             origin_x,
             baseline_y,
             line.height,
             run,
+            bg_end,
             ctx,
             inherited_node_id,
             is_repeat_header,
@@ -1657,6 +1798,21 @@ fn paint_inline_line(
     }
 }
 
+fn shares_background(a: &LaidOutRun, b: &LaidOutRun) -> bool {
+    a.inline_bg.is_some()
+        && a.inline_bg == b.inline_bg
+        && a.style.print_color_adjust_exact == b.style.print_color_adjust_exact
+        && a.inline_radius == b.inline_radius
+        && a.inline_pad.top == b.inline_pad.top
+        && a.inline_pad.bottom == b.inline_pad.bottom
+        && a.inline_pad.right == 0.0
+        && b.inline_pad.left == 0.0
+        && (a.ascent - b.ascent).abs() < 0.01
+        && (a.descent - b.descent).abs() < 0.01
+        && (a.x + a.width - b.x).abs() < 0.01
+}
+
+/// `bg_end` is the last run of the background that starts at this run, if any.
 #[allow(clippy::too_many_arguments)]
 fn paint_inline_run(
     canvas: &Canvas,
@@ -1664,6 +1820,7 @@ fn paint_inline_run(
     baseline_y: f32,
     line_height: f32,
     run: &LaidOutRun,
+    bg_end: Option<&LaidOutRun>,
     ctx: &PaintContext<'_>,
     inherited_node_id: i32,
     is_repeat_header: bool,
@@ -1683,23 +1840,33 @@ fn paint_inline_run(
     // Optional inline highlight/background (e.g. `<mark>`, `<code>`).
     let allow_bg = ctx.print_background || run.style.print_color_adjust_exact;
     if allow_bg {
-        if let Some(bg) = run.inline_bg {
-            if bg.a() > 0 {
-                let bg_rect = Rect::from_xywh(
-                    rx,
-                    baseline_y - run.ascent - run.inline_pad.top,
-                    run.width,
-                    run.ascent + run.descent + run.inline_pad.top + run.inline_pad.bottom,
-                );
+        if let (Some(bg), Some(last)) = (run.inline_bg, bg_end) {
+            let top = baseline_y - run.ascent - run.inline_pad.top;
+            let height = run.ascent + run.descent + run.inline_pad.top + run.inline_pad.bottom;
+            let fill = |left: f32, right: f32, color: Color, radius: f32| {
+                if color.a() == 0 || right <= left {
+                    return;
+                }
+                let rect = Rect::from_ltrb(left, top, right, top + height);
                 let mut bp = Paint::default();
                 bp.set_anti_alias(true);
-                bp.set_color(bg);
-                if run.inline_radius > 0.1 {
-                    let rr = RRect::new_rect_xy(bg_rect, run.inline_radius, run.inline_radius);
-                    canvas.draw_rrect(rr, &bp);
+                bp.set_color(color);
+                if radius > 0.1 {
+                    canvas.draw_rrect(RRect::new_rect_xy(rect, radius, radius), &bp);
                 } else {
-                    canvas.draw_rect(bg_rect, &bp);
+                    canvas.draw_rect(rect, &bp);
                 }
+            };
+            // Padding of an outer element is painted with its own background, if any.
+            let end = origin_x + last.x + last.width;
+            let outer_left = run.outer_pad.as_deref().map_or(0.0, |o| o.left);
+            let outer_right = last.outer_pad.as_deref().map_or(0.0, |o| o.right);
+            fill(rx + outer_left, end - outer_right, bg, run.inline_radius);
+            if let Some(outer) = run.outer_pad.as_deref() {
+                fill(rx, rx + outer.left, outer.bg.unwrap_or(Color::TRANSPARENT), 0.0);
+            }
+            if let Some(outer) = last.outer_pad.as_deref() {
+                fill(end - outer.right, end, outer.bg.unwrap_or(Color::TRANSPARENT), 0.0);
             }
         }
     }
@@ -1798,12 +1965,16 @@ fn paint_inline_run(
             &cached,
             &run.text,
             Point::new(draw_x, draw_y),
-            (run.style.letter_spacing, run.style.word_spacing),
+            (
+                run.style.letter_spacing,
+                run.style.word_spacing + run.justify_space,
+            ),
             &text_paint,
         );
     }
 
-    // Text decorations (underline / line-through).
+    // Text decorations (underline / line-through) follow the text, not the padding around it.
+    let text_end = rx + run.width - run.inline_pad.right;
     let stroke_w = (run.style.font_size * 0.075).max(0.75);
     if run.style.text_underline {
         let mut lp = Paint::default();
@@ -1811,7 +1982,7 @@ fn paint_inline_run(
         lp.set_color(run.style.color);
         lp.set_stroke_width(stroke_w);
         let uy = draw_y + run.descent * 0.35;
-        canvas.draw_line(Point::new(rx, uy), Point::new(rx + run.width, uy), &lp);
+        canvas.draw_line(Point::new(draw_x, uy), Point::new(text_end, uy), &lp);
     }
     if run.style.text_line_through {
         let mut lp = Paint::default();
@@ -1819,17 +1990,20 @@ fn paint_inline_run(
         lp.set_color(run.style.color);
         lp.set_stroke_width(stroke_w);
         let sy = draw_y - run.ascent * 0.35;
-        canvas.draw_line(Point::new(rx, sy), Point::new(rx + run.width, sy), &lp);
+        canvas.draw_line(Point::new(draw_x, sy), Point::new(text_end, sy), &lp);
     }
 
     // Hyperlink PDF annotations (`<a href="https://...">` and `<a href="#id">`).
-    if let Some(href) = &run.href {
+    if let Some(href) = run.href.as_ref().filter(|_| !(ctx.pdfua && run_node_id <= 0)) {
         let link_rect = Rect::from_xywh(
             rx,
             baseline_y - run.ascent,
             run.width,
             (run.ascent + run.descent).max(line_height * 0.8),
         );
+        if let Some(&link) = ctx.ua.and_then(|ua| ua.link_of.get(&run_node_id)) {
+            ctx.ensure_node_id(canvas, link);
+        }
         emit_link_annotation(canvas, link_rect, href);
     }
 }
@@ -2907,6 +3081,7 @@ fn prepare_margin_template(
     print_background: bool,
     multi_page: bool,
     max_image_dpi: Option<f32>,
+    pdfua: bool,
 ) -> PreparedMarginTemplate {
     let mut parsed = parse_html(template_html);
     let (has_page_num, has_total_pages) = inject_static_template_vars(&mut parsed.body, vars);
@@ -2961,6 +3136,8 @@ fn prepare_margin_template(
                 max_image_dpi,
                 render_scale: 1.0,
                 active_node_id: Cell::new(None),
+                ua: None,
+                pdfua,
             };
             paint_box(
                 rec_canvas,
@@ -2993,6 +3170,7 @@ fn paint_prepared_margin_template(
     image_cache: &mut ImageCache,
     print_background: bool,
     max_image_dpi: Option<f32>,
+    pdfua: bool,
 ) {
     canvas.save();
     canvas.clip_rect(Rect::from_xywh(x, y, width, height), ClipOp::Intersect, false);
@@ -3013,6 +3191,8 @@ fn paint_prepared_margin_template(
                 max_image_dpi,
                 render_scale: 1.0,
                 active_node_id: Cell::new(None),
+                ua: None,
+                pdfua,
             };
             let v_offset = ((height - *total_height) * 0.5).max(0.0);
             canvas.translate((x, y + v_offset));
@@ -3029,6 +3209,8 @@ fn paint_prepared_margin_template(
                 max_image_dpi,
                 render_scale: 1.0,
                 active_node_id: Cell::new(None),
+                ua: None,
+                pdfua,
             };
             update_page_number_in_styled(styled_root, page_num);
             let mut layout_out = compute_layout_with_cache(
@@ -3059,10 +3241,56 @@ fn paint_prepared_margin_template(
     canvas.restore();
 }
 
+/// Whether a box paints anything of its own inside the page slice. A box that ends where the slice
+/// starts, as before a forced page break, is left out: viewers draw the edge it shares with the
+/// page clip as a line at the top of the next page.
+fn paints_into_slice(b: &LaidOutBox, ctx: &PaintContext) -> bool {
+    const EPS: f32 = 0.01;
+    b.self_max_y > ctx.slice_top + EPS && b.self_min_y < ctx.slice_bottom - EPS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::request::PdfMetadataInput;
+
+    #[test]
+    fn boxes_that_end_at_a_page_break_are_not_painted_on_the_next_page() {
+        let html = r#"<div style="height:20px;background:#000"></div><p style="margin:0">x</p>"#;
+        let doc = crate::html::parse_html(html);
+        let styled = crate::css::compute_styles(
+            &doc.body,
+            &["body { margin: 0 }".to_string()],
+            &crate::css::StyleContext {
+                media_type: "print".to_string(),
+                media_features: Vec::new(),
+                viewport_width_px: 400.0,
+                viewport_height_px: 400.0,
+            },
+        );
+        let fonts = FontRegistry::new();
+        let images = HashMap::new();
+        let mut out = crate::layout::compute_layout(&styled.root, 400.0, &fonts, &images, "en");
+        finalize_paint_tree(&mut out.root);
+        let block = &out.root.children[0];
+        let ctx = |top: f32, bottom: f32| PaintContext {
+            fonts: &fonts,
+            images: &images,
+            print_background: true,
+            tagged: false,
+            slice_top: top,
+            slice_bottom: bottom,
+            max_image_dpi: None,
+            render_scale: 1.0,
+            active_node_id: Cell::new(None),
+            ua: None,
+            pdfua: false,
+        };
+        assert!(paints_into_slice(block, &ctx(0.0, 20.0)));
+        assert!(paints_into_slice(block, &ctx(19.0, 40.0)));
+        assert!(!paints_into_slice(block, &ctx(20.0, 40.0)));
+        assert!(!paints_into_slice(block, &ctx(-30.0, 0.0)));
+    }
 
     #[test]
     fn extended_metadata_populates_pdf_info_fields() {
@@ -3319,5 +3547,76 @@ mod tests {
         let form_raw = String::from_utf8_lossy(&form_bytes);
         assert!(form_raw.contains("/Subtype /Form"), "expected genuine /Subtype /Form XObject");
         assert!(form_raw.contains("/Fm0 "), "expected /Fm0 Form XObject reference");
+    }
+
+    /// The padding of `<a>` around a `<mark>` stays transparent, and the yellow of the mark only
+    /// covers its own text.
+    #[test]
+    fn outer_inline_padding_is_not_painted_with_the_inner_background() {
+        let html = r#"<p><a style="padding:0 20px"><mark style="background:#ff0">x</mark></a></p>"#;
+        let ctx = StyleContext {
+            media_type: "print".to_string(),
+            media_features: Vec::new(),
+            viewport_width_px: 200.0,
+            viewport_height_px: 100.0,
+        };
+        let doc = parse_html(html);
+        let css = "body { margin: 0; font-size: 16px; } p { margin: 0; }".to_string();
+        let styled = crate::css::compute_styles(&doc.body, &[css], &ctx);
+        let fonts = FontRegistry::new();
+        let layout = compute_layout_with_cache(
+            &styled.root,
+            200.0,
+            100.0,
+            &fonts,
+            &HashMap::new(),
+            "en",
+            false,
+            &mut ImageCache::new(),
+        );
+        fn first_line(b: &LaidOutBox) -> Option<&LaidOutLine> {
+            match &b.content {
+                BoxContent::InlineText(il) if !il.lines.is_empty() => Some(&il.lines[0]),
+                _ => b.children.iter().find_map(first_line),
+            }
+        }
+        let line = first_line(&layout.root).expect("a line of text");
+        let mark = line.runs.iter().find(|r| r.text == "x").expect("the run of the mark");
+        let text_w = mark.width - mark.inline_pad.left - mark.inline_pad.right;
+        assert!(mark.inline_pad.left >= 20.0 && mark.inline_pad.right >= 20.0);
+
+        let mut surface = surfaces::raster_n32_premul((200, 40)).unwrap();
+        surface.canvas().clear(Color::WHITE);
+        let images = HashMap::new();
+        let paint_ctx = PaintContext {
+            fonts: &fonts,
+            images: &images,
+            print_background: true,
+            tagged: false,
+            slice_top: 0.0,
+            slice_bottom: 100.0,
+            max_image_dpi: None,
+            render_scale: 1.0,
+            active_node_id: Cell::new(None),
+            ua: None,
+            pdfua: false,
+        };
+        paint_inline_line(surface.canvas(), 0.0, 0.0, line, &paint_ctx, 0, false);
+        let info = skia_safe::ImageInfo::new(
+            (200, 1),
+            skia_safe::ColorType::RGBA8888,
+            skia_safe::AlphaType::Premul,
+            None,
+        );
+        let mut row = vec![0u8; 200 * 4];
+        // A row above the glyph, inside the background.
+        let y = (line.baseline - mark.ascent * 0.8) as i32;
+        assert!(surface.read_pixels(&info, &mut row, 200 * 4, (0, y)));
+        let is_yellow = |p: &[u8]| p[0] > 200 && p[1] > 200 && p[2] < 80;
+        let yellow: Vec<usize> =
+            row.chunks(4).enumerate().filter(|(_, p)| is_yellow(p)).map(|(i, _)| i).collect();
+        let (first, last) = (yellow[0] as f32, *yellow.last().unwrap() as f32);
+        assert!((first - (mark.x + 20.0)).abs() <= 1.5, "yellow starts at {first}");
+        assert!((last + 1.0 - first - text_w).abs() <= 2.0, "yellow is {} wide", last + 1.0 - first);
     }
 }

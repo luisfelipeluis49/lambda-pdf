@@ -3605,20 +3605,21 @@ fn layout_svg_text(
 ) -> (Rc<CachedFont>, Vec<SvgTextPiece>) {
     let piece = |text: &str, cached: Rc<CachedFont>, direction, unicode_bidi| {
         let shaped = if needs_complex_shaping(text, direction, unicode_bidi) {
-            shape_run_with_options(
-                &cached.raw_bytes,
-                cached.size_px,
-                text,
-                direction,
-                unicode_bidi,
-                0.0,
-                0.0,
-                ShapeOptions {
-                    variation_wght: cached.variation_wght,
-                    features: &[],
-                    replace_missing: fonts.replace_missing(),
-                },
-            )
+            cached.shape_font().and_then(|font| {
+                shape_run_with_options(
+                    font,
+                    cached.size_px,
+                    text,
+                    direction,
+                    unicode_bidi,
+                    0.0,
+                    0.0,
+                    ShapeOptions {
+                        features: &[],
+                        replace_missing: fonts.replace_missing(),
+                    },
+                )
+            })
         } else {
             None
         };

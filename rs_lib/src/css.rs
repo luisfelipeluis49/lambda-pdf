@@ -289,6 +289,8 @@ pub enum VerticalAlign {
 pub enum Overflow {
     Visible,
     Hidden,
+    /// `auto` or `scroll`: painted like `Hidden`, but the cut content was meant to be reachable.
+    Scroll,
     Clip,
 }
 
@@ -762,6 +764,60 @@ pub enum MarginContentPart {
     Literal(String),
     PageNumber,
     TotalPages,
+}
+
+/// Shares equal computed styles between elements: a style is large, and most elements of a long
+/// document (paragraphs, table cells) have one of a few. Only the last styles seen are compared,
+/// so the cost per element stays constant.
+#[derive(Default)]
+pub struct StyleCache {
+    recent: Vec<Arc<ComputedStyle>>,
+    next: usize,
+    /// `(parent, style of its text children)`. Holding the parent keeps its address unique.
+    text_children: Vec<(Arc<ComputedStyle>, Arc<ComputedStyle>)>,
+    next_text_child: usize,
+}
+
+impl StyleCache {
+    const CAPACITY: usize = 32;
+
+    /// Returns an earlier style equal to `style`, or `style` itself.
+    #[inline(never)]
+    pub fn share(&mut self, style: ComputedStyle) -> Arc<ComputedStyle> {
+        if let Some(found) = self.recent.iter().find(|s| ***s == style) {
+            return Arc::clone(found);
+        }
+        let style = Arc::new(style);
+        put_in_ring(&mut self.recent, &mut self.next, Arc::clone(&style));
+        style
+    }
+
+    /// Style of the text directly inside an element with style `parent`.
+    #[inline(never)]
+    fn text_child(&mut self, parent: &Arc<ComputedStyle>) -> Arc<ComputedStyle> {
+        if is_plain_inline_style(parent) {
+            return Arc::clone(parent);
+        }
+        if let Some((_, child)) = self.text_children.iter().find(|(p, _)| Arc::ptr_eq(p, parent)) {
+            return Arc::clone(child);
+        }
+        let child = self.share(ComputedStyle::for_text_child(parent));
+        put_in_ring(
+            &mut self.text_children,
+            &mut self.next_text_child,
+            (Arc::clone(parent), Arc::clone(&child)),
+        );
+        child
+    }
+}
+
+fn put_in_ring<T>(ring: &mut Vec<T>, next: &mut usize, item: T) {
+    if ring.len() < StyleCache::CAPACITY {
+        ring.push(item);
+    } else {
+        ring[*next] = item;
+        *next = (*next + 1) % StyleCache::CAPACITY;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1294,6 +1350,7 @@ struct StyleScratch {
     normal_decls: Vec<DeclRef>,
     pres_decls: Vec<Declaration>,
     inline_decls: Vec<Declaration>,
+    styles: StyleCache,
 }
 
 impl StyleScratch {
@@ -1304,6 +1361,7 @@ impl StyleScratch {
             normal_decls: Vec::with_capacity(32),
             pres_decls: Vec::with_capacity(4),
             inline_decls: Vec::with_capacity(8),
+            styles: StyleCache::default(),
         }
     }
 }
@@ -1484,26 +1542,33 @@ head, title, meta, link, style, script, noscript, template {
     display: none;
 }
 body {
-    margin: 8px;
+    /* Browsers use 8px. This engine has always placed content at the page margins. */
+    margin: 0;
 }
 h1, h2, h3, h4, h5, h6 { break-after: avoid; }
-h1 { font-size: 32px; font-weight: bold; margin: 21.44px 0; }
-h2 { font-size: 24px; font-weight: bold; margin: 19.92px 0; }
-h3 { font-size: 18.72px; font-weight: bold; margin: 18.72px 0; }
-h4 { font-size: 16px; font-weight: bold; margin: 21.28px 0; }
-h5 { font-size: 13.28px; font-weight: bold; margin: 22.18px 0; }
-h6 { font-size: 10.72px; font-weight: bold; margin: 24.98px 0; }
-p { margin: 16px 0; }
-blockquote { margin: 16px 40px; }
-ul { list-style-type: disc; margin: 16px 0; padding-left: 40px; }
-ol { list-style-type: decimal; margin: 16px 0; padding-left: 40px; }
+h1 { font-size: 2em; font-weight: bold; margin: 0.67em 0; }
+h2 { font-size: 1.5em; font-weight: bold; margin: 0.83em 0; }
+h3 { font-size: 1.17em; font-weight: bold; margin: 1em 0; }
+h4 { font-weight: bold; margin: 1.33em 0; }
+h5 { font-size: 0.83em; font-weight: bold; margin: 1.67em 0; }
+h6 { font-size: 0.67em; font-weight: bold; margin: 2.33em 0; }
+p { margin: 1em 0; }
+blockquote { margin: 1em 40px; }
+ul { list-style-type: disc; margin: 1em 0; padding-left: 40px; }
+ol { list-style-type: decimal; margin: 1em 0; padding-left: 40px; }
+ul ul, ul ol, ol ul, ol ol { margin-top: 0; margin-bottom: 0; }
+ul ul, ol ul { list-style-type: circle; }
+ul ul ul, ul ol ul, ol ul ul, ol ol ul { list-style-type: square; }
 li { display: list-item; }
+dl { margin: 1em 0; }
+dd { margin-left: 40px; }
+figure { margin: 1em 40px; }
 b, strong { font-weight: bold; }
 i, em { font-style: italic; }
 u { text-decoration: underline; }
 s, del { text-decoration: line-through; }
 code, kbd, samp { font-family: monospace; }
-pre { font-family: monospace; white-space: pre; margin: 16px 0; }
+pre { font-family: monospace; white-space: pre; margin: 1em 0; }
 small { font-size: 0.8333em; }
 sup { vertical-align: super; font-size: 0.8333em; }
 sub { vertical-align: sub; font-size: 0.8333em; }
@@ -1981,15 +2046,11 @@ fn resolve_pseudo_node(
     finalize_border_side(&mut style.border_bottom);
     finalize_border_side(&mut style.border_left);
 
-    let style_arc = Arc::new(style);
+    let style_arc = scratch.styles.share(style);
     let children = if text.is_empty() {
         Vec::new()
     } else {
-        let text_style = if is_plain_inline_style(&style_arc) {
-            Arc::clone(&style_arc)
-        } else {
-            Arc::new(ComputedStyle::for_text_child(&style_arc))
-        };
+        let text_style = scratch.styles.text_child(&style_arc);
         vec![StyledNode {
             node: DomNode {
                 kind: DomNodeKind::Text(text),
@@ -2042,11 +2103,7 @@ fn style_node_owned(
 ) -> StyledNode {
     if matches!(node.kind, DomNodeKind::Text(_)) {
         node.children.clear();
-        let style = if is_plain_inline_style(parent_style) {
-            Arc::clone(parent_style)
-        } else {
-            Arc::new(ComputedStyle::for_text_child(parent_style))
-        };
+        let style = scratch.styles.text_child(parent_style);
         return StyledNode {
             node,
             style,
@@ -2090,7 +2147,19 @@ fn style_node_owned(
     }
 
     // HTML presentational attributes & inline `style="..."` (both live exclusively in `el.attrs`).
-    if !el.attrs.is_empty() {
+    let cell_table = if matches!(el.tag.as_str(), "td" | "th") {
+        let mut link = ancestors;
+        while let Some(l) = link.filter(|l| l.element.tag != "table") {
+            link = l.parent;
+        }
+        link.map(|l| l.element)
+    } else {
+        None
+    };
+    if !el.attrs.is_empty() || cell_table.is_some() {
+        if let Some(table) = cell_table {
+            table_cell_declarations_into(table, &mut scratch.pres_decls);
+        }
         let style_attr = presentational_declarations_into(el, &mut scratch.pres_decls);
         let mut pres_order = *order;
         for i in 0..scratch.pres_decls.len() {
@@ -2224,7 +2293,7 @@ fn style_node_owned(
     finalize_border_side(&mut style.border_bottom);
     finalize_border_side(&mut style.border_left);
 
-    let style_arc = Arc::new(style);
+    let style_arc = scratch.styles.share(style);
     let child_vars_cow = build_child_vars(&own_vars, parent_vars, non_inherited_props);
     let child_vars: &HashMap<String, String> = child_vars_cow.as_ref();
 
@@ -2282,8 +2351,6 @@ fn style_node_owned(
             elem_pos,
             elem_total,
         };
-        let plain_inline = is_plain_inline_style(&style_arc);
-        let mut text_child_style: Option<Arc<ComputedStyle>> = None;
         let mut child_elem_pos = 0i32;
 
         let closed_details = el.tag == "details" && el.attr("open").is_none();
@@ -2294,17 +2361,9 @@ fn style_node_owned(
                     continue;
                 }
                 child.children.clear();
-                let tstyle = if plain_inline {
-                    Arc::clone(&style_arc)
-                } else {
-                    Arc::clone(
-                        text_child_style
-                            .get_or_insert_with(|| Arc::new(ComputedStyle::for_text_child(&style_arc))),
-                    )
-                };
                 styled_children.push(StyledNode {
                     node: child,
-                    style: tstyle,
+                    style: scratch.styles.text_child(&style_arc),
                     children: Vec::new(),
                 });
             } else {
@@ -2351,6 +2410,33 @@ fn finalize_border_side(side: &mut BorderSide) {
     }
 }
 
+/// Number in a table's `border` attribute; `<table border>` means 1.
+fn table_border_attr(table: &ElementData) -> Option<f32> {
+    let v = table.attr("border")?.trim();
+    if v.is_empty() {
+        return Some(1.0);
+    }
+    v.parse::<f32>().ok().filter(|n| *n > 0.0)
+}
+
+/// What the `cellpadding` and `border` attributes of a table give its cells.
+fn table_cell_declarations_into(table: &ElementData, out: &mut Vec<Declaration>) {
+    let mut push = |name: &str, value: String| {
+        out.push(Declaration {
+            name: name.to_string(),
+            value,
+            important: false,
+            has_var: false,
+        });
+    };
+    if let Some(pad) = table.attr("cellpadding").and_then(|v| v.trim().parse::<f32>().ok()) {
+        push("padding", format!("{}px", pad.max(0.0)));
+    }
+    if table_border_attr(table).is_some() {
+        push("border", "1px solid #808080".to_string());
+    }
+}
+
 fn presentational_declarations_into<'a>(
     el: &'a ElementData,
     out: &mut Vec<Declaration>,
@@ -2380,6 +2466,16 @@ fn presentational_declarations_into<'a>(
                     push("background-color", t.to_string());
                 }
             }
+            // A table's `align` places the table, not its text.
+            "align" if is_table => {
+                let t = v.trim();
+                if t.eq_ignore_ascii_case("center") || t.eq_ignore_ascii_case("right") {
+                    push("margin-left", "auto".to_string());
+                }
+                if t.eq_ignore_ascii_case("center") {
+                    push("margin-right", "auto".to_string());
+                }
+            }
             "align" => {
                 let t = v.trim();
                 if t.eq_ignore_ascii_case("left")
@@ -2398,6 +2494,25 @@ fn presentational_declarations_into<'a>(
                     push("direction", "ltr".to_string());
                 } else if t.eq_ignore_ascii_case("auto") {
                     push("unicode-bidi", "plaintext".to_string());
+                }
+            }
+            // List marker types; `type="a"` and `type="A"` differ, so case matters for `<ol>`.
+            "type" if matches!(el.tag.as_str(), "ol" | "ul" | "li") => {
+                let t = v.trim();
+                let list_style = match t {
+                    "1" => "decimal",
+                    "a" => "lower-alpha",
+                    "A" => "upper-alpha",
+                    "i" => "lower-roman",
+                    "I" => "upper-roman",
+                    _ if t.eq_ignore_ascii_case("disc") => "disc",
+                    _ if t.eq_ignore_ascii_case("circle") => "circle",
+                    _ if t.eq_ignore_ascii_case("square") => "square",
+                    _ if t.eq_ignore_ascii_case("none") => "none",
+                    _ => "",
+                };
+                if !list_style.is_empty() {
+                    push("list-style-type", list_style.to_string());
                 }
             }
             "valign" => {
@@ -2433,10 +2548,8 @@ fn presentational_declarations_into<'a>(
                 }
             }
             "border" if is_table => {
-                if let Ok(n) = v.trim().parse::<f32>() {
-                    if n > 0.0 {
-                        push("border", format!("{n}px solid #808080"));
-                    }
+                if let Some(n) = table_border_attr(el) {
+                    push("border", format!("{n}px solid #808080"));
                 }
             }
             "cellspacing" if is_table => {
@@ -7529,7 +7642,8 @@ fn parse_single_grid_track(tok: &str, fs: f32, root_fs: f32, vw: f32, vh: f32) -
 
 fn parse_overflow_kw(val: &str, kw_buf: &mut [u8; 32]) -> Option<Overflow> {
     match lower_keyword(val.trim(), kw_buf) {
-        "hidden" | "scroll" | "auto" => Some(Overflow::Hidden),
+        "hidden" => Some(Overflow::Hidden),
+        "scroll" | "auto" => Some(Overflow::Scroll),
         "clip" => Some(Overflow::Clip),
         "visible" => Some(Overflow::Visible),
         _ => None,
@@ -9158,6 +9272,39 @@ mod tests {
         assert_eq!(td.style.background_color, Some(Color::from_rgb(0xff, 0, 0)));
         assert_eq!(td.style.text_align, TextAlign::Left);
         assert_eq!(td.style.grid_column_span, 2);
+    }
+
+    #[test]
+    fn table_attrs_reach_cells_and_place_the_table() {
+        let doc = parse_html(
+            r##"<table border cellpadding="6" align="center"><tr><td>a</td><td class="p">b</td></tr>
+            <tr><td><table><tr><td>c</td></tr></table></td></tr></table>"##,
+        );
+        let css = "td.p { padding: 2px; }";
+        let out = compute_styles(&doc.body, &[css.to_string()], &default_ctx("print"));
+        let table = &out.root.children[0];
+        assert_eq!(table.style.border_top.width, 1.0);
+        assert_eq!(table.style.margin.left, Length::Auto);
+        assert_eq!(table.style.margin.right, Length::Auto);
+        assert_eq!(table.style.text_align, TextAlign::Start);
+        let mut cells = Vec::new();
+        fn walk<'a>(n: &'a StyledNode, out: &mut Vec<&'a StyledNode>) {
+            if matches!(&n.node.kind, DomNodeKind::Element(e) if e.tag == "td") {
+                out.push(n);
+            }
+            for c in &n.children {
+                walk(c, out);
+            }
+        }
+        walk(table, &mut cells);
+        assert_eq!(cells.len(), 4);
+        assert_eq!(cells[0].style.padding.left, Length::Px(6.0));
+        assert_eq!(cells[0].style.border_top.width, 1.0);
+        // Author CSS wins over the attributes.
+        assert_eq!(cells[1].style.padding.left, Length::Px(2.0));
+        // The inner table has neither attribute.
+        assert_eq!(cells[3].style.padding.left, Length::Px(1.0));
+        assert_eq!(cells[3].style.border_top.width, 0.0);
     }
 
     #[test]

@@ -44,7 +44,7 @@ The rendering core is pure Rust + Google Skia compiled to `wasm32-unknown-emscri
 
 ### Three Engineering Surprises Along the Way
 
-1. **Skia's `"textlayout"` feature is required for PDF font subsetting.** When trimming `skia-safe` features to shrink the Wasm binary, dropping `"textlayout"` silently broke Skia's HarfBuzz-backed PDF font subsetter and bloated output PDFs. Keeping `features = ["textlayout", "pdf", "binary-cache"]` and shrinking everything else (`[profile.release.package."*"] opt-level = "z"`, `lto = "fat"`, `wasm-opt -Oz --merge-similar-functions`) got the `wasm-lite` Cloudflare Workers upload down to **2.442 MiB gzipped** (571 KB headroom under the 3 MiB Free upload cap, zero `nodejs_compat`).
+1. **Skia's `"textlayout"` feature is required for PDF font subsetting.** When trimming `skia-safe` features to shrink the Wasm binary, dropping `"textlayout"` silently broke Skia's HarfBuzz-backed PDF font subsetter and bloated output PDFs. Keeping `features = ["textlayout", "pdf", "binary-cache"]` and shrinking everything else (`[profile.release.package."*"] opt-level = "z"`, `lto = "fat"`, `wasm-opt -Oz --merge-similar-functions`) got the `wasm-lite` Cloudflare Workers upload down to **2.442 MiB gzipped** (zero `nodejs_compat`).
 2. **V8 TurboFan background compilation threads blew up 128 MB AWS Lambda.** On a 128 MB Lambda, decoding a 3.72 MB inline base64 bundle plus letting V8 spawn speculative multi-threaded Wasm compilation jobs pushed RSS over the 128 MB cgroup ceiling. On filesystem runtimes (Node/Deno/Bun), `src/wasm.ts` now reads the adjacent `.wasm` directly and compiles via `new WebAssembly.Module(bytes)` (V8's lazy path), keeping peak PSS at **92.1 MB** on 128 MB Lambda (35.9 MB headroom; Chromium OOMs at 173.7 MB).
 3. **`rustc 1.93+` vs `emsdk 4.0.10` + Binaryen monster functions.** Prebuilt `skia-safe` Emscripten archives expect `emsdk 4.0.10` longjmp ABI, while `rustc 1.93+` injects `-fwasm-exceptions`. A 13-line linker wrapper (`tools/emcc-linker.sh`) strips that flag, and passing `--one-caller-inline-max-function-size=1200` to Binaryen (enforced by a 120 KB max-function CI gate) prevents V8 Liftoff/TurboFan compilation stalls.
 
@@ -59,7 +59,7 @@ The rendering core is pure Rust + Google Skia compiled to `wasm32-unknown-emscri
 
 - **No client-side JavaScript execution.** If your template relies on React/Vue/Chart.js running in the browser, you must pre-render HTML/SVG server-side (`renderToStaticMarkup`, etc.) before calling `pdf(html)`. This is not a browser replacement for scraping SPAs.
 - **Not pixel-identical to Blink.** Across our 6 benchmark tiers, text extraction matches 100% (`1.000` Jaccard on 5/6 tiers) and page counts match 6/6, while visual SSIM ranges from `0.59` to `0.93` due to font metric differences (embedded Open Sans vs system fonts) and subtle Blink/Taffy layout edges. We publish every side-by-side PNG and diff image on the benchmarks page so you can judge for yourself.
-- **Cloudflare Workers Free Plan CPU cap (10 ms).** Both full (`2.82 MiB` gz) and `wasm-lite` (`2.48 MiB` gz) fit the 3 MiB Free upload cap, and live edge tests on `GRU` (São Paulo) passed Tier 1 shipping labels (`26.1 ms` e2e p50), Tier 2 invoices (`25.3 ms` e2e p50), and Tier 4 8-page ledgers (`61.2 ms` e2e p50) on the Free Plan — while 52-page stress docs hit `Error 1102` and need Workers Paid ($5/mo, up to 5 min CPU) or AWS Lambda.
+- **Cloudflare Workers Free Plan CPU cap (10 ms).** Bundle size is not the problem (Cloudflare counts only the uncompressed size, up to 64 MiB on every plan), CPU time is: live edge tests on `GRU` (São Paulo) passed Tier 1 shipping labels (`26.1 ms` e2e p50), Tier 2 invoices (`25.3 ms` e2e p50), and Tier 4 8-page ledgers (`61.2 ms` e2e p50) on the Free Plan — while 52-page stress docs hit `Error 1102` and need Workers Paid ($5/mo, up to 5 min CPU) or AWS Lambda.
 
 Repo: https://github.com/luisfelipeluis49/lambda-pdf
 Install: `npx jsr add @pdfs/lambda-pdf` or `deno add jsr:@pdfs/lambda-pdf`
@@ -138,9 +138,9 @@ Generating real PDFs inside a Cloudflare Worker usually means calling out to Bro
 I built a dedicated Workers entrypoint (`@pdfs/lambda-pdf/workers`) for `@pdfs/lambda-pdf` (MIT, Rust + Google Skia compiled to Wasm) that solves the bundle and runtime constraints cleanly:
 
 - **Zero `nodejs_compat` required** (`compatibility_flags = []` in `wrangler.toml`).
-- **Fits under the 3.000 MiB Free Plan upload cap** in both variants:
-  - `@pdfs/lambda-pdf/wasm` (full: Open Sans 4 styles + Liberation Serif + Liberation Mono): **2.788 MiB** total gzipped (`18.5 KB` JS + `2.770 MiB` `.wasm`) = **217 KB headroom**.
-  - `@pdfs/lambda-pdf/wasm-lite` (Open Sans Regular + Bold, load custom WOFF2/TTF on demand): **2.442 MiB** total gzipped (`18.5 KB` JS + `2.424 MiB` `.wasm`) = **571 KB headroom**.
+- **Small enough to start quickly** in both variants (Cloudflare counts only the uncompressed size, up to 64 MiB on every plan):
+  - `@pdfs/lambda-pdf/wasm` (full: Open Sans 4 styles + Liberation Serif + Liberation Mono): **2.788 MiB** total gzipped (`18.5 KB` JS + `2.770 MiB` `.wasm`).
+  - `@pdfs/lambda-pdf/wasm-lite` (Open Sans Regular + Bold, load custom WOFF2/TTF on demand): **2.442 MiB** total gzipped (`18.5 KB` JS + `2.424 MiB` `.wasm`).
 - **Measured in real `workerd` (Miniflare 3):**
   - Cold first render: **160 ms**
   - Warm p50 (styled A4 invoice): **17 ms** (`wasm-lite`) / **21.5 ms** (full)
@@ -171,7 +171,7 @@ export default {
 
 ### Honest Free vs Paid Plan Note
 
-While both bundles fit the **3 MiB Free Plan upload limit**, Cloudflare Workers Free caps active CPU time at **10 ms/request**. Simple labels (~9 ms) fit inside Free CPU, whereas full invoices (17–21.5 ms) or multi-page reports need **Workers Paid ($5/mo, up to 5 min CPU)** — where incremental compute comes out to roughly **$0.64/1M PDFs** (`wasm-lite`) or **$0.73/1M** (full).
+Cloudflare Workers Free caps active CPU time at **10 ms/request**. Simple labels (~9 ms) fit inside Free CPU, whereas full invoices (17–21.5 ms) or multi-page reports need **Workers Paid ($5/mo, up to 5 min CPU)** — where incremental compute comes out to roughly **$0.64/1M PDFs** (`wasm-lite`) or **$0.73/1M** (full).
 
 It also supports Tailwind CSS v3/v4 (`@layer`, `oklch()`, CSS nesting), inline vector `<svg>`, WebP/PNG/JPEG, RTL/HarfBuzz shaping, and PDF/A-3b ZUGFeRD/Factur-X XML attachments — with the caveat that it does not execute client-side JavaScript.
 
@@ -373,7 +373,7 @@ const bytes: Uint8Array = await pdf("<h1>Invoice #1042</h1>", opts);
 ---
 title: "How We Fit Google Skia, HarfBuzz, WOFF2, and PDF/A-3b into 2.44 MiB for Cloudflare Workers Free Plan"
 published: false
-description: "An engineering deep dive into compiling Rust, Google Skia, Taffy, rustybuzz, and a pure-Rust PDF post-processor to WebAssembly — surviving 128 MB AWS Lambda at 92.1 MB PSS and fitting Cloudflare Workers' 3 MiB Free upload cap with 571 KB to spare."
+description: "An engineering deep dive into compiling Rust, Google Skia, Taffy, rustybuzz, and a pure-Rust PDF post-processor to WebAssembly — surviving 128 MB AWS Lambda at 92.1 MB PSS and running inside a 128 MB Cloudflare Workers isolate."
 tags: rust, webassembly, serverless, cloudflare
 canonical_url: https://luis-silva.me/lambda-pdf/
 ---
@@ -384,11 +384,11 @@ Then reality hits in production:
 
 - Headless Chromium is **~280 MB** on disk — way over AWS Lambda's 50 MB zipped / 250 MB unzipped package limits, forcing container images or `@sparticuz/chromium` layers (~62.5 MB compressed, ~286 MB unpacked into `/tmp`).
 - **AWS Lambda began billing the `INIT` phase in August 2025.** Unpacking `@sparticuz/chromium`'s brotli archive into `/tmp` adds ~1,400 ms of billed cold-start overhead at 1024–2048 MB of RAM.
-- **Cloudflare Workers** caps isolate RAM at 128 MB, forbids dynamic `WebAssembly.compile(bytes)` at runtime, and caps total compressed uploads at **3.000 MiB on the Free Plan** (10 MiB Paid). Chromium can't even start there.
+- **Cloudflare Workers** caps isolate RAM at 128 MB, forbids dynamic `WebAssembly.compile(bytes)` at runtime, and caps uploads at 64 MiB uncompressed. Chromium can't even start there.
 
 We built [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) (v0.8.7, MIT) to solve this without sacrificing modern CSS or vector PDF quality: a **drop-in Puppeteer PDF engine** powered by **Rust + Google Skia** compiled to WebAssembly.
 
-Here is how we fit Skia, Flexbox/CSS Grid, Tailwind CSS v3/v4, HarfBuzz shaping, WOFF2 decoding, embedded fonts, and PDF/A-3b ZUGFeRD/Factur-X support into **2.442 MiB gzipped** (leaving **571 KB headroom** under Cloudflare Workers' 3 MiB cap) — and kept **128 MB AWS Lambda** peak memory down to **92.1 MB PSS**.
+Here is how we fit Skia, Flexbox/CSS Grid, Tailwind CSS v3/v4, HarfBuzz shaping, WOFF2 decoding, embedded fonts, and PDF/A-3b ZUGFeRD/Factur-X support into **2.442 MiB gzipped** — and kept **128 MB AWS Lambda** peak memory down to **92.1 MB PSS**.
 
 > Want to try it before reading? Run HTML/CSS to PDF directly in your browser (100% client-side Wasm) at **[luis-silva.me/lambda-pdf/playground.html](https://luis-silva.me/lambda-pdf/playground.html)** and inspect our Chromium visual diffs at **[luis-silva.me/lambda-pdf/benchmarks.html](https://luis-silva.me/lambda-pdf/benchmarks.html)**.
 
@@ -464,7 +464,7 @@ exec emcc "${args[@]}"
 
 ### Getting from 7.29 MB Raw to 2.442 MiB Gzipped
 
-Cloudflare Workers Free Plan enforces a strict **3.000 MiB compressed upload limit** (JS + Wasm combined). Here is what moved the needle:
+A Worker has to compile the module within its start-up limit and run in 128 MB, so every megabyte counts. Here is what moved the needle:
 
 1. **Mixed Cargo optimization levels:** In `Cargo.toml`, the workspace crate uses `opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, while every dependency gets `[profile.release.package."*"] opt-level = "z"`. For `wasm-lite`, we compile the workspace crate itself with `opt-level = "z"` too, and run `wasm-opt -Oz --merge-similar-functions --strip-debug --strip-producers --vacuum`.
 2. **Taming Binaryen's single-caller inliner:** Without constraints, Binaryen inlined hot layout/rendering helpers into massive >200 KB Wasm functions. V8's Liftoff/TurboFan compilers choke on giant function bodies, spiking cold-start latency and RAM. Adding:
@@ -473,14 +473,14 @@ Cloudflare Workers Free Plan enforces a strict **3.000 MiB compressed upload lim
    ```
    plus a custom Wasm section-10 parser in `tools/build_wasm.ts` that fails CI if *any* single function exceeds **120 KB** kept cold-start compilation fast and flat.
 3. **HarfBuzz-subsetted Brotli-11 embedded fonts:** We compile fonts directly into the binary via `include_bytes!` and lazily decompress them via `brotli-decompressor` on first use:
-   - **Full bundle (`@pdfs/lambda-pdf/wasm`):** Open Sans Regular (31 KB), Bold (30 KB), Italic (33 KB), BoldItalic (32 KB), Liberation Serif (63 KB), Liberation Mono (58 KB) = **247 KB total** -> `7.29 MB` raw / **`2.770 MiB` gzipped** (`2.788 MiB` total CF upload = **217 KB headroom**).
-   - **Lite bundle (`@pdfs/lambda-pdf/wasm-lite`, `--features lite-fonts`):** Open Sans Regular + Bold = **61 KB total** -> `6.46 MB` raw / **`2.424 MiB` gzipped** (`2.442 MiB` total CF upload = **571 KB headroom**). Custom WOFF2/WOFF1/TTF/OTF fonts can still be loaded via `@font-face` or `page.addFont()`.
+   - **Full bundle (`@pdfs/lambda-pdf/wasm`):** Open Sans Regular (31 KB), Bold (30 KB), Italic (33 KB), BoldItalic (32 KB), Liberation Serif (63 KB), Liberation Mono (58 KB) = **247 KB total** -> `7.29 MB` raw / **`2.770 MiB` gzipped** (`2.788 MiB` with JS).
+   - **Lite bundle (`@pdfs/lambda-pdf/wasm-lite`, `--features lite-fonts`):** Open Sans Regular + Bold = **61 KB total** -> `6.46 MB` raw / **`2.424 MiB` gzipped** (`2.442 MiB` with JS). Custom WOFF2/WOFF1/TTF/OTF fonts can still be loaded via `@font-face` or `page.addFont()`.
 
 ---
 
 ## Gotcha #3: Surviving 128 MB AWS Lambda (Taming V8 TurboFan)
 
-Getting under Cloudflare's 3 MiB upload cap was only half the battle. Our second target was **128 MB AWS Lambda** — the cheapest tier on AWS, where Chromium immediately OOM-kills at 173.7 MB PSS.
+Shrinking the module for Cloudflare Workers was only half the battle. Our second target was **128 MB AWS Lambda** — the cheapest tier on AWS, where Chromium immediately OOM-kills at 173.7 MB PSS.
 
 Early builds hovered around 135–145 MB peak PSS on Node.js/Deno. Two changes dropped peak PSS all the way down to **92.1 MB** (35.9 MB headroom):
 
@@ -570,7 +570,7 @@ Be upfront about tradeoffs before adopting any engine:
 
 1. **No client-side JavaScript execution.** If your pages rely on client-hydrated React/Vue/Chart.js/D3 running in the DOM, render HTML/SVG on the server (`renderToStaticMarkup`, etc.) first.
 2. **Not pixel-for-pixel Blink.** Font metrics (embedded Open Sans vs OS fonts) and minor CSS edge cases mean SSIM against Chrome sits between `0.59` and `0.93` even when text and page counts match 100%. Inspect the side-by-side PNG diffs on the [benchmarks page](https://luis-silva.me/lambda-pdf/benchmarks.html) before migrating visually strict print templates.
-3. **Cloudflare Workers Free Plan 10 ms CPU cap.** Both full (`2.788 MiB`) and `wasm-lite` (`2.442 MiB`) fit the 3 MiB Free upload cap, and Tier 1 shipping labels (`9 ms`) fit Free CPU — but full invoices (`17–21.5 ms`) and 52-page reports (`105 ms`) should run on **Workers Paid ($5/mo, up to 5 min CPU)** or **AWS Lambda** (which includes 1M free requests + 400,000 GB-s/mo).
+3. **Cloudflare Workers Free Plan 10 ms CPU cap.** Tier 1 shipping labels (`9 ms`) fit Free CPU — but full invoices (`17–21.5 ms`) and 52-page reports (`105 ms`) should run on **Workers Paid ($5/mo, up to 5 min CPU)** or **AWS Lambda** (which includes 1M free requests + 400,000 GB-s/mo).
 
 ---
 
@@ -601,7 +601,7 @@ Stop shipping 280 MB of headless Chromium just to generate a PDF invoice on serv
 We just released @pdfs/lambda-pdf v0.8.7 (MIT) — a drop-in Puppeteer HTML/CSS-to-PDF engine powered by Rust + Google Skia compiled to WebAssembly.
 
 Here is what changed when we replaced Chromium with Rust + Skia Wasm:
-• 75× smaller deploy: 3.72 MB inline ESM (or 2.44 MiB gzipped wasm-lite for Cloudflare Workers Free Plan — 571 KB headroom, zero nodejs_compat)
+• 75× smaller deploy: 3.72 MB inline ESM (or 2.44 MiB gzipped wasm-lite for Cloudflare Workers, zero nodejs_compat)
 • 4.7× faster warm renders: 20.4 ms vs 96.1 ms Puppeteer (46.1 vs 10.3 PDFs/sec)
 • Survives 128 MB AWS Lambda at 92.1 MB peak PSS (Chromium OOMs at 173.7 MB)
 • 91–94% lower AWS Lambda cost (incl. Aug 2025 INIT billing): $0.28 / 1M PDFs on 256 MB arm64 vs $3.10 Puppeteer / $4.49 @sparticuz/chromium
@@ -643,7 +643,7 @@ Stop shipping 280 MB of headless Chromium to AWS Lambda or Cloudflare Workers ju
 
 Meet @pdfs/lambda-pdf (v0.8.7, MIT): drop-in Puppeteer page.pdf() powered by Rust + Google Skia in WebAssembly.
 
-• 2.44 MiB gzipped (CF Workers Free upload cap, 0 nodejs_compat)
+• 2.44 MiB gzipped (CF Workers, 0 nodejs_compat)
 • 92.1 MB peak PSS (runs on 128 MB AWS Lambda!)
 • 4.7× faster warm renders (20.4 ms vs 96.1 ms)
 

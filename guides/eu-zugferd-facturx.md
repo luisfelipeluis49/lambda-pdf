@@ -23,7 +23,7 @@ All inside a **3.72 MB** ESM bundle (surviving **128 MB AWS Lambda** at `92.1 MB
 | Platform | Free Allowance | `@pdfs/lambda-pdf` Cost Behavior |
 |---|---|---|
 | **AWS Lambda (`arm64`, 256 MB)** | **1,000,000 requests/mo + 400,000 GB-s/mo** (always-free tier) | At ~21.5 ms warm (`0.25 GB × 0.022 s = 0.0055 GB-s`), you can generate **1,000,000 invoices/month for $0.00** inside the Always Free Tier — and only **~$0.28 / 1M** beyond it! |
-| **Cloudflare Workers** | **100,000 requests/day**, 3.000 MiB upload cap, **10 ms active CPU/request** on Free Plan | Both full (`2.788 MiB`) and `wasm-lite` (`2.442 MiB`) fit the **3 MiB Free upload cap**. Note: styled A4 invoices take **17–21.5 ms** CPU in `workerd`, which exceeds Free Plan's 10 ms CPU cap — so use **AWS Lambda Free Tier for $0/mo**, or **Workers Paid ($5/mo, up to 5 min CPU, ~$0.64/1M incremental)** for edge rendering. |
+| **Cloudflare Workers** | **100,000 requests/day**, **10 ms active CPU/request** on Free Plan | Styled A4 invoices take **17–21.5 ms** CPU in `workerd`, which exceeds Free Plan's 10 ms CPU cap — so use **AWS Lambda Free Tier for $0/mo**, or **Workers Paid ($5/mo, up to 5 min CPU, ~$0.64/1M incremental)** for edge rendering. |
 
 ---
 

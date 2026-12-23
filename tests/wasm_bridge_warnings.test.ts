@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
-import { pdf, type RenderWarning } from "../mod.ts";
+import { pdf, PDFMemoryLimitError, type RenderWarning } from "../mod.ts";
 import { registerWasmLoader } from "../src/wasm_bridge.ts";
 
 const PDF_BYTES = new TextEncoder().encode("%PDF-stub");
 const ENGINE_WARNING = { code: "missing_glyph", message: "U+2713" };
 
 /** Minimal engine: a fixed heap with the PDF at 8 and the warnings at 64. */
-function stubEngine(warningJson: string | null, status = 0) {
+function stubEngine(
+  warningJson: string | null,
+  status = 0,
+  onRender?: (engine: object) => void,
+) {
   const calls: string[] = [];
   const heap = new Uint8Array(1 << 20);
   const warning = new TextEncoder().encode(warningJson ?? "");
@@ -16,7 +20,10 @@ function stubEngine(warningJson: string | null, status = 0) {
     HEAPU8: heap,
     _lambda_pdf_alloc: () => 4096,
     _lambda_pdf_dealloc: () => {},
-    _lambda_pdf_render: () => status,
+    _lambda_pdf_render: () => {
+      onRender?.(engine);
+      return status;
+    },
     _lambda_pdf_result_ptr: () => 8,
     _lambda_pdf_result_len: () => PDF_BYTES.length,
     _lambda_pdf_error_ptr: () => 8,
@@ -65,4 +72,15 @@ Deno.test("bridge: a failed render reports no engine warnings", async () => {
   const calls = stubEngine(JSON.stringify([ENGINE_WARNING]), 1);
   await assert.rejects(render(calls), /%PDF-stub/);
   assert.deepEqual(calls, ["clear"]);
+});
+
+Deno.test("bridge: a render that was denied memory fails even when it reports success", async () => {
+  // Skia can carry on after a failed allocation and leave content out.
+  const calls = stubEngine(
+    null,
+    0,
+    (engine) => Object.assign(engine, { memoryDenied: true }),
+  );
+  await assert.rejects(render(calls), PDFMemoryLimitError);
+  assert.deepEqual(calls, [], "the broken instance is dropped, not cleaned");
 });

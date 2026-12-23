@@ -179,6 +179,15 @@ export declare const PAPER_FORMATS_PT: Readonly<
   Record<LowerCasePaperFormat, PaperDimensions>
 >;
 
+/**
+ * Thrown when a document needs more memory than \`PDFOptions.maxMemoryBytes\`
+ * allows, or than the platform gives the WebAssembly engine.
+ */
+export declare class PDFMemoryLimitError extends Error {
+  readonly maxMemoryBytes?: number;
+  constructor(maxMemoryBytes?: number);
+}
+
 /** Internal initialization options for {@link Page}. */
 export interface PageInitOptions {
   /** Initial viewport for the page, or \`null\` to use the default 800x600 viewport. */
@@ -361,7 +370,7 @@ async function main(): Promise<void> {
       name: denoConfig.name,
       version: denoConfig.version,
       description:
-        "Lightweight, Puppeteer-compatible HTML-to-PDF rendering engine powered by Skia & WebAssembly. Zero Chromium binary — runs in 128 MB AWS Lambda, GCP, Azure, Cloudflare Workers Free Plan, Node.js, Deno, and Bun.",
+        "Lightweight, Puppeteer-compatible HTML-to-PDF rendering engine powered by Skia & WebAssembly. Zero Chromium binary — runs in 128 MB AWS Lambda, GCP, Azure, Cloudflare Workers, Node.js, Deno, and Bun.",
       license: denoConfig.license ?? "MIT",
       author: {
         name: "Luís Silva",

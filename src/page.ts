@@ -956,6 +956,16 @@ export class Page {
       maxImageDpi = options.maxImageDpi;
     }
 
+    const maxMemoryBytes = options.maxMemoryBytes;
+    if (
+      maxMemoryBytes !== undefined &&
+      !(Number.isSafeInteger(maxMemoryBytes) && maxMemoryBytes > 0)
+    ) {
+      throw new RangeError(
+        `Invalid maxMemoryBytes "${maxMemoryBytes}": expected a positive integer.`,
+      );
+    }
+
     if (options.metadata?.pdfa && options.encryption) {
       throw new RangeError(
         "PDF/A conformance forbids PDF encryption (/Encrypt). Disable metadata.pdfa or omit encryption.",
@@ -1073,7 +1083,7 @@ export class Page {
           : {}),
       };
 
-      let bytes = await renderPdfWasm(request, onWarning);
+      let bytes = await renderPdfWasm(request, onWarning, maxMemoryBytes);
       throwIfAborted(controller.signal);
 
       if (hasSign && options.sign) {

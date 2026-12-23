@@ -133,9 +133,7 @@ async function main(): Promise<void> {
   );
   const cloudflareWorkers = await runCloudflareWorkersBench();
   console.log(
-    `  workerd upload: ${cloudflareWorkers.totalUploadGzipMiB} MiB gzip (Free 3 MiB cap: ${
-      cloudflareWorkers.fitsFreePlan ? "PASS" : "FAIL"
-    }) | cold=${cloudflareWorkers.coldFirstRenderMs}ms | warm p50=${cloudflareWorkers.warmP50Ms}ms`,
+    `  workerd upload: ${cloudflareWorkers.totalUploadGzipMiB} MiB gzip | cold=${cloudflareWorkers.coldFirstRenderMs}ms | warm p50=${cloudflareWorkers.warmP50Ms}ms`,
   );
 
   // 5. AWS Lambda Cost Model across all 6 complexity tiers + 7-way competitor summary
