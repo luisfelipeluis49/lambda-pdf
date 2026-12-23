@@ -35,4 +35,3 @@ All releases follow pre-1.0 SemVer (`0.x.x`, never `1.0.0`):
 - Document `maxMemoryBytes`, `PDFMemoryLimitError` and the document sizes that fit in 128 MB ([#22](https://github.com/luisfelipeluis49/lambda-pdf/issues/22)).
 - Document the `table_overflow` warning.
 - Playground engine, version numbers and benchmark figures are from 0.8.7.
-- `marketing/LAUNCH_KIT.md` and `marketing/OUTREACH.md` still claim the 3 MiB upload cap. Correct them before posting.

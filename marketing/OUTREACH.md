@@ -137,7 +137,7 @@ Always post in the designated `#showcase`, `#projects`, or `#built-with-*` chann
 
 | Community | Channel / Venue | Best Angle |
 |---|---|---|
-| **Cloudflare Developers Discord** | `#showcase` / `#workers` | `2.44 MiB` `wasm-lite` fits 3 MiB Free upload cap, zero `nodejs_compat`, `17 ms` warm in `workerd` |
+| **Cloudflare Developers Discord** | `#showcase` / `#workers` | `2.44 MiB` gzipped `wasm-lite`, zero `nodejs_compat`, `17 ms` warm in `workerd` |
 | **Deno Discord** | `#showcase` | First-class `jsr:@pdfs/lambda-pdf` with zero slow types + Deno-powered benchmark & build pipeline |
 | **Rust Programming Language Discord** | `#showcase` / `#wasm` | `skia-safe` + `taffy` + `rustybuzz` + `pdf_post.rs` on `wasm32-unknown-emscripten` (`emsdk 4.0.10` + `-fwasm-exceptions` fix) |
 | **Hono Discord** (`hono.dev`) | `#showcase` | 15-line Hono + Cloudflare Workers PDF endpoint (`guides/serverless-starters.md`) |
