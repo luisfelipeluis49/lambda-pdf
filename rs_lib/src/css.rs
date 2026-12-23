@@ -1542,7 +1542,8 @@ head, title, meta, link, style, script, noscript, template {
     display: none;
 }
 body {
-    margin: 8px;
+    /* Browsers use 8px. This engine has always placed content at the page margins. */
+    margin: 0;
 }
 h1, h2, h3, h4, h5, h6 { break-after: avoid; }
 h1 { font-size: 32px; font-weight: bold; margin: 21.44px 0; }

@@ -579,7 +579,7 @@ pub fn compute_layout_with_cache(
     let mut structure_children = Vec::new();
     let laid_out = layout_subtree(
         root,
-        None,
+        Some(Arc::new(root_box_style(&root.style, avail_w))),
         avail_w,
         0.0,
         0.0,
@@ -3034,15 +3034,80 @@ fn resolve_inner_width(s: &ComputedStyle, parent_w: f32) -> f32 {
     if parent_w.is_infinite() && !matches!(s.width, Length::Px(_)) {
         return parent_w;
     }
-    let outer = match s.width {
-        Length::Px(v) => v,
-        Length::Percent(p) => parent_w * (p / 100.0),
-        Length::Calc { px, pct } => (parent_w * (pct / 100.0) + px).max(0.0),
-        Length::Auto => parent_w,
-    };
     let pl = s.padding.left.resolve_px(parent_w).unwrap_or(0.0).max(0.0);
     let pr = s.padding.right.resolve_px(parent_w).unwrap_or(0.0).max(0.0);
-    (outer - pl - pr - s.border_left.width - s.border_right.width).max(1.0)
+    let frame = pl + pr + s.border_left.width + s.border_right.width;
+    // A specified width is the content width unless `box-sizing: border-box`.
+    let outer_of = |v: f32| match s.box_sizing {
+        crate::css::BoxSizing::ContentBox => v.max(0.0) + frame,
+        crate::css::BoxSizing::BorderBox => v.max(0.0),
+    };
+    let mut outer = match s.width {
+        // An auto width fills what the element's own margins leave of the parent.
+        Length::Auto => {
+            parent_w
+                - s.margin.left.resolve_px(parent_w).unwrap_or(0.0)
+                - s.margin.right.resolve_px(parent_w).unwrap_or(0.0)
+        }
+        w => outer_of(w.resolve_px(parent_w).unwrap_or(0.0)),
+    };
+    if let Some(max) = s.max_width.resolve_px(parent_w) {
+        outer = outer.min(outer_of(max));
+    }
+    if let Some(min) = s.min_width.resolve_px(parent_w) {
+        outer = outer.max(outer_of(min));
+    }
+    (outer - frame).max(1.0)
+}
+
+/// Style of the document root, laid out at the full `page_w`. Taffy places a root at its origin
+/// and gives an auto-width root the whole width, so its margins become padding here, and its
+/// width and `max-width` are resolved against the page. The bottom margin is left out, so that it
+/// cannot add a page of its own.
+fn root_box_style(s: &ComputedStyle, page_w: f32) -> ComputedStyle {
+    let px = |l: Length| l.resolve_px(page_w).unwrap_or(0.0);
+    let (pad_l, pad_r) = (px(s.padding.left).max(0.0), px(s.padding.right).max(0.0));
+    let frame = pad_l + pad_r + s.border_left.width + s.border_right.width;
+    let content_box = s.box_sizing == crate::css::BoxSizing::ContentBox;
+    let outer_of = |v: f32| if content_box { v.max(0.0) + frame } else { v.max(0.0) };
+    let (ml, mr) = (px(s.margin.left), px(s.margin.right));
+    let mut w = match s.width {
+        Length::Auto => page_w - ml - mr,
+        l => outer_of(px(l)),
+    };
+    if let Some(max) = s.max_width.resolve_px(page_w) {
+        w = w.min(outer_of(max));
+    }
+    if let Some(min) = s.min_width.resolve_px(page_w) {
+        w = w.max(outer_of(min));
+    }
+    let w = w.max(frame);
+    let spare = page_w - ml - mr - w;
+    let left = ml
+        + match (s.margin.left, s.margin.right) {
+            (Length::Auto, Length::Auto) => spare / 2.0,
+            (Length::Auto, _) => spare,
+            _ => 0.0,
+        }
+        .max(0.0);
+    let full_w = page_w.max(left + w);
+
+    let mut st = s.clone();
+    st.padding.left = Length::Px(left + pad_l);
+    st.padding.right = Length::Px(full_w - left - w + pad_r);
+    st.padding.top = Length::Px(px(s.margin.top) + px(s.padding.top).max(0.0));
+    st.padding.bottom = Length::Px(px(s.padding.bottom).max(0.0));
+    st.margin = crate::css::EdgeLengths {
+        top: Length::Px(0.0),
+        right: Length::Px(0.0),
+        bottom: Length::Px(0.0),
+        left: Length::Px(0.0),
+    };
+    let new_frame = full_w - w + frame;
+    st.width = Length::Px(if content_box { full_w - new_frame } else { full_w });
+    st.min_width = Length::Auto;
+    st.max_width = Length::Auto;
+    st
 }
 
 fn measure_taffy_payload(
@@ -6227,5 +6292,60 @@ mod tests {
             read(&out.structure_root, &text, &mut spoken);
             assert_eq!(spoken.replace(' ', ""), visual.replace(' ', ""), "{html}");
         }
+    }
+
+    // --- Width left for the children of a box, and the document root ---
+
+    fn layout_with_css(css: &str, html: &str) -> LayoutOutput {
+        let doc = parse_html(html);
+        let styled = compute_styles(&doc.body, &[css.to_string()], &test_ctx());
+        compute_layout(&styled.root, 800.0, &FontRegistry::new(), &HashMap::new(), "en")
+    }
+
+    fn assert_spans(b: &LaidOutBox, left: f32, right: f32, what: &str) {
+        assert!(
+            (b.x - left).abs() < 1.0 && (b.x + b.width - right).abs() < 1.0,
+            "{what}: {} to {}, expected {left} to {right}",
+            b.x,
+            b.x + b.width
+        );
+    }
+
+    #[test]
+    fn percent_tables_fit_the_content_box_of_their_parent() {
+        let table = r#"<table style="width:100%"><tr><td>a</td></tr></table>"#;
+        for (wrapper, left, right) in [
+            (r#"<div style="margin:0 100px">"#, 100.0, 700.0),
+            (r#"<div style="max-width:500px;padding:20px">"#, 20.0, 520.0),
+            (r#"<div style="width:600px;padding:50px">"#, 50.0, 650.0),
+            (r#"<div style="width:600px;padding:50px;box-sizing:border-box">"#, 50.0, 550.0),
+        ] {
+            let out = layout_with_css("body { margin: 0 }", &format!("{wrapper}{table}</div>"));
+            assert_spans(find(&out, &["table"])[0], left, right, wrapper);
+        }
+    }
+
+    #[test]
+    fn body_margins_and_padding_place_the_content() {
+        let html = r#"<table style="width:100%"><tr><td>a</td></tr></table><p>b</p>
+            <div style="position:absolute;top:0;left:0">c</div>"#;
+        for (css, left, right, top) in [
+            ("body { margin: 30px }", 30.0, 770.0, 30.0),
+            ("body { margin: 0; padding: 40px }", 40.0, 760.0, 40.0),
+            ("body { margin: 0 auto; max-width: 600px }", 100.0, 700.0, 0.0),
+            ("body { margin: 10px; padding: 10px; width: 500px }", 20.0, 520.0, 20.0),
+        ] {
+            let out = layout_with_css(css, html);
+            let table = find(&out, &["table"])[0];
+            assert_spans(table, left, right, css);
+            assert!((table.y - top).abs() < 1.0, "{css}: top {}", table.y);
+            assert_spans(find(&out, &["p"])[0], left, right, css);
+            // The page, not the body, contains absolutely positioned boxes.
+            let abs = find(&out, &["div"])[0];
+            assert!(abs.x.abs() < 1.0 && abs.y.abs() < 1.0, "{css}: {} {}", abs.x, abs.y);
+        }
+        // A bottom margin does not make the document longer.
+        let out = layout_with_css("body { margin: 0 0 2000px }", "<p style='margin:0'>a</p>");
+        assert!(out.total_height < 100.0, "{}", out.total_height);
     }
 }
