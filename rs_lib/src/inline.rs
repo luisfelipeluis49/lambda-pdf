@@ -2555,6 +2555,7 @@ mod tests {
             ("mixed", vec![("one ", &normal, 0., 0.), ("\u{5D0}\u{5D1} ab \u{5D2}", &normal, 9., 5.), (" three", &normal, 0., 0.)]),
             ("pre-wrap", vec![("one  two ", &pre_wrap, 0., 0.), ("three four", &pre_wrap, 9., 5.), (" five six ", &pre_wrap, 0., 0.)]),
             ("rtl pre-wrap", vec![("\u{5D0}\u{5D1} \u{5D0} ", &rtl_pre, 0., 0.), ("two \u{5D2}\u{5D3} three", &rtl_pre, 9., 5.), (" \u{5D4}\u{5D5} \u{5D0}", &rtl_pre, 0., 0.)]),
+            ("rtl mixed spaces", vec![("\u{5D0}\u{5D1} \u{5D0} \u{5D2} ", &rtl, 0., 0.), ("two \u{5D2} three", &rtl_pre, 9., 5.), (" \u{5D4}\u{5D5} \u{5D0} four \u{5D1}", &rtl, 0., 0.)]),
             ("rtl", vec![("\u{5D0}\u{5D1} ", &rtl, 0., 0.), ("two \u{5D2}\u{5D3} three", &rtl, 9., 5.), (" \u{5D4}\u{5D5}", &rtl, 0., 0.)]),
         ];
         let aligns = [TextAlign::Left, TextAlign::Right, TextAlign::Center, TextAlign::Justify];
