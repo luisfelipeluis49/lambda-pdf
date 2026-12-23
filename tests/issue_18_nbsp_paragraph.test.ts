@@ -96,7 +96,7 @@ Deno.test("issue #18: <td>&nbsp;</td> keeps its row open", async () => {
 Deno.test("issue #18: nbsp padding counts towards the cell width", async () => {
   const row = (cell: string) =>
     words(
-      `<table style="border-collapse:collapse"><tr><td style="padding:0">${cell}</td><td style="padding:0">Next</td></tr></table>`,
+      `<table style="border-collapse:collapse"><tr><td style="padding:0">${cell}</td><td style="padding:0 0 0 20px">Next</td></tr></table>`,
     );
   const plain = await row("Pad");
   const padded = await row("&nbsp;".repeat(10) + "Pad");

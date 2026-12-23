@@ -273,6 +273,9 @@ struct LayoutEngine<'a, 'c> {
     span_text: (Option<i32>, bool),
     /// Set inside an `aria-hidden` element, whose untagged content stays an artifact.
     in_hidden: bool,
+    /// Set for the next box built when its container stretches it (a grid or a flex column), so
+    /// that a table without a width fills that container.
+    stretch_next: bool,
     /// Inline contexts tokenized while measuring table cells, by node address, until the real
     /// layout takes them, so that no text is tokenized twice.
     prepared_cache: NodeMap<Box<PreparedInline>>,
@@ -307,6 +310,7 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
             in_tagged: false,
             in_hidden: false,
             span_text: (None, false),
+            stretch_next: false,
             prepared_cache: NodeMap::default(),
             cell_widths_cache: NodeMap::default(),
             styles: StyleCache::default(),
@@ -2015,6 +2019,7 @@ fn build_taffy_tree_inner<'a>(
         Some(st) => st.as_ref(),
         None => sn.style.as_ref(),
     };
+    let stretched = std::mem::take(&mut engine.stretch_next);
 
     if eff_style.display == Display::None {
         return None;
@@ -2108,6 +2113,7 @@ fn build_taffy_tree_inner<'a>(
         let table_box = layout_table(
             sn,
             eff_avail_w,
+            stretched,
             engine,
             &mut my_struct_children,
             my_struct_id,
@@ -2895,6 +2901,12 @@ fn build_taffy_tree_inner<'a>(
         } else {
             None
         };
+        engine.stretch_next = eff_style.display == Display::Grid
+            || (matches!(eff_style.display, Display::Flex | Display::InlineFlex)
+                && matches!(
+                    eff_style.flex_direction,
+                    FlexDirection::Column | FlexDirection::ColumnReverse
+                ));
 
         if let Some(nid) = build_taffy_tree(
             ch,
@@ -4268,11 +4280,12 @@ struct ColumnWidths {
     has_width: bool,
 }
 
-/// Minimum width needed by the cells that span `colspan` columns from `col_idx`.
+/// Minimum and maximum width of the cells that span `colspan` columns from `col_idx`.
 struct SpanMin {
     colspan: usize,
     col_idx: usize,
     min: f32,
+    max: f32,
 }
 
 #[inline]
@@ -4491,6 +4504,7 @@ fn measure_table_columns(
                     colspan,
                     col_idx: pc.col_idx,
                     min,
+                    max,
                 });
             }
         }
@@ -4501,7 +4515,13 @@ fn measure_table_columns(
             .cmp(&(b.colspan, b.col_idx))
             .then(b.min.total_cmp(&a.min))
     });
-    spans.dedup_by_key(|s| (s.colspan, s.col_idx));
+    spans.dedup_by(|s, kept| {
+        let same = (s.colspan, s.col_idx) == (kept.colspan, kept.col_idx);
+        if same {
+            kept.max = kept.max.max(s.max);
+        }
+        same
+    });
     spans
 }
 
@@ -4572,8 +4592,10 @@ fn share_table_width(columns: &[ColumnWidths], available: f32) -> Vec<f32> {
 }
 
 /// Applies the column minimums and maximums of automatic table layout to `col_widths`, which holds
-/// the plain proportional shares. Shares that already suit every cell are left as they are.
-/// Returns by how much the minimums exceed `available`.
+/// the plain proportional shares. Shares that already suit every cell are left as they are, unless
+/// `shrink_to` lets the table take only the width its content asks for, but no less than the
+/// width it holds.
+/// Returns by how much the table grows past `available`, or a negative amount when it shrinks.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn fit_columns_to_content(
@@ -4584,6 +4606,7 @@ fn fit_columns_to_content(
     collapsed_borders: Option<&[Vec<[BorderSide; 4]>]>,
     available: f32,
     spacing: f32,
+    shrink_to: Option<f32>,
     engine: &mut LayoutEngine<'_, '_>,
 ) -> f32 {
     const EPS: f32 = 0.01;
@@ -4600,6 +4623,35 @@ fn fit_columns_to_content(
     for (c, explicit) in columns.iter_mut().zip(explicit_px) {
         // One long paragraph asks for no more than the whole table.
         c.max = explicit.unwrap_or(c.max.min(available)).max(c.min);
+    }
+
+    if let Some(floor) = shrink_to {
+        // Spanning cells ask for room across their columns, in proportion to what they ask.
+        for span in &spans {
+            let cols = &mut columns[span.col_idx..span.col_idx + span.colspan];
+            let spanned: f32 = cols.iter().map(|c| c.max).sum();
+            let missing = span.max - spacing * (span.colspan - 1) as f32 - spanned;
+            if missing > 0.0 {
+                let n = cols.len() as f32;
+                for c in cols {
+                    c.max += if spanned > 0.0 { missing * c.max / spanned } else { missing / n };
+                }
+            }
+        }
+        distribute_span_minimums(&mut columns, &spans, spacing);
+        for c in &mut columns {
+            c.max = c.max.max(c.min);
+        }
+        let wanted: f32 = columns.iter().map(|c| c.max).sum();
+        let target = wanted.max(floor);
+        if target < available {
+            *col_widths = if target > wanted {
+                share_table_width(&columns, target)
+            } else {
+                columns.iter().map(|c| c.max).collect()
+            };
+            return target - available;
+        }
     }
 
     let columns_fit = columns
@@ -4694,6 +4746,7 @@ fn measure_nested_table(table_node: &StyledNode, engine: &mut LayoutEngine<'_, '
 fn layout_table(
     table_node: &StyledNode,
     available_width: f32,
+    stretched: bool,
     engine: &mut LayoutEngine<'_, '_>,
     struct_children: &mut Vec<StructureEntry>,
     table_struct_id: Option<i32>,
@@ -4701,11 +4754,15 @@ fn layout_table(
     let tid = engine.next_table_id;
     engine.next_table_id += 1;
 
-    let mut table_w = match table_node.style.width {
+    let ts = &table_node.style;
+    let mut table_w = match ts.width {
         Length::Px(v) => v.min(available_width).max(1.0),
         Length::Percent(p) => (available_width * p / 100.0).max(1.0),
         Length::Calc { px, pct } => (available_width * (pct / 100.0) + px).max(1.0),
-        Length::Auto => available_width,
+        Length::Auto => (available_width
+            - ts.margin.left.resolve_px(available_width).unwrap_or(0.0)
+            - ts.margin.right.resolve_px(available_width).unwrap_or(0.0))
+        .max(1.0),
     };
 
     let is_collapse = table_node.style.border_collapse == BorderCollapse::Collapse;
@@ -4853,6 +4910,17 @@ fn layout_table(
     };
 
     if !fixed_layout {
+        // A table without a width is as wide as its content asks, up to its container. Columns
+        // with percentage widths need a table width to resolve against, so they keep it.
+        let has_pct = |w: Length| matches!(w, Length::Percent(_) | Length::Calc { .. });
+        let shrink_to = (ts.width == Length::Auto
+            && !stretched
+            && !col_specs.iter().any(|c| has_pct(c.width))
+            && !placed_rows.iter().flatten().any(|pc| has_pct(pc.cell.style.width)))
+        .then(|| {
+            let min_w = ts.min_width.resolve_px(available_width).unwrap_or(0.0);
+            min_w - (table_w - inner_table_w)
+        });
         // No column may be narrower than what its cells cannot wrap. When even that does not fit,
         // the table grows past its container, as in browsers.
         let overflow = fit_columns_to_content(
@@ -4863,6 +4931,7 @@ fn layout_table(
             collapsed_borders.as_deref(),
             inner_table_w,
             spacing,
+            shrink_to,
             engine,
         );
         table_w += overflow;
@@ -6219,7 +6288,7 @@ mod tests {
             assert!(lines[0].1 >= 200.0, "{html}: {lines:?}");
         }
         // Inline-only cell whose column is wide only because of the indent.
-        let html = r#"<table><tr><td style="text-indent:200px">ab</td><td>ab</td></tr></table>"#;
+        let html = r#"<table style="width:100%"><tr><td style="text-indent:200px">ab</td><td>ab</td></tr></table>"#;
         let mut lines = Vec::new();
         collect_text_lines(&lay_out_html(html), &mut lines);
         assert!(lines[1].1 > 400.0, "{lines:?}");
@@ -6396,5 +6465,50 @@ mod tests {
         let ol = find(&out, &["ol"])[0];
         assert!(ol.y < li[0].y + 15.0, "{} {}", ol.y, li[0].y);
         assert!((li[0].y + li[0].height - (ol.y + ol.height)).abs() < 0.5);
+    }
+
+    #[test]
+    fn tables_without_a_width_shrink_to_their_content() {
+        let width = |html: &str| -> (f32, f32) {
+            let out = layout_with_css("body { margin: 0 } td { padding: 0 }", html);
+            let t = find(&out, &["table"])[0];
+            (t.x, t.width)
+        };
+        let (_, w) = width("<table><tr><td>a</td><td>b</td></tr></table>");
+        assert!(w < 100.0, "{w}");
+        // A cell spanning the columns asks for the width of its text.
+        let long = "a long title that spans both of the columns";
+        let html = format!("<table><tr><td colspan=2>{long}</td></tr><tr><td>a</td><td>b</td></tr></table>");
+        let out = layout_with_css("body { margin: 0 } td { padding: 0 }", &html);
+        let mut lines = Vec::new();
+        collect_text_lines(&out.root, &mut lines);
+        assert_eq!(lines.iter().filter(|l| l.0.contains("title")).count(), 1, "{lines:?}");
+        assert!(find(&out, &["table"])[0].width < 700.0);
+        // Auto margins place the narrow table.
+        let (x, w) = width(r#"<table style="margin-left:auto"><tr><td>a</td></tr></table>"#);
+        assert!((x + w - 800.0).abs() < 1.0, "{x} {w}");
+        let (x, w) = width(r#"<table style="margin:0 auto"><tr><td>a</td></tr></table>"#);
+        assert!((x - (800.0 - w) / 2.0).abs() < 1.0, "{x} {w}");
+        // Long content, a percentage column and fixed margins keep the table within its container.
+        let text = "word ".repeat(400);
+        let (x, w) = width(&format!(r#"<table style="margin:0 50px"><tr><td>{text}</td></tr></table>"#));
+        assert!((x - 50.0).abs() < 1.0 && (w - 700.0).abs() < 1.0, "{x} {w}");
+        let (_, w) = width(r#"<table><tr><td style="width:50%">a</td><td>b</td></tr></table>"#);
+        assert!((w - 800.0).abs() < 1.0, "{w}");
+        // `min-width` holds, and a grid or a flex column stretches the table as in browsers.
+        let (_, w) = width(r#"<table style="min-width:100%"><tr><td>a</td></tr></table>"#);
+        assert!((w - 800.0).abs() < 1.0, "{w}");
+        let html = r#"<table style="min-width:300px"><tr><td>a</td><td>b</td></tr></table>"#;
+        let out = layout_with_css("body { margin: 0 } td { padding: 0 }", html);
+        let cells = find(&out, &["td"]);
+        let t = find(&out, &["table"])[0];
+        assert!((t.width - 300.0).abs() < 1.0 && cells[1].x > 100.0, "{} {}", t.width, cells[1].x);
+        for parent in ["display:grid", "display:flex;flex-direction:column"] {
+            let html = format!(r#"<div style="{parent}"><table><tr><td>a</td></tr></table></div>"#);
+            let out = layout_with_css("body { margin: 0 }", &html);
+            assert!((find(&out, &["table"])[0].width - 800.0).abs() < 1.0, "{parent}");
+        }
+        let html = r#"<div style="display:flex"><table><tr><td>a</td></tr></table></div>"#;
+        assert!(find(&layout_with_css("body { margin: 0 }", html), &["table"])[0].width < 100.0);
     }
 }
