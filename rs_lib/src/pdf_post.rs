@@ -18,6 +18,7 @@ use aes::{Aes128, Aes256};
 use base64::Engine;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
+use crate::layout::HeaderScope;
 use crate::request::{PdfALevel, PdfAttachmentInput, PdfEncryptionInput};
 
 /// Placement of a shared `/Subtype /Form` XObject on a specific emitted page.
@@ -53,6 +54,7 @@ pub struct StructAttrPatch {
     pub col_span: Option<i32>,
     pub row_span: Option<i32>,
     pub bbox: Option<[f32; 4]>,
+    pub scope: Option<HeaderScope>,
 }
 
 /// Configuration for `post_process_pdf`.
@@ -119,7 +121,7 @@ pub fn post_process_pdf(pdf_bytes: Vec<u8>, opts: &PostProcessOptions<'_>) -> Re
 
     let mut doc = parse_pdf(&pdf_bytes)?;
 
-    // 0. Rewrite tagged `/StructElem` attribute markers (`/ColSpan`, `/RowSpan`, `/BBox`).
+    // 0. Rewrite tagged `/StructElem` attribute markers (`/ColSpan`, `/RowSpan`, `/Scope`, `/BBox`).
     if !opts.struct_attr_patches.is_empty() {
         apply_struct_attr_patches(&mut doc, &opts.struct_attr_patches);
     }
@@ -150,7 +152,7 @@ pub fn post_process_pdf(pdf_bytes: Vec<u8>, opts: &PostProcessOptions<'_>) -> Re
     if opts.pdfa.is_3b() || opts.pdfua {
         apply_pdfa3_and_pdfua(
             &mut doc,
-            opts.pdfa.is_3b(),
+            opts.pdfa,
             opts.pdfua,
             opts.title,
             opts.creator,
@@ -837,7 +839,7 @@ fn remap_indirect_refs(slice: &[u8], remap: &HashMap<u32, u32>) -> Vec<u8> {
 }
 
 // ---------------------------------------------------------------------------
-// 0. Tagged `/StructElem` Attribute Patching (`/ColSpan`, `/RowSpan`, `/BBox`)
+// 0. Tagged `/StructElem` Attribute Patching (`/ColSpan`, `/RowSpan`, `/Scope`, `/BBox`)
 // ---------------------------------------------------------------------------
 
 fn apply_struct_attr_patches(doc: &mut ParsedPdf, patches: &[StructAttrPatch]) {
@@ -865,13 +867,18 @@ fn apply_struct_attr_patches(doc: &mut ParsedPdf, patches: &[StructAttrPatch]) {
             format!("/{}", patch.real_type).as_bytes(),
         );
         let mut attrs: Vec<String> = Vec::new();
-        if patch.col_span.is_some() || patch.row_span.is_some() {
+        if patch.col_span.is_some() || patch.row_span.is_some() || patch.scope.is_some() {
             let mut tbl = String::from("<</O /Table");
             if let Some(cs) = patch.col_span {
                 tbl.push_str(&format!(" /ColSpan {cs}"));
             }
             if let Some(rs) = patch.row_span {
                 tbl.push_str(&format!(" /RowSpan {rs}"));
+            }
+            match patch.scope {
+                Some(HeaderScope::Column) => tbl.push_str(" /Scope /Column"),
+                Some(HeaderScope::Row) => tbl.push_str(" /Scope /Row"),
+                None => {}
             }
             tbl.push_str(">>");
             attrs.push(tbl);
@@ -1362,13 +1369,14 @@ fn xml_escape(input: &str) -> String {
 #[inline(never)]
 fn apply_pdfa3_and_pdfua(
     doc: &mut ParsedPdf,
-    is_pdfa3b: bool,
+    pdfa: PdfALevel,
     is_pdfua: bool,
     title: &str,
     creator: &str,
     has_xml_attachment: bool,
     xml_filename: Option<&str>,
 ) -> Result<(), String> {
+    let is_pdfa3b = pdfa.is_3b();
     let safe_title = if title.trim().is_empty() {
         "Untitled Document"
     } else {
@@ -1418,6 +1426,10 @@ fn apply_pdfa3_and_pdfua(
         );
     }
 
+    // PDF/A allows properties outside its predefined XMP schemas only when the packet describes
+    // them. All descriptions belong in one `pdfaExtension:schemas` bag.
+    let mut extension_schemas = String::new();
+
     if is_pdfa3b {
         if xmp.contains("<pdfaid:part>2</pdfaid:part>") {
             xmp = xmp.replace("<pdfaid:part>2</pdfaid:part>", "<pdfaid:part>3</pdfaid:part>");
@@ -1438,12 +1450,11 @@ fn apply_pdfa3_and_pdfua(
 <fx:DocumentFileName>{fname}</fx:DocumentFileName>\n\
 <fx:Version>1.0</fx:Version>\n\
 <fx:ConformanceLevel>EN 16931</fx:ConformanceLevel>\n\
-</rdf:Description>\n\
-<rdf:Description rdf:about=\"\"\n\
- xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\"\n\
- xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\"\n\
- xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\">\n\
-<pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType=\"Resource\">\n\
+</rdf:Description>\n"
+            );
+            xmp = insert_before_rdf_close(xmp, &fx_ext);
+            extension_schemas.push_str(
+                "<rdf:li rdf:parseType=\"Resource\">\n\
 <pdfaSchema:schema>Factur-X PDFA Extension Schema</pdfaSchema:schema>\n\
 <pdfaSchema:namespaceURI>urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#</pdfaSchema:namespaceURI>\n\
 <pdfaSchema:prefix>fx</pdfaSchema:prefix>\n\
@@ -1453,10 +1464,8 @@ fn apply_pdfa3_and_pdfua(
 <rdf:li rdf:parseType=\"Resource\"><pdfaProperty:name>Version</pdfaProperty:name><pdfaProperty:valueType>Text</pdfaProperty:valueType><pdfaProperty:category>external</pdfaProperty:category><pdfaProperty:description>The actual version of the standard</pdfaProperty:description></rdf:li>\n\
 <rdf:li rdf:parseType=\"Resource\"><pdfaProperty:name>ConformanceLevel</pdfaProperty:name><pdfaProperty:valueType>Text</pdfaProperty:valueType><pdfaProperty:category>external</pdfaProperty:category><pdfaProperty:description>The conformance level of the embedded XML document</pdfaProperty:description></rdf:li>\n\
 </rdf:Seq></pdfaSchema:property>\n\
-</rdf:li></rdf:Bag></pdfaExtension:schemas>\n\
-</rdf:Description>\n"
+</rdf:li>\n",
             );
-            xmp = insert_before_rdf_close(xmp, &fx_ext);
         }
     }
 
@@ -1467,6 +1476,18 @@ fn apply_pdfa3_and_pdfua(
 </rdf:Description>\n";
             xmp = insert_before_rdf_close(xmp, ua_block);
         }
+        if pdfa.is_enabled() {
+            extension_schemas.push_str(
+                "<rdf:li rdf:parseType=\"Resource\">\n\
+<pdfaSchema:schema>PDF/UA identification schema</pdfaSchema:schema>\n\
+<pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI>\n\
+<pdfaSchema:prefix>pdfuaid</pdfaSchema:prefix>\n\
+<pdfaSchema:property><rdf:Seq>\n\
+<rdf:li rdf:parseType=\"Resource\"><pdfaProperty:name>part</pdfaProperty:name><pdfaProperty:valueType>Integer</pdfaProperty:valueType><pdfaProperty:category>internal</pdfaProperty:category><pdfaProperty:description>The PDF/UA part this document conforms to</pdfaProperty:description></rdf:li>\n\
+</rdf:Seq></pdfaSchema:property>\n\
+</rdf:li>\n",
+            );
+        }
         if !xmp.contains("dc:title") {
             let title_xml = xml_escape(safe_title);
             let title_block = format!(
@@ -1476,6 +1497,18 @@ fn apply_pdfa3_and_pdfua(
             );
             xmp = insert_before_rdf_close(xmp, &title_block);
         }
+    }
+
+    if !extension_schemas.is_empty() {
+        let block = format!(
+            "\n<rdf:Description rdf:about=\"\"\n\
+ xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\"\n\
+ xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\"\n\
+ xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\">\n\
+<pdfaExtension:schemas><rdf:Bag>\n{extension_schemas}</rdf:Bag></pdfaExtension:schemas>\n\
+</rdf:Description>\n"
+        );
+        xmp = insert_before_rdf_close(xmp, &block);
     }
 
     let xmp_bytes = xmp.into_bytes();
@@ -2281,6 +2314,73 @@ mod tests {
         let h3 = compute_hash_r6(b"other", &salt, &[]);
         assert_eq!(h1, h2);
         assert_ne!(h1, h3);
+    }
+
+    #[test]
+    fn pdfa_with_pdfua_describes_every_extension_schema_once() {
+        for (level, facturx) in
+            [(PdfALevel::PdfA2b, false), (PdfALevel::PdfA3b, false), (PdfALevel::PdfA3b, true)]
+        {
+            let attachment = PdfAttachmentInput {
+                name: "factur-x.xml".to_string(),
+                base64: base64::engine::general_purpose::STANDARD.encode(b"<x/>"),
+                mime_type: "text/xml".to_string(),
+                description: None,
+                relationship: "Alternative".to_string(),
+            };
+            let req = RenderRequest {
+                html: "<html lang=\"en\"><body><p>x</p></body></html>".to_string(),
+                metadata: Some(PdfMetadataInput {
+                    title: Some("t".to_string()),
+                    pdfa: Some(level),
+                    pdfua: Some(true),
+                    ..Default::default()
+                }),
+                attachments: if facturx { vec![attachment] } else { vec![] },
+                ..Default::default()
+            };
+            let raw = String::from_utf8_lossy(&render_document(&req).unwrap()).into_owned();
+            assert_eq!(raw.matches("<pdfaExtension:schemas>").count(), 1);
+            assert_eq!(raw.matches("<pdfaSchema:prefix>pdfuaid<").count(), 1);
+            assert_eq!(raw.matches("<pdfaSchema:prefix>fx<").count(), facturx as usize);
+        }
+    }
+
+    #[test]
+    fn pdfua_table_headers_have_a_scope() {
+        let render = |table: &str, pdfua: bool| {
+            let req = RenderRequest {
+                html: format!("<html lang=\"en\"><body><table>{table}</table></body></html>"),
+                tagged: true,
+                metadata: Some(PdfMetadataInput {
+                    title: Some("t".to_string()),
+                    pdfua: Some(pdfua),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            String::from_utf8_lossy(&render_document(&req).unwrap()).into_owned()
+        };
+        // `(table, column headers, row headers)`
+        let cases = [
+            ("<thead><tr><th>A<th>B</thead><tr><td>1<td>2", 2, 0),
+            ("<tr><th>A<th>B<tr><td>1<td>2", 2, 0),
+            ("<tr><th>A<td>1<tr><th>B<td>2", 0, 2),
+            // The empty corner cell does not turn the first row into row headers.
+            ("<tr><td><th>A<th>B<tr><th>r<td>1<td>2", 2, 1),
+            ("<thead><tr><th>A<th>B</thead><tr><th>r<td>2", 2, 1),
+            ("<tr><th colspan=2>A<tr><td>1<td>2", 1, 0),
+            ("<tr><th scope=row>A<td>1<tr><td>x<th scope=COL>B", 1, 1),
+            ("<tr><td>1<td>2", 0, 0),
+        ];
+        for (table, columns, rows) in cases {
+            let raw = render(table, true);
+            assert_eq!(raw.matches("/Scope /Column").count(), columns, "{table}");
+            assert_eq!(raw.matches("/Scope /Row").count(), rows, "{table}");
+            assert!(!raw.contains("TH__"), "{table}");
+            // Other documents are spared the extra pass over the finished PDF.
+            assert!(!render(table, false).contains("/Scope"), "{table}");
+        }
     }
 
     #[test]

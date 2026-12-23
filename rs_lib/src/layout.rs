@@ -75,6 +75,13 @@ pub enum BoxContent {
     FormControl(FormControl),
 }
 
+/// PDF `/Scope` of a table header cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderScope {
+    Column,
+    Row,
+}
+
 #[derive(Debug, Clone)]
 pub struct StructureEntry {
     pub node_id: i32,
@@ -84,6 +91,8 @@ pub struct StructureEntry {
     pub col_span: Option<i32>,
     pub row_span: Option<i32>,
     pub bbox: Option<[f32; 4]>,
+    /// Cells a `TH` applies to.
+    pub scope: Option<HeaderScope>,
     pub children: Vec<StructureEntry>,
 }
 
@@ -578,6 +587,7 @@ pub fn compute_layout_with_cache(
         col_span: None,
         row_span: None,
         bbox: None,
+        scope: None,
         children: structure_children,
     };
     if want_structure && structure_root.node_id == 0 {
@@ -1107,6 +1117,7 @@ fn collect_inline_fragment(
                     col_span: None,
                     row_span: None,
                     bbox: None,
+                    scope: None,
                     children: Vec::new(),
                 });
                 my_struct_id = Some(id);
@@ -1145,23 +1156,32 @@ fn collect_inline_fragment(
                 engine,
                 struct_children,
             );
-            // Attach inline background/padding and BiDi isolate group to collected leaf fragments.
-            if inline_bg.is_some()
-                || inline_pad.left > 0.0
-                || inline_pad.right > 0.0
-                || bidi_group != 0
-            {
-                for frag in &mut out[start_idx..] {
-                    if frag.inline_bg.is_none()
-                        && (inline_bg.is_some() || inline_pad.left > 0.0 || inline_pad.right > 0.0)
-                    {
+            let frags = &mut out[start_idx..];
+            if inline_bg.is_some() || bidi_group != 0 {
+                for frag in frags.iter_mut() {
+                    if inline_bg.is_some() && frag.inline_bg.is_none() {
                         frag.inline_bg = inline_bg;
-                        frag.inline_pad = inline_pad;
+                        frag.inline_pad.top = inline_pad.top;
+                        frag.inline_pad.bottom = inline_pad.bottom;
                         frag.inline_radius = inline_radius;
                     }
                     if bidi_group != 0 && frag.bidi_group == 0 {
                         frag.bidi_group = bidi_group;
                     }
+                }
+            }
+            // The padding goes before the first and after the last text of the element.
+            if inline_pad.left > 0.0 || inline_pad.right > 0.0 {
+                let first = frags.iter().position(InlineFragment::has_words);
+                let last = frags.iter().rposition(InlineFragment::has_words);
+                if let (Some(first), Some(last)) = (first, last) {
+                    let (left, right) = if sn.style.direction == crate::css::Direction::Rtl {
+                        (last, first)
+                    } else {
+                        (first, last)
+                    };
+                    frags[left].inline_pad.left += inline_pad.left;
+                    frags[right].inline_pad.right += inline_pad.right;
                 }
             }
         }
@@ -1942,6 +1962,7 @@ fn build_taffy_tree<'a>(
                 col_span: None,
                 row_span: None,
                 bbox: None,
+                scope: None,
                 children: my_struct_children,
             });
         }
@@ -2014,6 +2035,7 @@ fn build_taffy_tree<'a>(
                     col_span: None,
                     row_span: None,
                     bbox: None,
+                    scope: None,
                     children: Vec::new(),
                 });
                 Some(sid)
@@ -2111,6 +2133,7 @@ fn build_taffy_tree<'a>(
                 col_span: None,
                 row_span: None,
                 bbox: None,
+                scope: None,
                 children: Vec::new(),
             });
         }
@@ -2158,6 +2181,7 @@ fn build_taffy_tree<'a>(
                 col_span: None,
                 row_span: None,
                 bbox: None,
+                scope: None,
                 children: Vec::new(),
             });
         }
@@ -2285,6 +2309,7 @@ fn build_taffy_tree<'a>(
                             col_span: None,
                             row_span: None,
                             bbox: None,
+                            scope: None,
                             children: Vec::new(),
                         });
                     }
@@ -2296,6 +2321,7 @@ fn build_taffy_tree<'a>(
                         col_span: None,
                         row_span: None,
                         bbox: None,
+                        scope: None,
                         children: my_struct_children,
                     });
                     struct_out.push(StructureEntry {
@@ -2306,6 +2332,7 @@ fn build_taffy_tree<'a>(
                         col_span: None,
                         row_span: None,
                         bbox: None,
+                        scope: None,
                         children: li_children,
                     });
                 } else {
@@ -2317,6 +2344,7 @@ fn build_taffy_tree<'a>(
                         col_span: None,
                         row_span: None,
                         bbox: None,
+                        scope: None,
                         children: my_struct_children,
                     });
                 }
@@ -2713,6 +2741,7 @@ fn build_taffy_tree<'a>(
                         col_span: None,
                         row_span: None,
                         bbox: None,
+                        scope: None,
                         children: Vec::new(),
                     });
                 }
@@ -2724,6 +2753,7 @@ fn build_taffy_tree<'a>(
                     col_span: None,
                     row_span: None,
                     bbox: None,
+                    scope: None,
                     children: my_struct_children,
                 });
                 struct_out.push(StructureEntry {
@@ -2734,6 +2764,7 @@ fn build_taffy_tree<'a>(
                     col_span: None,
                     row_span: None,
                     bbox: None,
+                    scope: None,
                     children: li_children,
                 });
             } else {
@@ -2745,6 +2776,7 @@ fn build_taffy_tree<'a>(
                     col_span: None,
                     row_span: None,
                     bbox: None,
+                    scope: None,
                     children: my_struct_children,
                 });
             }
@@ -3555,6 +3587,35 @@ struct PlacedCell<'a> {
     col_idx: usize,
     colspan: usize,
     rowspan: usize,
+}
+
+fn is_header_cell(pc: &PlacedCell<'_>) -> bool {
+    matches!(&pc.cell.node.kind, DomNodeKind::Element(e) if e.tag == "th")
+}
+
+/// The cells a `<th>` applies to: its `scope` attribute, or else what its position suggests.
+/// `None` for a `<td>`. `heads_columns` tells that its whole row is made of column headers, and
+/// `after_corner` that it follows a `<td>` in the first row, as in a table with an empty corner.
+fn header_scope(
+    pc: &PlacedCell<'_>,
+    heads_columns: bool,
+    after_corner: bool,
+) -> Option<HeaderScope> {
+    let DomNodeKind::Element(e) = &pc.cell.node.kind else {
+        return None;
+    };
+    if e.tag != "th" {
+        return None;
+    }
+    let declared = e.attr("scope").map_or("", str::trim);
+    let is = |names: [&str; 2]| names.iter().any(|n| declared.eq_ignore_ascii_case(n));
+    if is(["col", "colgroup"]) {
+        Some(HeaderScope::Column)
+    } else if is(["row", "rowgroup"]) || !(heads_columns || after_corner) {
+        Some(HeaderScope::Row)
+    } else {
+        Some(HeaderScope::Column)
+    }
 }
 
 struct LaidCell {
@@ -4568,7 +4629,11 @@ fn layout_table(
             .background_color
             .or_else(|| rm.section_node.and_then(|s| s.style.background_color));
 
+        let heads_columns = all_rows[r].section_kind == TableSectionKind::Thead
+            || placed_rows[r].iter().all(is_header_cell);
+        let mut after_corner = false;
         for (ci, pc) in placed_rows[r].iter().enumerate() {
+            after_corner |= r == 0 && !is_header_cell(pc);
             let cell = pc.cell;
             let span_end = (pc.col_idx + pc.colspan).min(num_cols);
             let cell_x = col_x[pc.col_idx];
@@ -4761,6 +4826,7 @@ fn layout_table(
                     col_span: (pc.colspan > 1).then_some(pc.colspan as i32),
                     row_span: (pc.rowspan > 1).then_some(pc.rowspan as i32),
                     bbox: None,
+                    scope: header_scope(pc, heads_columns, after_corner),
                     children: cell_struct_children,
                 });
             }
@@ -4782,6 +4848,7 @@ fn layout_table(
                 col_span: None,
                 row_span: None,
                 bbox: None,
+                scope: None,
                 children: row_struct_children,
             });
         }

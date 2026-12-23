@@ -523,7 +523,7 @@ mod tests {
         assert_eq!(cached.char_glyph_and_width('\u{2713}'), fffd);
         // Shaped text uses the same stand-in and advance.
         let shaped = crate::shaping::shape_run_with_options(
-            &cached.raw_bytes,
+            cached.shape_font().unwrap(),
             16.0,
             "\u{2713}",
             crate::css::Direction::Ltr,

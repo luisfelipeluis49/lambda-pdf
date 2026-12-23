@@ -1,5 +1,11 @@
+use std::cell::{OnceCell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+
 use rustybuzz::ttf_parser::{GlyphId, Tag};
-use rustybuzz::{Direction as HbDirection, Face, Feature, GlyphInfo, UnicodeBuffer};
+use rustybuzz::{
+    script, Direction as HbDirection, Face, Feature, GlyphInfo, Script, ShapePlan, UnicodeBuffer,
+};
 use unicode_bidi::{BidiInfo, Level};
 
 use crate::css::{ComputedStyle, Direction, FontKerning, FontVariantNumeric, UnicodeBidi};
@@ -41,10 +47,88 @@ pub struct ShapedRun {
     pub missing: Vec<char>,
 }
 
-/// Optional variable-font coordinates and OpenType features passed into HarfBuzz shaping.
+/// Shape plans kept per font. Documents use a few scripts and feature lists; the bound only
+/// matters for one that sets a different `font-feature-settings` on every element.
+const MAX_SHAPE_PLANS: usize = 16;
+
+struct PlanEntry {
+    direction: HbDirection,
+    script: Script,
+    features: Box<[Feature]>,
+    plan: Rc<ShapePlan>,
+}
+
+/// A parsed font with the shape plans built for it. Building a plan costs far more than shaping
+/// a word, and text that mixes scripts is shaped in many short pieces.
+pub struct ShapeFont<'a> {
+    face: Face<'a>,
+    plans: RefCell<Vec<PlanEntry>>,
+}
+
+impl<'a> ShapeFont<'a> {
+    /// Parses `font_bytes`, with an optional variable `wght` coordinate applied.
+    pub fn new(font_bytes: &'a [u8], variation_wght: Option<f32>) -> Option<Self> {
+        let mut face = Face::from_slice(font_bytes, 0)?;
+        if let Some(wght) = variation_wght {
+            face.set_variation(Tag::from_bytes(b"wght"), wght);
+        }
+        (face.units_per_em() > 0).then(|| Self {
+            face,
+            plans: RefCell::new(Vec::new()),
+        })
+    }
+
+    fn plan(&self, direction: HbDirection, script: Script, features: &[Feature]) -> Rc<ShapePlan> {
+        let mut plans = self.plans.borrow_mut();
+        if let Some(i) = plans.iter().position(|e| {
+            e.direction == direction && e.script == script && *e.features == *features
+        }) {
+            // Keep the plans in use at the front.
+            plans[..=i].rotate_right(1);
+            return Rc::clone(&plans[0].plan);
+        }
+        // The buffer reports "no script" (digits, punctuation) as unknown.
+        let known = (script != script::UNKNOWN).then_some(script);
+        let plan = Rc::new(ShapePlan::new(&self.face, direction, known, None, features));
+        plans.truncate(MAX_SHAPE_PLANS - 1);
+        plans.insert(
+            0,
+            PlanEntry {
+                direction,
+                script,
+                features: features.into(),
+                plan: Rc::clone(&plan),
+            },
+        );
+        plan
+    }
+}
+
+/// A `ShapeFont` parsed on first use that keeps its font file alive.
+#[derive(Default)]
+pub struct LazyShapeFont {
+    // Borrows from the file next to it, so it must be dropped first (fields drop in order).
+    parsed: OnceCell<Option<(ShapeFont<'static>, Arc<Vec<u8>>)>>,
+}
+
+impl LazyShapeFont {
+    pub fn get(&self, bytes: &Arc<Vec<u8>>, variation_wght: Option<f32>) -> Option<&ShapeFont<'_>> {
+        let parsed = self.parsed.get_or_init(|| {
+            let owner = Arc::clone(bytes);
+            // SAFETY: the bytes live on the heap behind `owner`, which is stored with the font,
+            // is dropped after it, and stays shared, so nothing can change them. Callers only get
+            // the font for as long as they borrow `self`.
+            let slice: &'static [u8] =
+                unsafe { std::slice::from_raw_parts(owner.as_ptr(), owner.len()) };
+            ShapeFont::new(slice, variation_wght).map(|font| (font, owner))
+        });
+        parsed.as_ref().map(|(font, _)| font)
+    }
+}
+
+/// OpenType features and glyph replacement for HarfBuzz shaping.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ShapeOptions<'a> {
-    pub variation_wght: Option<f32>,
     pub features: &'a [Feature],
     /// Replace glyph 0 (`.notdef`) with a visible stand-in, as PDF/A requires.
     pub replace_missing: bool,
@@ -156,12 +240,12 @@ pub fn needs_complex_shaping(
     text.chars().any(is_complex_char)
 }
 
-/// Shapes a single directional segment with an already-parsed `rustybuzz::Face`,
+/// Shapes a single directional segment with an already-parsed font,
 /// appending positioned glyphs into `out_glyphs`, recording its monotonic segment,
 /// and advancing `*cursor_x`.
 #[allow(clippy::too_many_arguments)]
 fn shape_segment_into(
-    face: &Face<'_>,
+    font: &ShapeFont<'_>,
     features: &[Feature],
     scale: f32,
     text: &str,
@@ -179,17 +263,20 @@ fn shape_segment_into(
         return;
     }
 
+    let face = &font.face;
     let glyph_start = out_glyphs.len() as u32;
     let mut buffer = UnicodeBuffer::new();
     buffer.push_str(text);
     buffer.guess_segment_properties();
-    buffer.set_direction(if rtl {
+    let direction = if rtl {
         HbDirection::RightToLeft
     } else {
         HbDirection::LeftToRight
-    });
+    };
+    buffer.set_direction(direction);
 
-    let glyph_buffer = rustybuzz::shape(face, features, buffer);
+    let plan = font.plan(direction, buffer.script(), features);
+    let glyph_buffer = rustybuzz::shape_with_plan(face, &plan, buffer);
     let infos = glyph_buffer.glyph_infos();
     let positions = glyph_buffer.glyph_positions();
 
@@ -307,24 +394,11 @@ fn substitute_glyph(face: &Face<'_>, kind: AbsentKind) -> (u16, Option<u16>) {
     }
 }
 
-/// Parses a `rustybuzz::Face` once with optional variable `wght` coordinate applied
-/// so callers shaping multiple runs of the same font on a line avoid redundant SFNT parsing.
-pub fn create_hb_face<'a>(font_bytes: &'a [u8], variation_wght: Option<f32>) -> Option<Face<'a>> {
-    let mut face = Face::from_slice(font_bytes, 0)?;
-    if let Some(wght) = variation_wght {
-        face.set_variation(Tag::from_bytes(b"wght"), wght);
-    }
-    if face.units_per_em() == 0 {
-        return None;
-    }
-    Some(face)
-}
-
-/// Shapes a single already-directional text run using a pre-parsed `rustybuzz::Face`,
+/// Shapes a single already-directional text run using a pre-parsed font,
 /// applying OpenType GSUB/GPOS features without re-parsing the font binary.
 #[allow(clippy::too_many_arguments)]
-pub fn shape_text_with_face(
-    face: &Face<'_>,
+pub fn shape_text_with_font(
+    font: &ShapeFont<'_>,
     size_px: f32,
     text: &str,
     rtl: bool,
@@ -341,17 +415,13 @@ pub fn shape_text_with_face(
             missing: Vec::new(),
         });
     }
-    let upem = face.units_per_em() as f32;
-    if upem <= 0.0 {
-        return None;
-    }
-    let scale = size_px / upem;
+    let scale = size_px / font.face.units_per_em() as f32;
     let mut glyphs = Vec::new();
     let mut segments = Vec::with_capacity(1);
     let mut cursor_x = 0.0f32;
     let mut missing = Vec::new();
     shape_segment_into(
-        face,
+        font,
         features,
         scale,
         text,
@@ -373,67 +443,12 @@ pub fn shape_text_with_face(
     })
 }
 
-/// Shapes a single already-directional text run using HarfBuzz (`rustybuzz`),
-/// applying OpenType GSUB/GPOS features and optional variable-font `wght` coordinates.
-#[allow(clippy::too_many_arguments)]
-pub fn shape_text_harfbuzz_with_options(
-    font_bytes: &[u8],
-    size_px: f32,
-    text: &str,
-    rtl: bool,
-    letter_spacing: f32,
-    word_spacing: f32,
-    opts: ShapeOptions<'_>,
-) -> Option<ShapedRun> {
-    if text.is_empty() {
-        return Some(ShapedRun {
-            glyphs: Vec::new(),
-            segments: Vec::new(),
-            advance_width: 0.0,
-            missing: Vec::new(),
-        });
-    }
-    let face = create_hb_face(font_bytes, opts.variation_wght)?;
-    shape_text_with_face(
-        &face,
-        size_px,
-        text,
-        rtl,
-        letter_spacing,
-        word_spacing,
-        opts.features,
-        opts.replace_missing,
-    )
-}
-
-/// Shapes a single already-directional text run using HarfBuzz (`rustybuzz`),
-/// applying OpenType GSUB/GPOS features (kerning, ligatures, mark positioning,
-/// Arabic joining, Indic/Thai reordering).
-pub fn shape_text_harfbuzz(
-    font_bytes: &[u8],
-    size_px: f32,
-    text: &str,
-    rtl: bool,
-    letter_spacing: f32,
-    word_spacing: f32,
-) -> Option<ShapedRun> {
-    shape_text_harfbuzz_with_options(
-        font_bytes,
-        size_px,
-        text,
-        rtl,
-        letter_spacing,
-        word_spacing,
-        ShapeOptions::default(),
-    )
-}
-
 /// Shapes a text run with full UAX #9 BiDi resolution (`unicode-bidi`) and
 /// HarfBuzz (`rustybuzz`) shaping, honoring CSS `direction`, `unicode-bidi`,
-/// variable font `wght` axis, and OpenType features.
+/// and OpenType features.
 #[allow(clippy::too_many_arguments)]
 pub fn shape_run_with_options(
-    font_bytes: &[u8],
+    font: &ShapeFont<'_>,
     size_px: f32,
     text: &str,
     direction: Direction,
@@ -451,15 +466,7 @@ pub fn shape_run_with_options(
         });
     }
 
-    let mut face = Face::from_slice(font_bytes, 0)?;
-    if let Some(wght) = opts.variation_wght {
-        face.set_variation(Tag::from_bytes(b"wght"), wght);
-    }
-    let upem = face.units_per_em() as f32;
-    if upem <= 0.0 {
-        return None;
-    }
-    let scale = size_px / upem;
+    let scale = size_px / font.face.units_per_em() as f32;
     let mut glyphs = Vec::new();
     let mut segments = Vec::with_capacity(2);
     let mut cursor_x = 0.0f32;
@@ -473,7 +480,7 @@ pub fn shape_run_with_options(
     ) {
         let rtl = direction == Direction::Rtl;
         shape_segment_into(
-            &face,
+            font,
             opts.features,
             scale,
             text,
@@ -514,7 +521,7 @@ pub fn shape_run_with_options(
             let run_text = &text[run_range.clone()];
             let is_rtl = levels[run_range.start].is_rtl();
             shape_segment_into(
-                &face,
+                font,
                 opts.features,
                 scale,
                 run_text,
@@ -537,76 +544,6 @@ pub fn shape_run_with_options(
         advance_width: cursor_x.max(0.0),
         missing,
     })
-}
-
-/// Shapes a text run with full UAX #9 BiDi resolution (`unicode-bidi`) and
-/// HarfBuzz (`rustybuzz`) shaping, honoring CSS `direction` and `unicode-bidi`.
-pub fn shape_run(
-    font_bytes: &[u8],
-    size_px: f32,
-    text: &str,
-    direction: Direction,
-    unicode_bidi: UnicodeBidi,
-    letter_spacing: f32,
-    word_spacing: f32,
-) -> Option<ShapedRun> {
-    shape_run_with_options(
-        font_bytes,
-        size_px,
-        text,
-        direction,
-        unicode_bidi,
-        letter_spacing,
-        word_spacing,
-        ShapeOptions::default(),
-    )
-}
-
-/// Measures the exact HarfBuzz-shaped advance width of `text` in CSS px.
-#[allow(clippy::too_many_arguments)]
-pub fn measure_shaped_width_with_options(
-    font_bytes: &[u8],
-    size_px: f32,
-    text: &str,
-    direction: Direction,
-    unicode_bidi: UnicodeBidi,
-    letter_spacing: f32,
-    word_spacing: f32,
-    opts: ShapeOptions<'_>,
-) -> Option<f32> {
-    shape_run_with_options(
-        font_bytes,
-        size_px,
-        text,
-        direction,
-        unicode_bidi,
-        letter_spacing,
-        word_spacing,
-        opts,
-    )
-    .map(|r| r.advance_width)
-}
-
-/// Measures the exact HarfBuzz-shaped advance width of `text` in CSS px.
-pub fn measure_shaped_width(
-    font_bytes: &[u8],
-    size_px: f32,
-    text: &str,
-    direction: Direction,
-    unicode_bidi: UnicodeBidi,
-    letter_spacing: f32,
-    word_spacing: f32,
-) -> Option<f32> {
-    measure_shaped_width_with_options(
-        font_bytes,
-        size_px,
-        text,
-        direction,
-        unicode_bidi,
-        letter_spacing,
-        word_spacing,
-        ShapeOptions::default(),
-    )
 }
 
 /// Computes per-byte resolved UAX #9 BiDi embedding levels for a single line of text.
@@ -692,6 +629,108 @@ mod tests {
     use crate::fonts::embedded_sans_regular_bytes;
     #[cfg(not(feature = "lite-fonts"))]
     use crate::fonts::embedded_serif_regular_bytes;
+
+    fn shape_text_harfbuzz(
+        bytes: &[u8],
+        size_px: f32,
+        text: &str,
+        rtl: bool,
+        letter_spacing: f32,
+        word_spacing: f32,
+    ) -> Option<ShapedRun> {
+        let font = ShapeFont::new(bytes, None)?;
+        shape_text_with_font(&font, size_px, text, rtl, letter_spacing, word_spacing, &[], false)
+    }
+
+    fn shape_run(
+        bytes: &[u8],
+        size_px: f32,
+        text: &str,
+        direction: Direction,
+        unicode_bidi: UnicodeBidi,
+        letter_spacing: f32,
+        word_spacing: f32,
+    ) -> Option<ShapedRun> {
+        shape_run_with_options(
+            &ShapeFont::new(bytes, None)?,
+            size_px,
+            text,
+            direction,
+            unicode_bidi,
+            letter_spacing,
+            word_spacing,
+            ShapeOptions::default(),
+        )
+    }
+
+    /// `rustybuzz::shape`, which builds a new plan each time, as `(glyph, cluster, advance)`.
+    fn shape_without_cache(
+        face: &Face<'_>,
+        text: &str,
+        rtl: bool,
+        features: &[Feature],
+    ) -> Vec<(u16, u32, i32)> {
+        let mut buffer = UnicodeBuffer::new();
+        buffer.push_str(text);
+        buffer.guess_segment_properties();
+        buffer.set_direction(if rtl {
+            HbDirection::RightToLeft
+        } else {
+            HbDirection::LeftToRight
+        });
+        let out = rustybuzz::shape(face, features, buffer);
+        out.glyph_infos()
+            .iter()
+            .zip(out.glyph_positions())
+            .map(|(i, p)| (i.glyph_id as u16, i.cluster, p.x_advance))
+            .collect()
+    }
+
+    #[test]
+    fn cached_plans_shape_like_new_ones() {
+        let sans = include_bytes!("../../assets/fonts/OpenSans-Regular.ttf");
+        let mut fonts: Vec<(ShapeFont<'_>, Face<'_>)> = Vec::new();
+        for wght in [None, Some(700.0)] {
+            let mut face = Face::from_slice(sans, 0).unwrap();
+            if let Some(w) = wght {
+                face.set_variation(Tag::from_bytes(b"wght"), w);
+            }
+            fonts.push((ShapeFont::new(sans, wght).unwrap(), face));
+        }
+        let feature = |tag: &[u8; 4], value| Feature::new(Tag::from_bytes(tag), value, ..);
+        let mut lists: Vec<Vec<Feature>> = vec![
+            vec![],
+            vec![feature(b"kern", 0)],
+            vec![feature(b"kern", 1)],
+            vec![feature(b"liga", 0)],
+            vec![feature(b"kern", 0), feature(b"liga", 0)],
+        ];
+        // More lists than plans are kept for, so some plans are dropped and built again.
+        lists.extend((0..MAX_SHAPE_PLANS as u32).map(|v| vec![feature(b"salt", v)]));
+        let texts = ["AV fi To", "123 45", "...", "שלום", "كلمة", "Да", "cafe\u{301} fi", "नमस्ते"];
+        for _ in 0..2 {
+            for features in &lists {
+                for text in texts {
+                    for rtl in [false, true] {
+                        for (font, face) in &fonts {
+                            let run = shape_text_with_font(
+                                font, 1000.0, text, rtl, 0.0, 0.0, features, false,
+                            )
+                            .unwrap();
+                            let scale = 1000.0 / face.units_per_em() as f32;
+                            let expected = shape_without_cache(face, text, rtl, features);
+                            assert_eq!(run.glyphs.len(), expected.len(), "{text}");
+                            for (g, (id, cluster, advance)) in run.glyphs.iter().zip(expected) {
+                                assert_eq!((g.glyph_id, g.cluster), (id, cluster), "{text}");
+                                assert_eq!(g.x_advance, advance as f32 * scale, "{text}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(fonts[0].0.plans.borrow().len() <= MAX_SHAPE_PLANS);
+    }
 
     #[test]
     fn needs_complex_shaping_preserves_ascii_ltr_fast_path() {
@@ -942,15 +981,15 @@ mod tests {
 
         // Disabling `liga` via `font-feature-settings: "liga" 0` splits OpenSans `fi` ligature into 2 glyphs!
         let sans_bytes = embedded_sans_regular_bytes();
-        let shaped_no_liga = shape_text_harfbuzz_with_options(
-            &sans_bytes,
+        let shaped_no_liga = shape_run_with_options(
+            &ShapeFont::new(&sans_bytes, None).unwrap(),
             32.0,
             "fi",
-            false,
+            Direction::Ltr,
+            UnicodeBidi::Normal,
             0.0,
             0.0,
             ShapeOptions {
-                variation_wght: None,
                 features: &features,
                 replace_missing: false,
             },

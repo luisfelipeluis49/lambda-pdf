@@ -10,6 +10,7 @@ use skia_safe::{Font, FontArguments, FontMgr, FourByteTag, Typeface};
 
 use crate::missing_glyph::{absent_kind, AbsentKind, MissingCell};
 use crate::request::CustomFontPayload;
+use crate::shaping::{LazyShapeFont, ShapeFont};
 
 static SANS_REGULAR_BR: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Regular.ttf.br");
 static SANS_BOLD_BR: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Bold.ttf.br");
@@ -186,10 +187,11 @@ struct FontCacheKey {
 
 pub struct CachedFont {
     pub font: Font,
-    pub raw_bytes: Arc<Vec<u8>>,
+    raw_bytes: Arc<Vec<u8>>,
+    shape_font: LazyShapeFont,
     pub size_px: f32,
     pub slot: ResolvedFontSlot,
-    pub variation_wght: Option<f32>,
+    variation_wght: Option<f32>,
     pub faux_bold: bool,
     pub faux_italic: bool,
     pub ascent: f32,
@@ -256,6 +258,7 @@ impl CachedFont {
         Self {
             font,
             raw_bytes,
+            shape_font: LazyShapeFont::default(),
             size_px: size,
             slot,
             variation_wght,
@@ -270,6 +273,11 @@ impl CachedFont {
             extra_widths: RefCell::new(HashMap::new()),
             replace_missing,
         }
+    }
+
+    /// The font as HarfBuzz sees it, parsed on first use.
+    pub fn shape_font(&self) -> Option<&ShapeFont<'_>> {
+        self.shape_font.get(&self.raw_bytes, self.variation_wght)
     }
 
     #[inline]

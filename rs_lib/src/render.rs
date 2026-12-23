@@ -20,7 +20,7 @@ use crate::html::{parse_html, DomNode, DomNodeKind};
 use crate::inline::{LaidOutLine, LaidOutRun};
 use crate::layout::{
     compute_layout_with_cache, finalize_paint_tree, BoxContent, DecodedMedia, FormControl,
-    ImageCache, LaidOutBox, StructureEntry,
+    HeaderScope, ImageCache, LaidOutBox, StructureEntry,
 };
 use crate::paginate::{compute_page_slices_with_heights, parse_page_ranges};
 use crate::missing_glyph::{draw_unshaped, RenderWarning};
@@ -255,8 +255,20 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
         if !figure_bboxes.is_empty() {
             apply_figure_bboxes(&mut layout_out.structure_root, &figure_bboxes);
         }
+        if pdfua {
+            struct_attr_patches.extend([HeaderScope::Column, HeaderScope::Row].map(|scope| {
+                StructAttrPatch {
+                    marker: header_marker(scope).to_string(),
+                    real_type: "TH".to_string(),
+                    col_span: None,
+                    row_span: None,
+                    bbox: None,
+                    scope: Some(scope),
+                }
+            }));
+        }
         let root_struct =
-            build_skia_structure_tree(&layout_out.structure_root, &mut struct_attr_patches);
+            build_skia_structure_tree(&layout_out.structure_root, &mut struct_attr_patches, pdfua);
         layout_out.structure_root.children = Vec::new();
         metadata.structure_element_tree_root = Some(root_struct);
     }
@@ -948,11 +960,23 @@ fn resolve_page_geometry(
     (w, h, mt.max(0.0), mr.max(0.0), mb.max(0.0), ml.max(0.0))
 }
 
+/// Structure type shared by all header cells whose only attribute is `scope`.
+fn header_marker(scope: HeaderScope) -> &'static str {
+    match scope {
+        HeaderScope::Column => "TH__Column",
+        HeaderScope::Row => "TH__Row",
+    }
+}
+
+/// `/Scope` is written only when `with_scope` is set (PDF/UA requires it), because attributes
+/// cost a pass over the finished PDF.
 fn build_skia_structure_tree(
     entry: &StructureEntry,
     patches: &mut Vec<StructAttrPatch>,
+    with_scope: bool,
 ) -> pdf::StructureElementNode {
     let has_attrs = entry.col_span.is_some() || entry.row_span.is_some() || entry.bbox.is_some();
+    let scope = entry.scope.filter(|_| with_scope);
     let type_name = if has_attrs {
         let idx = patches.len();
         let marker = format!("{}__A{idx}", entry.pdf_type);
@@ -962,8 +986,11 @@ fn build_skia_structure_tree(
             col_span: entry.col_span,
             row_span: entry.row_span,
             bbox: entry.bbox,
+            scope,
         });
         marker
+    } else if let Some(scope) = scope {
+        header_marker(scope).to_string()
     } else {
         entry.pdf_type.to_string()
     };
@@ -981,7 +1008,7 @@ fn build_skia_structure_tree(
     }
     for child in &entry.children {
         // IMPORTANT: Use `append_child` (never `set_child_vector` which has ownership bugs).
-        node.append_child(build_skia_structure_tree(child, patches));
+        node.append_child(build_skia_structure_tree(child, patches, with_scope));
     }
     node
 }
@@ -1665,13 +1692,21 @@ fn paint_inline_line(
     is_repeat_header: bool,
 ) {
     let baseline_y = line_top + line.baseline;
-    for run in &line.runs {
+    for (i, run) in line.runs.iter().enumerate() {
+        // Runs of one highlighted element share a background, so its corners are at the ends.
+        let bg_width = if i > 0 && shares_background(&line.runs[i - 1], run) {
+            None
+        } else {
+            let joined = line.runs[i..].windows(2).take_while(|w| shares_background(&w[0], &w[1]));
+            Some(run.width + joined.map(|w| w[1].width).sum::<f32>())
+        };
         paint_inline_run(
             canvas,
             origin_x,
             baseline_y,
             line.height,
             run,
+            bg_width,
             ctx,
             inherited_node_id,
             is_repeat_header,
@@ -1679,6 +1714,21 @@ fn paint_inline_line(
     }
 }
 
+fn shares_background(a: &LaidOutRun, b: &LaidOutRun) -> bool {
+    a.inline_bg.is_some()
+        && a.inline_bg == b.inline_bg
+        && a.style.print_color_adjust_exact == b.style.print_color_adjust_exact
+        && a.inline_radius == b.inline_radius
+        && a.inline_pad.top == b.inline_pad.top
+        && a.inline_pad.bottom == b.inline_pad.bottom
+        && a.inline_pad.right == 0.0
+        && b.inline_pad.left == 0.0
+        && (a.ascent - b.ascent).abs() < 0.01
+        && (a.descent - b.descent).abs() < 0.01
+        && (a.x + a.width - b.x).abs() < 0.01
+}
+
+/// `bg_width` is the width of the background that starts at this run, if any.
 #[allow(clippy::too_many_arguments)]
 fn paint_inline_run(
     canvas: &Canvas,
@@ -1686,6 +1736,7 @@ fn paint_inline_run(
     baseline_y: f32,
     line_height: f32,
     run: &LaidOutRun,
+    bg_width: Option<f32>,
     ctx: &PaintContext<'_>,
     inherited_node_id: i32,
     is_repeat_header: bool,
@@ -1705,12 +1756,12 @@ fn paint_inline_run(
     // Optional inline highlight/background (e.g. `<mark>`, `<code>`).
     let allow_bg = ctx.print_background || run.style.print_color_adjust_exact;
     if allow_bg {
-        if let Some(bg) = run.inline_bg {
+        if let (Some(bg), Some(bg_width)) = (run.inline_bg, bg_width) {
             if bg.a() > 0 {
                 let bg_rect = Rect::from_xywh(
                     rx,
                     baseline_y - run.ascent - run.inline_pad.top,
-                    run.width,
+                    bg_width,
                     run.ascent + run.descent + run.inline_pad.top + run.inline_pad.bottom,
                 );
                 let mut bp = Paint::default();
@@ -1828,7 +1879,8 @@ fn paint_inline_run(
         );
     }
 
-    // Text decorations (underline / line-through).
+    // Text decorations (underline / line-through) follow the text, not the padding around it.
+    let text_end = rx + run.width - run.inline_pad.right;
     let stroke_w = (run.style.font_size * 0.075).max(0.75);
     if run.style.text_underline {
         let mut lp = Paint::default();
@@ -1836,7 +1888,7 @@ fn paint_inline_run(
         lp.set_color(run.style.color);
         lp.set_stroke_width(stroke_w);
         let uy = draw_y + run.descent * 0.35;
-        canvas.draw_line(Point::new(rx, uy), Point::new(rx + run.width, uy), &lp);
+        canvas.draw_line(Point::new(draw_x, uy), Point::new(text_end, uy), &lp);
     }
     if run.style.text_line_through {
         let mut lp = Paint::default();
@@ -1844,7 +1896,7 @@ fn paint_inline_run(
         lp.set_color(run.style.color);
         lp.set_stroke_width(stroke_w);
         let sy = draw_y - run.ascent * 0.35;
-        canvas.draw_line(Point::new(rx, sy), Point::new(rx + run.width, sy), &lp);
+        canvas.draw_line(Point::new(draw_x, sy), Point::new(text_end, sy), &lp);
     }
 
     // Hyperlink PDF annotations (`<a href="https://...">` and `<a href="#id">`).
