@@ -409,7 +409,11 @@ fn preprocess_html(input: &str) -> PreprocessedHtml {
                         }
                     }
                 }
-                out.push_str(&input[i..tag_end]);
+                if first_b.is_ascii_alphabetic() {
+                    push_open_tag(&mut out, &input[i..tag_end], tag_name.len(), self_closing);
+                } else {
+                    out.push_str(&input[i..tag_end]);
+                }
                 let is_void = lower_opt.is_some_and(is_void_tag);
                 if !self_closing && !is_void && first_b != b'!' && first_b != b'?' {
                     open_stack.push(tag_name);
@@ -445,6 +449,76 @@ fn preprocess_html(input: &str) -> PreprocessedHtml {
         titles,
         svgs,
     }
+}
+
+/// Copies an opening tag with every attribute written as `name="value"`. `tl` drops the first
+/// letter of an attribute that follows one without a value (`<td nowrap class="x">`), and ends an
+/// unquoted value at `/` (`<img src=img/logo.png>`). In a tag that `scan_open_tag` found
+/// self-closing, the final `/` closes the tag and is not part of a value (`<img width=40/>`).
+fn push_open_tag(out: &mut String, tag: &str, name_len: usize, self_closing: bool) {
+    let bytes = tag.as_bytes();
+    let plain = |b: u8| !b.is_ascii_whitespace() && !matches!(b, b'=' | b'>' | b'/' | b'"' | b'\'');
+    let mut k = 1 + name_len;
+    out.push_str(&tag[..k]);
+    loop {
+        while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+            k += 1;
+        }
+        if k >= bytes.len() || bytes[k] == b'>' {
+            break;
+        }
+        if bytes[k] == b'/' {
+            let mut end = k + 1;
+            while end < bytes.len() && bytes[end].is_ascii_whitespace() {
+                end += 1;
+            }
+            if end >= bytes.len() || bytes[end] == b'>' {
+                break;
+            }
+            k += 1;
+            continue;
+        }
+        let name_start = k;
+        k += 1;
+        while k < bytes.len() && plain(bytes[k]) {
+            k += 1;
+        }
+        let name = &tag[name_start..k];
+        let mut v = k;
+        while v < bytes.len() && bytes[v].is_ascii_whitespace() {
+            v += 1;
+        }
+        out.push(' ');
+        out.push_str(name);
+        if v >= bytes.len() || bytes[v] != b'=' {
+            out.push_str("=\"\"");
+            continue;
+        }
+        v += 1;
+        while v < bytes.len() && bytes[v].is_ascii_whitespace() {
+            v += 1;
+        }
+        out.push('=');
+        if v < bytes.len() && matches!(bytes[v], b'"' | b'\'') {
+            let quote = bytes[v];
+            let end = tag[v + 1..].find(quote as char).map_or(bytes.len(), |e| v + 1 + e + 1);
+            out.push_str(&tag[v..end.min(bytes.len())]);
+            k = end;
+        } else {
+            let mut end = v;
+            while end < bytes.len() && !bytes[end].is_ascii_whitespace() && bytes[end] != b'>' {
+                end += 1;
+            }
+            if self_closing && end > v && bytes[end - 1] == b'/' && tag[end..].trim() == ">" {
+                end -= 1;
+            }
+            out.push('"');
+            out.push_str(&tag[v..end].replace('"', "&quot;"));
+            out.push('"');
+            k = end;
+        }
+    }
+    out.push_str(&tag[k.min(bytes.len())..]);
 }
 
 fn scan_close_tag(input: &str, start: usize) -> Option<(&str, usize)> {
@@ -1504,5 +1578,39 @@ mod tests {
             decode_html_entities("a &le; b &ge; c &ne; d, x&sup2; &micro;m &lrm;&rlm;"),
             "a \u{2264} b \u{2265} c \u{2260} d, x\u{00B2} \u{00B5}m \u{200E}\u{200F}"
         );
+    }
+
+    #[test]
+    fn attributes_after_one_without_a_value_keep_their_name() {
+        let html = r#"<table><tr><td nowrap class="num" align=right>1</td></tr></table>
+            <input disabled value="x" type=checkbox checked><img src=img/logo.png width=40/>
+            <a href=/terms/>x</a>
+            <ol reversed start="10"><li value=3>a</li></ol><br/><p a='x"y' b = "1">q</p>"#;
+        let doc = parse_html(html);
+        let mut found: Vec<(String, Vec<(String, String)>, Vec<String>)> = Vec::new();
+        fn walk(n: &DomNode, out: &mut Vec<(String, Vec<(String, String)>, Vec<String>)>) {
+            if let DomNodeKind::Element(e) = &n.kind {
+                out.push((e.tag.clone(), e.attrs.clone(), e.classes.clone()));
+            }
+            for c in &n.children {
+                walk(c, out);
+            }
+        }
+        walk(&doc.body, &mut found);
+        let get = |tag: &str| found.iter().find(|f| f.0 == tag).unwrap();
+        let attrs = |tag: &str| -> Vec<(&str, &str)> {
+            let mut a: Vec<_> = get(tag).1.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            a.sort();
+            a
+        };
+        assert_eq!(attrs("td"), [("align", "right"), ("nowrap", "")]);
+        assert_eq!(get("td").2, ["num"]);
+        let input = [("checked", ""), ("disabled", ""), ("type", "checkbox"), ("value", "x")];
+        assert_eq!(attrs("input"), input);
+        assert_eq!(attrs("img"), [("src", "img/logo.png"), ("width", "40")]);
+        assert_eq!(attrs("a"), [("href", "/terms")]);
+        assert_eq!(attrs("ol"), [("reversed", ""), ("start", "10")]);
+        assert_eq!(attrs("li"), [("value", "3")]);
+        assert_eq!(attrs("p"), [("a", "x\"y"), ("b", "1")]);
     }
 }
