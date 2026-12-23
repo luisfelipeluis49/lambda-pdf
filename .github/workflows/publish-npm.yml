@@ -11,31 +11,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write # Required for npm OIDC provenance attestation
+      id-token: write # npm trusted publishing: no token is stored
     steps:
-      - name: Check npm publish token
-        id: check-token
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -z "$NPM_TOKEN" ]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::NPM_TOKEN secret is not configured yet — skipping npm publish cleanly."
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@v4
-        if: steps.check-token.outputs.configured == 'true'
 
       - name: Setup Rust
-        if: steps.check-token.outputs.configured == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-emscripten
 
       - name: Cache Cargo & Skia binaries
-        if: steps.check-token.outputs.configured == 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -47,42 +32,75 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rs_lib/Cargo.toml') }}
 
       - name: Setup Emscripten SDK
-        if: steps.check-token.outputs.configured == 'true'
         uses: mymindstorm/setup-emsdk@v14
         with:
           version: 4.0.10
 
       - name: Setup Deno
-        if: steps.check-token.outputs.configured == 'true'
         uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
 
       - name: Setup Node.js
-        if: steps.check-token.outputs.configured == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 24 # Trusted publishing needs npm 11.5.1 or newer
           registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
 
       - name: Install native Skia dev libs & PDF inspection tools
-        if: steps.check-token.outputs.configured == 'true'
         run: sudo apt-get update && sudo apt-get install -y poppler-utils libfreetype-dev libfontconfig1-dev
 
       - name: Build full Wasm, lite Wasm, and companion npm package
-        if: steps.check-token.outputs.configured == 'true'
         run: |
           deno task build
           deno task build:lite
           deno task build:npm
 
       - name: Verify companion npm package (Node.js + Cloudflare workerd)
-        if: steps.check-token.outputs.configured == 'true'
         run: deno task test:npm
 
+      # The package settings on npmjs.com trust this repository and this file name.
+      # Renaming the file breaks publishing. Provenance is added automatically.
       - name: Publish @pdfs/lambda-pdf to npm
-        if: steps.check-token.outputs.configured == 'true'
         working-directory: dist/npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --access public --provenance
+        run: npm publish --access public
+
+  # `npm publish` succeeds before npm has finished its automatic review, and
+  # until then the version cannot be installed.
+  verify-published:
+    needs: publish-npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the published version from npm into an empty folder
+        run: |
+          VERSION="$(node -p 'JSON.parse(fs.readFileSync("deno.json", "utf8")).version')"
+          mkdir "$RUNNER_TEMP/npm-smoke"
+          cd "$RUNNER_TEMP/npm-smoke"
+          npm init -y > /dev/null
+          npm pkg set type=module
+          for attempt in $(seq 1 80); do
+            if npm install --save-exact --prefer-online "@pdfs/lambda-pdf@$VERSION"; then
+              break
+            fi
+            if [ "$attempt" -eq 80 ]; then
+              echo "::error::@pdfs/lambda-pdf@$VERSION is still not installable from npm. See the Versions tab on npmjs.com."
+              exit 1
+            fi
+            echo "Attempt $attempt failed; waiting for npm to finish its review of $VERSION."
+            sleep 30
+          done
+          npm install --save-dev esbuild@0.25 miniflare@3
+
+      - name: Render one page with Node.js and one in Cloudflare workerd
+        run: node tools/smoke_published.mjs "$RUNNER_TEMP/npm-smoke"

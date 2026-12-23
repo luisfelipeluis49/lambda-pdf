@@ -27,21 +27,62 @@ pub struct InlineFragment {
     pub inline_bg: Option<Color>,
     /// `left` and `right` are set only on the fragments at the edges of the padded element.
     pub inline_pad: EdgeSizes,
-    /// The part of `inline_pad` that belongs to ancestors without `inline_bg`.
+    /// The part of `inline_pad` that is not painted with `inline_bg`.
     pub outer_pad: Option<Box<OuterPadding>>,
     pub inline_radius: f32,
     /// Non-zero group ID for inline BiDi isolate elements (`<bdi>`, `<span dir="...">`).
     pub bidi_group: u32,
 }
 
-/// Padding of an element around a descendant with a background of its own, as in
-/// `<a style="padding: 0 9px"><code>x</code></a>`. It is painted with `bg`, the background of the
-/// element, if any, and not with the background of the descendant.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Padding of the elements around a descendant with a background of its own, as in
+/// `<a style="padding: 0 9px"><code>x</code></a>`, from the innermost to the outermost.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct OuterPadding {
+    pub layers: Vec<PaddingLayer>,
+}
+
+/// Padding that is painted with `bg`, the background of its element, if any.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaddingLayer {
     pub left: f32,
     pub right: f32,
     pub bg: Option<Color>,
+}
+
+impl OuterPadding {
+    pub fn left(&self) -> f32 {
+        self.layers.iter().map(|l| l.left).sum()
+    }
+
+    pub fn right(&self) -> f32 {
+        self.layers.iter().map(|l| l.right).sum()
+    }
+
+    /// Adds padding around the existing layers.
+    pub fn push(&mut self, layer: PaddingLayer) {
+        match self.layers.last_mut() {
+            Some(last) if last.bg == layer.bg => {
+                last.left += layer.left;
+                last.right += layer.right;
+            }
+            _ => self.layers.push(layer),
+        }
+    }
+
+    /// The layers with only the given sides, or `None` if nothing is left.
+    fn sides(&self, left: bool, right: bool) -> Option<Box<Self>> {
+        let layers: Vec<_> = self
+            .layers
+            .iter()
+            .map(|l| PaddingLayer {
+                left: if left { l.left } else { 0.0 },
+                right: if right { l.right } else { 0.0 },
+                bg: l.bg,
+            })
+            .filter(|l| l.left > 0.0 || l.right > 0.0)
+            .collect();
+        (!layers.is_empty()).then(|| Box::new(Self { layers }))
+    }
 }
 
 impl InlineFragment {
@@ -547,17 +588,9 @@ fn split_padding(run: &mut LaidOutRun, is_first: bool, is_last: bool) {
     if !is_last {
         *end = 0.0;
     }
-    if let Some(outer) = &mut run.outer_pad {
-        let (start, end) = reading_order(&mut outer.left, &mut outer.right, direction);
-        if !is_first {
-            *start = 0.0;
-        }
-        if !is_last {
-            *end = 0.0;
-        }
-        if outer.left == 0.0 && outer.right == 0.0 {
-            run.outer_pad = None;
-        }
+    if let Some(outer) = run.outer_pad.take() {
+        let (left, right) = reading_order(is_first, is_last, direction);
+        run.outer_pad = outer.sides(left, right);
     }
 }
 
@@ -570,6 +603,34 @@ fn hyphen_width_for_frag(frag: &InlineFragment, fonts: &FontRegistry) -> f32 {
         frag.style.font_italic,
     );
     cached.ascii_widths[(b'-' - 32) as usize] + frag.style.letter_spacing
+}
+
+/// Room to keep for the hyphen of a soft hyphen at the end of a word, which is shown only if the
+/// next word does not fit on the line.
+#[derive(Clone, Copy, Default)]
+struct HyphenRoom {
+    hyphen_w: f32,
+    next_w: f32,
+}
+
+impl HyphenRoom {
+    fn after(prepared: &PreparedInline, tok_i: usize, fonts: &FontRegistry) -> Self {
+        let tok = prepared.tokens[tok_i];
+        let next = prepared.tokens.get(tok_i + 1);
+        match next.filter(|n| tok.has_soft_hyphen() && !n.is_newline() && !n.is_space()) {
+            Some(next) if next.width > 0.0 => Self {
+                hyphen_w: hyphen_width_for_frag(&prepared.fragments[tok.frag_idx as usize], fonts),
+                next_w: next.width,
+            },
+            _ => Self::default(),
+        }
+    }
+
+    /// Width needed after a word that ends at `end`.
+    #[inline]
+    fn needed(self, end: f32, max_w: f32) -> f32 {
+        if end + self.next_w > max_w + 0.01 { self.hyphen_w } else { 0.0 }
+    }
 }
 
 /// Tokenizes inline fragments ONCE into a compact, zero-style-clone representation.
@@ -894,6 +955,10 @@ pub fn prepare_inline(mut fragments: Vec<InlineFragment>, fonts: &FontRegistry) 
                 }
 
                 if word_break == WordBreak::BreakAll {
+                    if chars.next_if_eq(&'\u{00AD}').is_some() {
+                        tok_flags |= TOK_SOFT_HYPHEN;
+                        has_soft_hyphen = true;
+                    }
                     break;
                 }
 
@@ -1268,6 +1333,7 @@ fn measure_broken_token(
     frag: &InlineFragment,
     max_width: f32,
     mut line_start: f32,
+    hyphen: HyphenRoom,
     fonts: &FontRegistry,
     line_h: f32,
     total_height: &mut f32,
@@ -1317,7 +1383,9 @@ fn measure_broken_token(
         if iter.peek().is_none() {
             cluster_w += pad_end;
         }
-        if has_cluster && (line_start + cur_w + cluster_w).max(0.0) > max_width {
+        let end = line_start + cur_w + cluster_w;
+        let hyphen_w = if iter.peek().is_none() { hyphen.needed(end, max_width) } else { 0.0 };
+        if has_cluster && (end + hyphen_w).max(0.0) > max_width {
             *max_line_w = (*max_line_w).max(line_start + cur_w.max(0.0));
             *total_height += line_h;
             line_start = 0.0;
@@ -1340,11 +1408,12 @@ fn break_long_compact_token(
     frag: &InlineFragment,
     max_width: f32,
     mut line_start: f32,
+    hyphen: HyphenRoom,
     fonts: &FontRegistry,
 ) -> Vec<CompactToken> {
     let text = tok.as_str(text_buf);
     if tok.is_nowrap()
-        || line_start + tok.width <= max_width
+        || line_start + tok.width + hyphen.needed(line_start + tok.width, max_width) <= max_width
         || max_width <= 0.0
         || text.chars().nth(1).is_none()
     {
@@ -1394,7 +1463,9 @@ fn break_long_compact_token(
         if iter.peek().is_none() {
             cluster_w += pad_end;
         }
-        if has_cluster && (line_start + cur_w + cluster_w).max(0.0) > max_width {
+        let end = line_start + cur_w + cluster_w;
+        let hyphen_w = if iter.peek().is_none() { hyphen.needed(end, max_width) } else { 0.0 };
+        if has_cluster && (end + hyphen_w).max(0.0) > max_width {
             let mut piece = tok;
             piece.text_start = tok.text_start + piece_start as u32;
             piece.text_len = (byte_idx - piece_start) as u32;
@@ -1428,11 +1499,19 @@ fn break_long_compact_token(
 }
 
 /// Whether `tok`, placed first on a line that already starts at `line_start`, must be split.
-/// A word that only overflows because of `text-indent` is split only when `overflow-wrap` allows it.
+/// A word that only overflows because of `text-indent` or its hyphen is split only when
+/// `overflow-wrap` allows it.
 #[inline]
-fn must_break_token(tok: CompactToken, style: &ComputedStyle, max_w: f32, line_start: f32) -> bool {
+fn must_break_token(
+    tok: CompactToken,
+    style: &ComputedStyle,
+    max_w: f32,
+    line_start: f32,
+    hyphen: HyphenRoom,
+) -> bool {
+    let end = line_start + tok.width;
     !tok.is_nowrap()
-        && line_start + tok.width > max_w + 0.01
+        && end + hyphen.needed(end, max_w) > max_w + 0.01
         && (tok.width > max_w + 0.01
             || style.overflow_wrap != OverflowWrap::Normal
             || style.word_break == WordBreak::BreakWord)
@@ -1522,23 +1601,9 @@ pub fn measure_prepared_inline(
         }
 
         if let Some(max_w) = limit.filter(|_| !tok.is_hanging()) {
-            let need_shy_space = if tok.has_soft_hyphen() {
-                let next_w = prepared
-                    .tokens
-                    .get(tok_i + 1)
-                    .filter(|nt| !nt.is_newline() && !nt.is_space())
-                    .map_or(0.0, |nt| nt.width);
-                if next_w > 0.0 && cur_w + tok.width + next_w > max_w + 0.01 {
-                    hyphen_width_for_frag(&frags[tok.frag_idx as usize], fonts)
-                } else {
-                    0.0
-                }
-            } else {
-                0.0
-            };
-
+            let hyphen = HyphenRoom::after(prepared, tok_i, fonts);
             let glued = glued_width(prepared, tok_i, cur_w, max_w, fonts);
-            let needed = tok.width + need_shy_space + glued;
+            let needed = tok.width + hyphen.needed(cur_w + tok.width, max_w) + glued;
             if cur_w + needed > max_w + 0.01 {
                 if has_non_space {
                     let shy_extra = last_non_space_shy
@@ -1548,13 +1613,14 @@ pub fn measure_prepared_inline(
                     cur_w = 0.0;
                 }
                 let frag = &frags[tok.frag_idx as usize];
-                if must_break_token(tok, &frag.style, max_w, cur_w) {
+                if must_break_token(tok, &frag.style, max_w, cur_w, hyphen) {
                     let last_w = measure_broken_token(
                         tok,
                         &prepared.text_buf,
                         frag,
                         max_w,
                         cur_w,
+                        hyphen,
                         fonts,
                         tok.line_height,
                         &mut total_h,
@@ -1663,23 +1729,9 @@ pub fn layout_prepared_inline(
 
         if let Some(max_w) = limit {
             if !tok.is_space() && !tok.is_hanging() {
-                let need_shy_space = if tok.has_soft_hyphen() {
-                    let next_w = prepared
-                        .tokens
-                        .get(tok_i + 1)
-                        .filter(|nt| !nt.is_newline() && !nt.is_space())
-                        .map_or(0.0, |nt| nt.width);
-                    if next_w > 0.0 && current_w + tok.width + next_w > max_w + 0.01 {
-                        hyphen_width_for_frag(&frags[tok.frag_idx as usize], fonts)
-                    } else {
-                        0.0
-                    }
-                } else {
-                    0.0
-                };
-
+                let hyphen = HyphenRoom::after(prepared, tok_i, fonts);
                 let glued = glued_width(prepared, tok_i, current_w, max_w, fonts);
-                let needed = tok.width + need_shy_space + glued;
+                let needed = tok.width + hyphen.needed(current_w + tok.width, max_w) + glued;
                 if current_w + needed > max_w + 0.01 {
                     if !current.is_empty() {
                         while current.len() > 1
@@ -1692,13 +1744,14 @@ pub fn layout_prepared_inline(
                         current_w = 0.0;
                     }
                     let frag = &frags[tok.frag_idx as usize];
-                    if must_break_token(tok, &frag.style, max_w, current_w) {
+                    if must_break_token(tok, &frag.style, max_w, current_w, hyphen) {
                         let pieces = break_long_compact_token(
                             tok,
                             text_buf,
                             frag,
                             max_w,
                             current_w,
+                            hyphen,
                             fonts,
                         );
                         let pieces_len = pieces.len();
@@ -1809,12 +1862,10 @@ pub fn layout_prepared_inline(
             let run_w = t.width + if t.is_space() { extra_space } else { 0.0 };
             let (pad_left, pad_right) = t.padding(frag);
             let (pad_start, _) = reading_order(pad_left, pad_right, frag.style.direction);
-            let outer_pad = frag.outer_pad.as_deref().and_then(|outer| {
-                let left = if pad_left > 0.0 { outer.left } else { 0.0 };
-                let right = if pad_right > 0.0 { outer.right } else { 0.0 };
-                (left > 0.0 || right > 0.0)
-                    .then(|| Box::new(OuterPadding { left, right, bg: outer.bg }))
-            });
+            let outer_pad = frag
+                .outer_pad
+                .as_deref()
+                .and_then(|outer| outer.sides(pad_left > 0.0, pad_right > 0.0));
             let can_merge = if let Some(prev) = runs.last() {
                 let (_, prev_end) =
                     reading_order(prev.inline_pad.left, prev.inline_pad.right, prev.style.direction);
@@ -2077,28 +2128,21 @@ fn reorder_padded_runs(mut runs: Vec<(LaidOutRun, u8)>) -> Vec<(LaidOutRun, u8)>
         let len = tagged[left..].iter().take_while(|((_, e), _)| *e == element).count();
         if element != 0 && len == sizes[element] {
             let mut pad = (0.0f32, 0.0f32);
-            let mut outer = OuterPadding { left: 0.0, right: 0.0, bg: None };
+            let mut outer = OuterPadding::default();
             for ((run, _), _) in &mut tagged[left..left + len] {
                 pad.0 += std::mem::take(&mut run.inline_pad.left);
                 pad.1 += std::mem::take(&mut run.inline_pad.right);
                 if let Some(o) = run.outer_pad.take() {
-                    outer.left += o.left;
-                    outer.right += o.right;
-                    outer.bg = outer.bg.or(o.bg);
+                    outer.layers.extend(o.layers);
                 }
             }
             let first = &mut tagged[left].0 .0;
             first.inline_pad.left = pad.0;
-            if outer.left > 0.0 {
-                first.outer_pad = Some(Box::new(OuterPadding { right: 0.0, ..outer }));
-            }
+            first.outer_pad = outer.sides(true, len == 1);
             let last = &mut tagged[left + len - 1].0 .0;
             last.inline_pad.right = pad.1;
-            if outer.right > 0.0 {
-                let last_outer = last
-                    .outer_pad
-                    .get_or_insert_with(|| Box::new(OuterPadding { left: 0.0, ..outer }));
-                last_outer.right = outer.right;
+            if len > 1 {
+                last.outer_pad = outer.sides(false, true);
             }
         }
         left += len;
@@ -2527,6 +2571,44 @@ mod tests {
         assert!((x - 230.0).abs() < 0.1, "line is justified: {x}");
     }
 
+    /// A soft hyphen shows its hyphen when the line breaks there, also in columns so narrow that
+    /// the parts of the word break too, and the hyphen stays inside the column.
+    #[test]
+    fn soft_hyphens_fit_in_narrow_columns() {
+        let fonts = FontRegistry::new();
+        let base = ComputedStyle::default();
+        let styles = [
+            ComputedStyle { overflow_wrap: OverflowWrap::Anywhere, ..base.clone() },
+            ComputedStyle { overflow_wrap: OverflowWrap::BreakWord, ..base.clone() },
+            ComputedStyle { word_break: WordBreak::BreakAll, ..base.clone() },
+        ];
+        let parts = ["Donau", "dampf", "schiff"];
+        for (i, style) in styles.into_iter().enumerate() {
+            let p = prepare_inline(vec![make_frag(&parts.join("\u{AD}"), style)], &fonts);
+            for w in (18..160).map(|w| w as f32) {
+                let (mw, mh) = measure_prepared_inline(&p, Some(w), 0.0, true, &fonts);
+                let out = layout_prepared_inline(
+                    &p, Some(w), TextAlign::Left, Direction::Ltr, UnicodeBidi::Normal,
+                    WhiteSpace::Normal, &fonts,
+                );
+                let lines: Vec<String> = out.lines.iter()
+                    .map(|l| l.runs.iter().map(|r| r.text.as_str()).collect()).collect();
+                let at = format!("style {i}, width {w}: {lines:?}");
+                assert!((mh - out.height).abs() < 0.01 && (mw - out.width).abs() < 0.05, "{at}");
+                assert!(out.width <= w + 0.05, "{at}: {}", out.width);
+                // Letters before each line break, and whether the line has a hyphen.
+                let mut letters = 0;
+                for line in &lines[..lines.len() - 1] {
+                    let text = line.trim_end_matches('-');
+                    letters += text.len();
+                    let at_soft_hyphen = letters == 5 || letters == 10;
+                    assert_eq!(text.len() < line.len(), at_soft_hyphen, "{at}");
+                }
+                assert_eq!(lines.concat().replace('-', ""), parts.concat(), "{at}");
+            }
+        }
+    }
+
     /// Lays out padded text at many widths. The measuring pass, the final lines and the painted
     /// runs must agree, and every element must have its padding exactly once.
     #[test]
@@ -2538,6 +2620,7 @@ mod tests {
         let bold = ComputedStyle { font_weight: 700, ..normal.clone() };
         let kern = ComputedStyle { font_kerning: crate::css::FontKerning::Normal, ..normal.clone() };
         let anywhere = ComputedStyle { overflow_wrap: OverflowWrap::Anywhere, ..normal.clone() };
+        let break_all = ComputedStyle { word_break: WordBreak::BreakAll, ..normal.clone() };
         let pre_wrap = ComputedStyle { white_space: WhiteSpace::PreWrap, ..normal.clone() };
         let rtl_pre = ComputedStyle { white_space: WhiteSpace::PreWrap, ..rtl.clone() };
         // `(text, style, left padding, right padding)`
@@ -2549,6 +2632,8 @@ mod tests {
             ("glued", vec![("see ", &normal, 0., 0.), ("code", &normal, 9., 5.), (", or ", &normal, 0., 0.), ("more", &bold, 9., 5.), (").", &normal, 0., 0.)]),
             ("nowrap", vec![("one ", &normal, 0., 0.), ("two three", &nowrap, 9., 5.), (", four", &normal, 0., 0.)]),
             ("shy", vec![("one ", &normal, 0., 0.), ("hy\u{AD}phen\u{AD}ation", &normal, 9., 5.), (" two", &normal, 0., 0.)]),
+            ("shy anywhere", vec![("one ", &normal, 0., 0.), ("hy\u{AD}phen\u{AD}ation", &anywhere, 9., 5.), (" two", &normal, 0., 0.)]),
+            ("shy break-all", vec![("one ", &normal, 0., 0.), ("hy\u{AD}phen\u{AD}ation", &break_all, 9., 5.), (" two", &normal, 0., 0.)]),
             ("long", vec![("one ", &normal, 0., 0.), ("abcdefghijklmnopqrstuvwxyz", &anywhere, 9., 5.), (" two", &normal, 0., 0.)]),
             ("kern", vec![("AV one ", &kern, 0., 0.), ("To two", &kern, 9., 5.), (" three four", &kern, 0., 0.)]),
             ("fallback", vec![("one ", &normal, 0., 0.), ("a\u{2713}b \u{4E2D}c", &normal, 9., 5.), (" three", &normal, 0., 0.)]),
@@ -2570,7 +2655,8 @@ mod tests {
                         frag.inline_bg = Some(Color::RED);
                         // A third belongs to an element around the one with the background.
                         let (left, right, bg) = (left / 3.0, right / 3.0, Some(Color::BLUE));
-                        frag.outer_pad = Some(Box::new(OuterPadding { left, right, bg }));
+                        let layers = vec![PaddingLayer { left, right, bg }];
+                        frag.outer_pad = Some(Box::new(OuterPadding { layers }));
                     }
                     frag
                 });
@@ -2613,10 +2699,10 @@ mod tests {
                             left += run.inline_pad.left;
                             right += run.inline_pad.right;
                             if let Some(outer) = run.outer_pad.as_deref() {
-                                assert!(outer.left <= run.inline_pad.left + 0.01, "{at}");
-                                assert!(outer.right <= run.inline_pad.right + 0.01, "{at}");
-                                outer_left += outer.left;
-                                outer_right += outer.right;
+                                assert!(outer.left() <= run.inline_pad.left + 0.01, "{at}");
+                                assert!(outer.right() <= run.inline_pad.right + 0.01, "{at}");
+                                outer_left += outer.left();
+                                outer_right += outer.right();
                             }
                         }
                     }

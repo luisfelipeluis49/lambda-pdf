@@ -1859,14 +1859,18 @@ fn paint_inline_run(
             };
             // Padding of an outer element is painted with its own background, if any.
             let end = origin_x + last.x + last.width;
-            let outer_left = run.outer_pad.as_deref().map_or(0.0, |o| o.left);
-            let outer_right = last.outer_pad.as_deref().map_or(0.0, |o| o.right);
+            let outer_left = run.outer_pad.as_deref().map_or(0.0, |o| o.left());
+            let outer_right = last.outer_pad.as_deref().map_or(0.0, |o| o.right());
             fill(rx + outer_left, end - outer_right, bg, run.inline_radius);
-            if let Some(outer) = run.outer_pad.as_deref() {
-                fill(rx, rx + outer.left, outer.bg.unwrap_or(Color::TRANSPARENT), 0.0);
+            let mut x = rx + outer_left;
+            for layer in run.outer_pad.iter().flat_map(|o| &o.layers) {
+                fill(x - layer.left, x, layer.bg.unwrap_or(Color::TRANSPARENT), 0.0);
+                x -= layer.left;
             }
-            if let Some(outer) = last.outer_pad.as_deref() {
-                fill(end - outer.right, end, outer.bg.unwrap_or(Color::TRANSPARENT), 0.0);
+            let mut x = end - outer_right;
+            for layer in last.outer_pad.iter().flat_map(|o| &o.layers) {
+                fill(x, x + layer.right, layer.bg.unwrap_or(Color::TRANSPARENT), 0.0);
+                x += layer.right;
             }
         }
     }
@@ -2987,7 +2991,8 @@ fn compute_object_fit_rect(
     let scale = match fit {
         ObjectFit::Contain => (box_w / nat_w).min(box_h / nat_h),
         ObjectFit::Cover => (box_w / nat_w).max(box_h / nat_h),
-        ObjectFit::Fill => 1.0,
+        ObjectFit::ScaleDown => (box_w / nat_w).min(box_h / nat_h).min(1.0),
+        ObjectFit::Fill | ObjectFit::None => 1.0,
     };
     let w = nat_w * scale;
     let h = nat_h * scale;
@@ -3253,6 +3258,25 @@ fn paints_into_slice(b: &LaidOutBox, ctx: &PaintContext) -> bool {
 mod tests {
     use super::*;
     use crate::request::PdfMetadataInput;
+
+    #[test]
+    fn object_fit_places_the_image_like_browsers() {
+        // `(fit, natural size, expected size)` in a box of 80 x 40 at (10, 20).
+        let cases = [
+            (ObjectFit::Fill, (30.0, 30.0), (80.0, 40.0)),
+            (ObjectFit::Contain, (20.0, 20.0), (40.0, 40.0)),
+            (ObjectFit::Cover, (20.0, 20.0), (80.0, 80.0)),
+            (ObjectFit::None, (30.0, 30.0), (30.0, 30.0)),
+            (ObjectFit::None, (200.0, 100.0), (200.0, 100.0)),
+            (ObjectFit::ScaleDown, (30.0, 30.0), (30.0, 30.0)),
+            (ObjectFit::ScaleDown, (100.0, 100.0), (40.0, 40.0)),
+        ];
+        for (fit, (nat_w, nat_h), (w, h)) in cases {
+            let r = compute_object_fit_rect(10.0, 20.0, 80.0, 40.0, nat_w, nat_h, fit);
+            assert_eq!((r.width(), r.height()), (w, h), "{fit:?}");
+            assert_eq!((r.center_x(), r.center_y()), (50.0, 40.0), "{fit:?}");
+        }
+    }
 
     #[test]
     fn boxes_that_end_at_a_page_break_are_not_painted_on_the_next_page() {
