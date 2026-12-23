@@ -1,5 +1,5 @@
 //! Characters no font can draw: classification, per-render collection for the
-//! `missing_glyph` warning, and text painting that never writes `.notdef` in PDF/A output.
+//! `missing_glyph` warning, and text painting that never writes `.notdef` in PDF/A or PDF/UA output.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -117,7 +117,7 @@ impl MissingGlyphs {
             message.push_str("; and more");
         }
         message.push_str(if replaced {
-            ". Drawn as a replacement character because PDF/A forbids .notdef; the original text is kept in /ActualText."
+            ". Drawn as a replacement character because PDF/A and PDF/UA forbid .notdef; the original text is kept in /ActualText."
         } else {
             ". Left blank or drawn as an empty box in the PDF."
         });
@@ -429,6 +429,21 @@ mod tests {
                 assert!(content.contains(original), "{original} missing in {content}");
             }
         }
+    }
+
+    #[test]
+    fn pdfua_replaces_notdef_too() {
+        let req = RenderRequest {
+            html: REPRO.to_string(),
+            metadata: Some(PdfMetadataInput {
+                pdfua: Some(true),
+                ..PdfMetadataInput::default()
+            }),
+            ..RenderRequest::default()
+        };
+        let out = render_document_with_warnings(&req).unwrap();
+        assert!(!shown_glyphs(&out.pdf).contains(&0));
+        assert!(out.warnings[0].message.contains("PDF/UA"));
     }
 
     #[test]

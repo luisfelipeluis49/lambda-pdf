@@ -55,6 +55,8 @@ pub struct StructAttrPatch {
     pub row_span: Option<i32>,
     pub bbox: Option<[f32; 4]>,
     pub scope: Option<HeaderScope>,
+    /// `/Contents` for the link annotations of a `Link` element that have none.
+    pub link_contents: Option<String>,
 }
 
 /// Configuration for `post_process_pdf`.
@@ -513,10 +515,14 @@ fn extract_int_value(dict: &[u8], key: &[u8]) -> Option<i64> {
 fn extract_trailer_id(trailer: &[u8]) -> Option<[u8; 16]> {
     let idx = find_subslice(trailer, b"/ID")?;
     let rest = &trailer[idx + 3..];
-    let lt = rest.iter().position(|&b| b == b'<')?;
-    let gt = rest[lt + 1..].iter().position(|&b| b == b'>')?;
-    let hex_str = std::str::from_utf8(&rest[lt + 1..lt + 1 + gt]).ok()?;
-    let decoded = decode_hex(hex_str)?;
+    // Skia writes the ID as a literal string when that is shorter than hex.
+    let start = rest.iter().position(|&b| b == b'<' || b == b'(')?;
+    let decoded = if rest[start] == b'(' {
+        parse_pdf_literal_string(rest, start).0
+    } else {
+        let gt = rest[start + 1..].iter().position(|&b| b == b'>')?;
+        decode_hex(std::str::from_utf8(&rest[start + 1..start + 1 + gt]).ok()?)?
+    };
     if decoded.len() == 16 {
         let mut out = [0u8; 16];
         out.copy_from_slice(&decoded);
@@ -848,6 +854,7 @@ fn apply_struct_attr_patches(doc: &mut ParsedPdf, patches: &[StructAttrPatch]) {
         by_marker.insert(format!("/{}", p.marker).into_bytes(), p);
     }
     let ids: Vec<u32> = doc.objects.keys().copied().collect();
+    let mut link_contents: Vec<(u32, &str)> = Vec::new();
     for oid in ids {
         let Some(obj) = doc.objects.get(&oid) else {
             continue;
@@ -861,6 +868,12 @@ fn apply_struct_attr_patches(doc: &mut ParsedPdf, patches: &[StructAttrPatch]) {
         let Some(&patch) = by_marker.get(s_val) else {
             continue;
         };
+        if let (Some(text), Some(kids)) = (&patch.link_contents, dict_get_value(&obj.head, b"/K")) {
+            // Annotations are referenced from `<</Type /OBJR /Obj n 0 R>>` kids.
+            for id in extract_all_indirect_refs(kids) {
+                link_contents.push((id, text));
+            }
+        }
         let mut head = dict_set_entry(
             &obj.head,
             b"/S",
@@ -900,6 +913,28 @@ fn apply_struct_attr_patches(doc: &mut ParsedPdf, patches: &[StructAttrPatch]) {
             obj_mut.head = head;
         }
     }
+    for (id, text) in link_contents {
+        if let Some(annot) = doc.objects.get_mut(&id) {
+            if dict_get_value(&annot.head, b"/Subtype") == Some(b"/Link".as_slice())
+                && dict_get_value(&annot.head, b"/Contents").is_none()
+            {
+                annot.head = dict_set_entry(&annot.head, b"/Contents", pdf_text_string(text).as_bytes());
+            }
+        }
+    }
+}
+
+/// PDF text string: a literal for printable ASCII, UTF-16BE with a byte order mark otherwise.
+fn pdf_text_string(text: &str) -> String {
+    if text.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        return format!("({})", pdf_literal_escape(text));
+    }
+    let mut hex = String::from("<FEFF");
+    for unit in text.encode_utf16() {
+        hex.push_str(&format!("{unit:04X}"));
+    }
+    hex.push('>');
+    hex
 }
 
 // ---------------------------------------------------------------------------
@@ -2381,6 +2416,192 @@ mod tests {
             // Other documents are spared the extra pass over the finished PDF.
             assert!(!render(table, false).contains("/Scope"), "{table}");
         }
+    }
+
+    const SQUARE: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><rect width='9' height='9'/></svg>";
+
+    fn render_body(body: &str, pdfua: bool) -> ParsedPdf {
+        let req = RenderRequest {
+            html: format!("<html lang=\"en\"><body>{body}</body></html>"),
+            tagged: true,
+            metadata: Some(PdfMetadataInput {
+                title: Some("t".to_string()),
+                pdfua: Some(pdfua),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        parse_pdf(&render_document(&req).unwrap()).unwrap()
+    }
+
+    fn struct_elems(doc: &ParsedPdf) -> impl Iterator<Item = &PdfObj> {
+        doc.objects.values().filter(|o| o.stream.is_none() && find_subslice(&o.head, b"/StructElem").is_some())
+    }
+
+    fn struct_type(obj: &PdfObj) -> String {
+        String::from_utf8_lossy(dict_get_value(&obj.head, b"/S").unwrap_or_default()).into_owned()
+    }
+
+    /// Painting operators of page content streams that are outside any marked content, and text
+    /// hidden in artifacts unless `hidden_text` allows it.
+    fn untagged_paint_ops(doc: &ParsedPdf, hidden_text: bool) -> Vec<String> {
+        const PAINT: [&str; 12] = ["f", "f*", "S", "s", "B", "B*", "b", "b*", "Tj", "TJ", "Do", "sh"];
+        let mut found = Vec::new();
+        for obj in doc.objects.values() {
+            let Some(raw) = &obj.stream else { continue };
+            let data = miniz_oxide::inflate::decompress_to_vec_zlib(raw).unwrap_or_else(|_| raw.clone());
+            let text = String::from_utf8_lossy(&data);
+            if !text.contains("BDC") || text.contains("begincmap") {
+                continue;
+            }
+            // One entry per open marked content: whether it is an artifact.
+            let mut open: Vec<bool> = Vec::new();
+            for line in text.lines().map(str::trim) {
+                if line.ends_with("BDC") || line.ends_with("BMC") {
+                    open.push(line.starts_with("/Artifact"));
+                } else if line == "EMC" {
+                    open.pop();
+                } else if let Some(op) = line.split_whitespace().last().filter(|op| PAINT.contains(op)) {
+                    let in_artifact = open.iter().any(|&a| a);
+                    if open.is_empty() || (in_artifact && !hidden_text && matches!(op, "Tj" | "TJ")) {
+                        found.push(line.to_string());
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn pdfua_links_have_contents_under_their_link() {
+        let body = format!(
+            "<p><a href=\"https://e.com/a\">Caf\u{e9}</a> and <a href=\"#x\"><code>x()</code></a> \
+             <a href=\"https://e.com/i\"><img alt=\"Home\" src=\"{SQUARE}\"></a> \
+             <a href=\"https://e.com/w\" aria-label=\"Docs\">here</a></p>\
+             <a href=\"https://e.com/b\" style=\"display:block\">Block</a><p id=\"x\">t</p>"
+        );
+        let doc = render_body(&body, true);
+        let mut contents: Vec<String> = doc
+            .objects
+            .values()
+            .filter(|o| dict_get_value(&o.head, b"/Subtype") == Some(b"/Link".as_slice()))
+            .map(|o| String::from_utf8_lossy(dict_get_value(&o.head, b"/Contents").expect("/Contents")).into_owned())
+            .collect();
+        contents.sort();
+        contents.dedup();
+        assert_eq!(contents, ["(Block)", "(Docs)", "(Home)", "(x\\(\\))", "<FEFF00430061006600E9>"]);
+        // Every annotation sits under a `Link`, also the one whose text is `Code`.
+        let objr: Vec<String> = struct_elems(&doc)
+            .filter(|o| find_subslice(&o.head, b"/OBJR").is_some())
+            .map(struct_type)
+            .collect();
+        assert_eq!(objr.len(), 5);
+        assert!(objr.iter().all(|s| s.starts_with("/Link")), "{objr:?}");
+        // Other documents are spared the extra pass over the finished PDF.
+        let plain = render_body(&body, false);
+        assert!(plain.objects.values().all(|o| dict_get_value(&o.head, b"/Contents").is_none()
+            || dict_get_value(&o.head, b"/Subtype") != Some(b"/Link".as_slice())));
+    }
+
+    #[test]
+    fn pdfua_leaves_out_links_outside_the_structure_tree() {
+        let rows = "<p style=\"height:300px\">row</p>".repeat(6);
+        let req = |pdfua: bool| RenderRequest {
+            html: format!(
+                "<html lang=\"en\"><body><p><a href=\"https://e.com/in\">In</a></p>\
+                 <a aria-hidden=\"true\" style=\"display:block\" href=\"https://e.com/h\">Hidden</a>{rows}</body></html>"
+            ),
+            tagged: true,
+            display_header_footer: true,
+            header_template: "<div><a href=\"https://e.com/hd\">Site</a></div>".to_string(),
+            footer_template: "<div><a href=\"https://e.com/ft\">Page</a></div>".to_string(),
+            margin_top_px: 48.0,
+            margin_bottom_px: 48.0,
+            metadata: Some(PdfMetadataInput {
+                title: Some("t".to_string()),
+                pdfua: Some(pdfua),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let links = |doc: &ParsedPdf| {
+            doc.objects.values().filter(|o| dict_get_value(&o.head, b"/Subtype") == Some(b"/Link".as_slice())).count()
+        };
+        let doc = parse_pdf(&render_document(&req(true)).unwrap()).unwrap();
+        assert_eq!(links(&doc), 1);
+        // Other documents keep every link.
+        let plain = parse_pdf(&render_document(&req(false)).unwrap()).unwrap();
+        assert!(links(&plain) > 1);
+    }
+
+    #[test]
+    fn pdfua_tags_content_that_no_tagged_element_encloses() {
+        for body in [
+            "Bare text <input aria-label=\"x\" value=\"v\">",
+            "<form style=\"border:1px solid red\">Name <input value=\"x\"><br><label><input type=\"checkbox\" checked> Agree</label></form>",
+            "<dl><dt><a href=\"https://e.com\">Term</a></dt><dd>Def</dd></dl>",
+            "<figure><figcaption>Caption</figcaption></figure><address>A</address><my-el>Custom</my-el>",
+            "<div style=\"position:fixed;top:0\"><span style=\"display:block\">Fixed</span></div><p>x</p>",
+            "<table role=\"presentation\"><tr><td>Left <a href=\"https://e.com\">link</a></td><td><p>Right</p></td></tr></table>",
+            "<table role=\"none\"><caption>C</caption><tr><td>A</td><td><div>B</div></td></tr></table>",
+        ] {
+            let doc = render_body(body, true);
+            assert_eq!(untagged_paint_ops(&doc, false), Vec::<String>::new(), "{body}");
+            // A presentation table has no table structure.
+            assert!(struct_elems(&doc).all(|o| !matches!(struct_type(&o).as_str(), "/Table" | "/TR" | "/TD")), "{body}");
+            for obj in struct_elems(&doc).filter(|o| find_subslice(&o.head, b"/OBJR").is_some()) {
+                assert_eq!(struct_type(obj), "/Link", "{body}");
+            }
+        }
+        // What `aria-hidden` hides stays an artifact.
+        for body in ["<table aria-hidden=\"true\"><tr><td>A</td><td><div>B</div></td></tr></table><p>x</p>",
+            "<div aria-hidden=\"true\"><span style=\"display:block\">Hidden</span></div><p>x</p>"]
+        {
+            let doc = render_body(body, true);
+            assert_eq!(untagged_paint_ops(&doc, true), Vec::<String>::new(), "{body}");
+            assert_eq!(struct_elems(&doc).filter(|o| struct_type(o) == "/P").count(), 1, "{body}");
+        }
+        // A link in an untagged block inside a tagged one keeps its `Link`.
+        let doc = render_body("<div><dl><dt><a href=\"https://e.com\">T</a></dt></dl></div>", true);
+        assert!(struct_elems(&doc).any(|o| struct_type(o).starts_with("/Link")));
+    }
+
+    #[test]
+    fn list_item_text_before_a_nested_list_is_in_lbody() {
+        let doc = render_body("<ul><li>Two<ul><li>Nested</li></ul></li></ul>", false);
+        for li in struct_elems(&doc).filter(|o| struct_type(o) == "/LI") {
+            let kids = String::from_utf8_lossy(dict_get_value(&li.head, b"/K").unwrap()).replace(['[', ']'], " ");
+            let toks: Vec<&str> = kids.split_whitespace().collect();
+            let mut i = 0;
+            while i < toks.len() {
+                if toks.get(i + 2) == Some(&"R") {
+                    i += 3;
+                } else {
+                    panic!("marked content directly in LI: {kids}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pdfua_keeps_empty_table_cells() {
+        let body = format!(
+            "<table><tr><td></td><th>A</th><th colspan=\"2\"></th></tr>\
+             <tr><th>B</th><td></td><td>1</td><td><img alt=\"\" src=\"{SQUARE}\"></td></tr>\
+             <tr><td style=\"visibility:hidden\">x</td><td style=\"opacity:0\">y</td><td>z</td><td>w</td></tr></table>"
+        );
+        let doc = render_body(&body, true);
+        let cells = struct_elems(&doc).filter(|o| matches!(struct_type(o).as_str(), "/TD" | "/TH")).count();
+        assert_eq!(cells, 11);
+    }
+
+    #[test]
+    fn trailer_id_is_read_from_hex_and_literal_strings() {
+        let id: [u8; 16] = *b"n\x06j\xf7mK5\x0b\xb5~dc\xb6Ba8";
+        let literal = b"<</Size 3\n/ID [(n\\006j\\367mK5\\013\\265~dc\\266Ba8) (x)]>>";
+        assert_eq!(extract_trailer_id(literal), Some(id));
+        let hex = format!("<</ID [<{}> <00>]>>", encode_hex(&id));
+        assert_eq!(extract_trailer_id(hex.as_bytes()), Some(id));
     }
 
     #[test]

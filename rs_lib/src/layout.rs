@@ -265,6 +265,11 @@ struct LayoutEngine<'a, 'c> {
     /// Set while `measure_cell_content` builds a throwaway tree: `position: fixed` is skipped and
     /// nested tables are measured instead of laid out.
     measuring: bool,
+    /// Set while an element with a structure entry encloses the node being built, so that its
+    /// content is tagged when painted.
+    in_tagged: bool,
+    /// Set inside an `aria-hidden` element, whose untagged content stays an artifact.
+    in_hidden: bool,
     /// Inline contexts tokenized while measuring table cells, by node address, until the real
     /// layout takes them, so that no text is tokenized twice.
     prepared_cache: NodeMap<Box<PreparedInline>>,
@@ -296,6 +301,8 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
             table_headers: Vec::new(),
             fixed_boxes: Vec::new(),
             measuring: false,
+            in_tagged: false,
+            in_hidden: false,
             prepared_cache: NodeMap::default(),
             cell_widths_cache: NodeMap::default(),
             styles: StyleCache::default(),
@@ -331,6 +338,13 @@ impl<'a, 'c> LayoutEngine<'a, 'c> {
         let id = self.next_struct_id;
         self.next_struct_id += 1;
         id
+    }
+
+    /// Id of a `P` for content that no tagged element encloses, which PDF/UA forbids leaving
+    /// untagged. `None` when the content already has an id, or should not be tagged.
+    fn fallback_paragraph(&mut self, struct_id: Option<i32>) -> Option<i32> {
+        (self.want_structure && !self.in_tagged && !self.in_hidden && !self.measuring && struct_id.is_none())
+            .then(|| self.alloc_struct_id())
     }
 
     fn alloc_bidi_group(&mut self) -> u32 {
@@ -894,14 +908,57 @@ fn extract_elem_lang(sn: &StyledNode) -> Option<String> {
     }
 }
 
+fn paragraph_entry(node_id: i32, children: Vec<StructureEntry>) -> StructureEntry {
+    StructureEntry {
+        node_id,
+        pdf_type: "P",
+        alt: None,
+        lang: None,
+        col_span: None,
+        row_span: None,
+        bbox: None,
+        scope: None,
+        children,
+    }
+}
+
+/// Text for the `/Contents` of a link annotation, which PDF/UA requires: the accessible name.
+fn link_description(sn: &StyledNode) -> Option<String> {
+    fn image_alt(node: &StyledNode) -> Option<String> {
+        match &node.node.kind {
+            DomNodeKind::Element(el) if el.tag == "img" => {
+                el.attr("alt").map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+            }
+            DomNodeKind::Element(_) => node.children.iter().find_map(image_alt),
+            DomNodeKind::Text(_) => None,
+        }
+    }
+    let DomNodeKind::Element(el) = &sn.node.kind else {
+        return None;
+    };
+    let attr = |name: &str| {
+        el.attr(name).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    };
+    attr("aria-label")
+        .or_else(|| extract_heading_title(sn))
+        .or_else(|| image_alt(sn))
+        .or_else(|| attr("title"))
+        .or_else(|| attr("href"))
+}
+
+fn is_aria_hidden(sn: &StyledNode) -> bool {
+    match &sn.node.kind {
+        DomNodeKind::Element(el) => el.attr("aria-hidden").is_some_and(|v| v.trim().eq_ignore_ascii_case("true")),
+        DomNodeKind::Text(_) => false,
+    }
+}
+
 fn is_decorative_element(sn: &StyledNode) -> bool {
+    if is_aria_hidden(sn) {
+        return true;
+    }
     match &sn.node.kind {
         DomNodeKind::Element(el) => {
-            if let Some(ah) = el.attr("aria-hidden") {
-                if ah.trim().eq_ignore_ascii_case("true") {
-                    return true;
-                }
-            }
             if let Some(role) = el.attr("role") {
                 let r = role.trim();
                 if r.eq_ignore_ascii_case("presentation") || r.eq_ignore_ascii_case("none") {
@@ -1104,15 +1161,17 @@ fn collect_inline_fragment(
             let anchor = el.id.as_deref().or(inherited_anchor);
             let mut my_struct_id = inherited_struct_id;
             let inline_lang = extract_elem_lang(sn);
+            // Elements inside this one become its children, so a link keeps the `Code` it wraps.
+            let mut own_entry = None;
             if engine.want_structure
                 && (el.tag == "a" || el.tag == "code" || (el.tag == "span" && inline_lang.is_some()))
             {
                 let pdf_type = map_pdf_struct_type(&el.tag).unwrap_or("Span");
                 let id = engine.alloc_struct_id();
-                struct_children.push(StructureEntry {
+                own_entry = Some(StructureEntry {
                     node_id: id,
                     pdf_type,
-                    alt: None,
+                    alt: if el.tag == "a" { link_description(sn) } else { None },
                     lang: inline_lang,
                     col_span: None,
                     row_span: None,
@@ -1147,6 +1206,7 @@ fn collect_inline_fragment(
             };
 
             let start_idx = out.len();
+            let mut own_children = Vec::new();
             collect_inline_fragments(
                 &sn.children,
                 href,
@@ -1154,8 +1214,12 @@ fn collect_inline_fragment(
                 my_struct_id,
                 out,
                 engine,
-                struct_children,
+                if own_entry.is_some() { &mut own_children } else { struct_children },
             );
+            if let Some(mut entry) = own_entry {
+                entry.children = own_children;
+                struct_children.push(entry);
+            }
             let frags = &mut out[start_idx..];
             if inline_bg.is_some() || bidi_group != 0 {
                 for frag in frags.iter_mut() {
@@ -1839,6 +1903,42 @@ fn build_taffy_tree<'a>(
     engine: &mut LayoutEngine<'_, '_>,
     struct_out: &mut Vec<StructureEntry>,
 ) -> Option<NodeId> {
+    // `build_taffy_tree_inner` sets `in_tagged` and `in_hidden` for the subtree of an element.
+    let (in_tagged, in_hidden) = (engine.in_tagged, engine.in_hidden);
+    let nid = build_taffy_tree_inner(
+        sn,
+        style_override,
+        is_root,
+        is_fixed_root,
+        available_width,
+        cb_avail_w,
+        cb_abs,
+        list_index,
+        taffy,
+        payloads,
+        engine,
+        struct_out,
+    );
+    engine.in_tagged = in_tagged;
+    engine.in_hidden = in_hidden;
+    nid
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_taffy_tree_inner<'a>(
+    sn: &'a StyledNode,
+    style_override: Option<Arc<ComputedStyle>>,
+    is_root: bool,
+    is_fixed_root: bool,
+    available_width: f32,
+    cb_avail_w: f32,
+    cb_abs: &mut Vec<NodeId>,
+    list_index: Option<usize>,
+    taffy: &mut TaffyTree<usize>,
+    payloads: &mut Vec<TaffyNodePayload<'a>>,
+    engine: &mut LayoutEngine<'_, '_>,
+    struct_out: &mut Vec<StructureEntry>,
+) -> Option<NodeId> {
     let eff_style: &ComputedStyle = match &style_override {
         Some(st) => st.as_ref(),
         None => sn.style.as_ref(),
@@ -1911,6 +2011,12 @@ fn build_taffy_tree<'a>(
         (None, None)
     };
     let content_struct_id = lbody_struct_id.or(my_struct_id);
+    if my_struct_id.is_some() {
+        engine.in_tagged = true;
+    }
+    if is_aria_hidden(sn) {
+        engine.in_hidden = true;
+    }
 
     // 1. HTML Table: delegate to dedicated table layout engine!
     if tag == "table" || eff_style.display == Display::Table {
@@ -1965,6 +2071,8 @@ fn build_taffy_tree<'a>(
                 scope: None,
                 children: my_struct_children,
             });
+        } else {
+            struct_out.extend(my_struct_children);
         }
         return finish_node(taffy.new_leaf_with_context(tstyle, pid).ok(), cb_abs);
     }
@@ -2193,6 +2301,10 @@ fn build_taffy_tree<'a>(
         let Some((control, iw, ih)) = build_form_control(sn, eff_style, engine.fonts) else {
             return None;
         };
+        let p_id = engine.fallback_paragraph(my_struct_id);
+        if let Some(id) = p_id {
+            struct_out.push(paragraph_entry(id, Vec::new()));
+        }
         let tstyle =
             computed_to_taffy_style(eff_style, is_root, eff_avail_w, engine.page_content_h);
         let pid = payloads.len();
@@ -2201,7 +2313,7 @@ fn build_taffy_tree<'a>(
             control,
             intrinsic_w: iw,
             intrinsic_h: ih,
-            struct_id: my_struct_id,
+            struct_id: my_struct_id.or(p_id),
         });
         return finish_node(taffy.new_leaf_with_context(tstyle, pid).ok(), cb_abs);
     }
@@ -2244,6 +2356,14 @@ fn build_taffy_tree<'a>(
         if frags.is_empty() {
             return None;
         }
+        let p_id = engine.fallback_paragraph(content_struct_id);
+        if let Some(id) = p_id {
+            for frag in &mut frags {
+                frag.struct_node_id = Some(id);
+            }
+            struct_out.push(paragraph_entry(id, Vec::new()));
+        }
+        let content_struct_id = content_struct_id.or(p_id);
         let prepared = engine.prepare_inline(sn, frags, eff_style.text_indent);
         let tstyle =
             computed_to_taffy_style(eff_style, false, eff_avail_w, engine.page_content_h);
@@ -2271,6 +2391,8 @@ fn build_taffy_tree<'a>(
             DomNodeKind::Element(el) => el.id.as_deref(),
             _ => None,
         };
+        let p_id = engine.fallback_paragraph(content_struct_id);
+        let content_struct_id = content_struct_id.or(p_id);
         collect_inline_fragments(
             &sn.children,
             my_href,
@@ -2295,6 +2417,8 @@ fn build_taffy_tree<'a>(
             if let Some(pdf_type) = map_pdf_struct_type(tag) {
                 let alt = if is_pdf_heading_type(pdf_type) {
                     extract_heading_title(sn)
+                } else if pdf_type == "Link" {
+                    link_description(sn)
                 } else {
                     None
                 };
@@ -2349,6 +2473,10 @@ fn build_taffy_tree<'a>(
                     });
                 }
             }
+        } else if let Some(id) = p_id {
+            struct_out.push(paragraph_entry(id, my_struct_children));
+        } else {
+            struct_out.extend(my_struct_children);
         }
         return finish_node(taffy.new_leaf_with_context(tstyle, pid).ok(), cb_abs);
     }
@@ -2395,15 +2523,20 @@ fn build_taffy_tree<'a>(
             return None;
         }
         let mut frags = Vec::new();
+        let p_id = engine.fallback_paragraph(content_struct_id);
+        let mut p_children = Vec::new();
         collect_inline_fragments_refs(
             nodes,
             None,
             None,
-            my_struct_id,
+            content_struct_id.or(p_id),
             &mut frags,
             engine,
-            struct_children,
+            if p_id.is_some() { &mut p_children } else { struct_children },
         );
+        if let Some(id) = p_id {
+            struct_children.push(paragraph_entry(id, p_children));
+        }
         if frags.is_empty() {
             return None;
         }
@@ -2446,7 +2579,7 @@ fn build_taffy_tree<'a>(
         payloads.push(TaffyNodePayload::InlineLeaf {
             styled: StyledRef::Anon(engine.styles.share(anon_style)),
             prepared,
-            struct_id: content_struct_id,
+            struct_id: content_struct_id.or(p_id),
             list_marker: None,
             list_marker_struct_id: None,
         });
@@ -2727,6 +2860,8 @@ fn build_taffy_tree<'a>(
         if let Some(pdf_type) = map_pdf_struct_type(tag) {
             let alt = if is_pdf_heading_type(pdf_type) {
                 extract_heading_title(sn)
+            } else if pdf_type == "Link" {
+                link_description(sn)
             } else {
                 None
             };
@@ -2938,7 +3073,9 @@ fn layout_fixed_box(
     let mut payloads: Vec<TaffyNodePayload<'_>> = Vec::new();
 
     let mut dummy_abs: Vec<NodeId> = Vec::new();
-    if let Some(fixed_nid) = build_taffy_tree(
+    // Fixed boxes are painted apart from the elements around them.
+    let in_tagged = std::mem::replace(&mut engine.in_tagged, false);
+    let fixed_root = build_taffy_tree(
         sn,
         style_override,
         false,
@@ -2951,7 +3088,9 @@ fn layout_fixed_box(
         &mut payloads,
         engine,
         struct_out,
-    ) {
+    );
+    engine.in_tagged = in_tagged;
+    if let Some(fixed_nid) = fixed_root {
         let vp_style = Style {
             display: taffy::Display::Block,
             size: Size {
@@ -4614,7 +4753,8 @@ fn layout_table(
 
     // Pass 3: measure and lay out all cells at provisional `y = 0.0`, recording intrinsic heights.
     for r in 0..num_rows {
-        let row_struct_id = if engine.want_structure {
+        // A `role="presentation"` table has no table structure, only its content.
+        let row_struct_id = if engine.want_structure && table_struct_id.is_some() {
             Some(engine.alloc_struct_id())
         } else {
             None
@@ -4640,11 +4780,13 @@ fn layout_table(
             let cell_w: f32 = col_widths[pc.col_idx..span_end].iter().sum::<f32>()
                 + spacing * ((span_end.saturating_sub(pc.col_idx).saturating_sub(1)) as f32);
 
-            let cell_struct_id = if engine.want_structure {
+            let cell_struct_id = if engine.want_structure && table_struct_id.is_some() {
                 Some(engine.alloc_struct_id())
             } else {
                 None
             };
+            // Inline content of a cell of an untagged table, which no layout pass tags.
+            let mut cell_paragraph = None;
             let mut cell_struct_children = Vec::new();
             let bc_start = engine.break_candidates.len();
 
@@ -4685,9 +4827,10 @@ fn layout_table(
                 let content_w = (w - pad_l - pad_r).max(0.0);
 
                 let (inline_h, box_content) = if has_inline {
+                    cell_paragraph = engine.fallback_paragraph(cell_struct_id);
                     let prepared = prepare_cell_inline(
                         cell,
-                        cell_struct_id,
+                        cell_struct_id.or(cell_paragraph),
                         engine,
                         &mut cell_struct_children,
                     );
@@ -4792,7 +4935,9 @@ fn layout_table(
                 };
 
                 let cell_style = engine.styles.share(cell_style);
-                layout_subtree(
+                let in_tagged = engine.in_tagged;
+                engine.in_tagged |= cell_struct_id.is_some();
+                let cbox = layout_subtree(
                     cell,
                     Some(cell_style),
                     cell_w.max(1.0),
@@ -4801,11 +4946,13 @@ fn layout_table(
                     engine,
                     &mut cell_struct_children,
                     Some(tid),
-                )
+                );
+                engine.in_tagged = in_tagged;
+                cbox
             };
 
             let bc_end = engine.break_candidates.len();
-            cbox.struct_node_id = cell_struct_id;
+            cbox.struct_node_id = cell_struct_id.or(cell_paragraph);
 
             if pc.rowspan == 1 {
                 row_heights[r] = row_heights[r].max(cbox.height);
@@ -4829,6 +4976,10 @@ fn layout_table(
                     scope: header_scope(pc, heads_columns, after_corner),
                     children: cell_struct_children,
                 });
+            } else if let Some(id) = cell_paragraph {
+                row_struct_children.push(paragraph_entry(id, cell_struct_children));
+            } else {
+                row_struct_children.extend(cell_struct_children);
             }
 
             row_laid_cells.push(LaidCell {
@@ -4851,6 +5002,8 @@ fn layout_table(
                 scope: None,
                 children: row_struct_children,
             });
+        } else {
+            struct_children.extend(row_struct_children);
         }
         laid_rows.push(row_laid_cells);
     }

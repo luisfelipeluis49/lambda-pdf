@@ -123,7 +123,8 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
 
     // 4. Initialize font registry (embedded Sans/Serif/Mono + @font-face + customFonts).
     let mut fonts = FontRegistry::new();
-    fonts.set_replace_missing(pdfa_level.is_enabled());
+    // PDF/A and PDF/UA both forbid references to `.notdef`.
+    fonts.set_replace_missing(pdfa_level.is_enabled() || pdfua);
     for ff in &styled.font_faces {
         if let Some(b64) = &ff.data_base64 {
             fonts.register_base64_full(
@@ -242,6 +243,7 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
     };
 
     let mut struct_attr_patches: Vec<StructAttrPatch> = Vec::new();
+    let mut ua_paint = UaPaint::default();
     if want_structure {
         let mut figure_bboxes: HashMap<i32, [f32; 4]> = HashMap::new();
         collect_figure_bboxes(
@@ -264,8 +266,12 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
                     row_span: None,
                     bbox: None,
                     scope: Some(scope),
+                    link_contents: None,
                 }
             }));
+        }
+        if pdfua {
+            collect_link_owners(&layout_out.structure_root, None, &mut ua_paint.link_of);
         }
         let root_struct =
             build_skia_structure_tree(&layout_out.structure_root, &mut struct_attr_patches, pdfua);
@@ -306,6 +312,8 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
                             max_image_dpi,
                             render_scale: req.scale,
                             active_node_id: Cell::new(None),
+                            ua: None,
+                            pdfua,
                         };
                         paint_box(
                             rec_canvas,
@@ -344,6 +352,8 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
                             max_image_dpi,
                             render_scale: req.scale,
                             active_node_id: Cell::new(None),
+                            ua: None,
+                            pdfua,
                         };
                         paint_box(
                             rec_canvas,
@@ -378,6 +388,8 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
             max_image_dpi,
             render_scale: req.scale,
             active_node_id: Cell::new(None),
+            ua: None,
+            pdfua,
         };
         for fb in &layout_out.fixed_boxes {
             paint_box(
@@ -430,6 +442,7 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
                 req.print_background,
                 multi_page,
                 max_image_dpi,
+                pdfua,
             )),
             Some(prepare_margin_template(
                 footer_html,
@@ -442,6 +455,7 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
                 req.print_background,
                 multi_page,
                 max_image_dpi,
+                pdfua,
             )),
         )
     } else {
@@ -644,6 +658,8 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
                     max_image_dpi,
                     render_scale: req.scale,
                     active_node_id: Cell::new(active_page_node),
+                    ua: None,
+                    pdfua,
                 };
                 paint_box(
                     canvas,
@@ -680,13 +696,16 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
             max_image_dpi,
             render_scale: req.scale,
             active_node_id: Cell::new(active_page_node),
+            ua: pdfua.then_some(&ua_paint),
+            pdfua,
         };
+        // Whatever no element tags, such as the border of a `<form>`, is decoration.
         paint_box(
             canvas,
             &layout_out.root,
             &paint_ctx,
             true,
-            pdf::node_id::NOTHING,
+            pdf::node_id::LAYOUT_ARTIFACT,
             false,
             false,
         );
@@ -730,6 +749,8 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
                     max_image_dpi,
                     render_scale: req.scale,
                     active_node_id: Cell::new(active_page_node),
+                    ua: None,
+                    pdfua,
                 };
                 paint_box(
                     canvas,
@@ -771,6 +792,8 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
                 max_image_dpi,
                 render_scale: req.scale,
                 active_node_id: Cell::new(active_page_node),
+                ua: pdfua.then_some(&ua_paint),
+                pdfua,
             };
             let is_repeat_fixed = !is_first_emitted_page;
             for fb in &layout_out.fixed_boxes {
@@ -779,7 +802,7 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
                     fb,
                     &fixed_ctx,
                     false,
-                    pdf::node_id::NOTHING,
+                    pdf::node_id::LAYOUT_ARTIFACT,
                     false,
                     is_repeat_fixed,
                 );
@@ -822,6 +845,7 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
                     &mut image_cache,
                     req.print_background,
                     max_image_dpi,
+                    pdfua,
                 );
             }
 
@@ -851,6 +875,7 @@ fn render_html(req: &RenderRequest, html: Cow<'_, str>) -> Result<RenderOutput, 
                     &mut image_cache,
                     req.print_background,
                     max_image_dpi,
+                    pdfua,
                 );
             }
         }
@@ -968,14 +993,20 @@ fn header_marker(scope: HeaderScope) -> &'static str {
     }
 }
 
-/// `/Scope` is written only when `with_scope` is set (PDF/UA requires it), because attributes
-/// cost a pass over the finished PDF.
+/// `/Scope` and the `/Contents` of link annotations (taken from the `alt` of a `Link`) are
+/// written only when `with_scope` is set (PDF/UA requires them), because they cost a pass over
+/// the finished PDF.
 fn build_skia_structure_tree(
     entry: &StructureEntry,
     patches: &mut Vec<StructAttrPatch>,
     with_scope: bool,
 ) -> pdf::StructureElementNode {
-    let has_attrs = entry.col_span.is_some() || entry.row_span.is_some() || entry.bbox.is_some();
+    let is_link = entry.pdf_type == "Link";
+    let link_contents = entry.alt.clone().filter(|_| is_link && with_scope);
+    let has_attrs = entry.col_span.is_some()
+        || entry.row_span.is_some()
+        || entry.bbox.is_some()
+        || link_contents.is_some();
     let scope = entry.scope.filter(|_| with_scope);
     let type_name = if has_attrs {
         let idx = patches.len();
@@ -987,6 +1018,7 @@ fn build_skia_structure_tree(
             row_span: entry.row_span,
             bbox: entry.bbox,
             scope,
+            link_contents,
         });
         marker
     } else if let Some(scope) = scope {
@@ -996,7 +1028,7 @@ fn build_skia_structure_tree(
     };
     let mut node = pdf::StructureElementNode::new(&type_name);
     node.set_node_id(entry.node_id);
-    if let Some(alt) = &entry.alt {
+    if let Some(alt) = entry.alt.as_ref().filter(|_| !is_link) {
         if !alt.is_empty() {
             node.set_alt(alt);
         }
@@ -1209,6 +1241,34 @@ struct PaintContext<'a> {
     max_image_dpi: Option<f32>,
     render_scale: f32,
     active_node_id: Cell<Option<i32>>,
+    ua: Option<&'a UaPaint>,
+    /// Links outside any structure element are left out, because PDF/UA wants every link
+    /// annotation under a `Link`.
+    pdfua: bool,
+}
+
+/// What painting a PDF/UA document needs on top of tags.
+#[derive(Default)]
+struct UaPaint {
+    /// Link that owns the annotation of text tagged with an element inside the link, such as
+    /// `<a><code>`: PDF/UA wants the annotation under the `Link` itself.
+    link_of: HashMap<i32, i32>,
+    /// Count of drawing done for structure elements, to find table cells that drew nothing.
+    tagged_draws: Cell<u32>,
+}
+
+fn collect_link_owners(entry: &StructureEntry, link: Option<i32>, out: &mut HashMap<i32, i32>) {
+    let link = if entry.pdf_type == "Link" {
+        Some(entry.node_id)
+    } else {
+        link
+    };
+    for child in &entry.children {
+        if let Some(link) = link {
+            out.insert(child.node_id, link);
+        }
+        collect_link_owners(child, link, out);
+    }
 }
 
 impl PaintContext<'_> {
@@ -1216,6 +1276,9 @@ impl PaintContext<'_> {
     fn ensure_node_id(&self, canvas: &Canvas, node_id: i32) {
         if !self.tagged {
             return;
+        }
+        if let Some(ua) = self.ua.filter(|_| node_id > 0) {
+            ua.tagged_draws.set(ua.tagged_draws.get().wrapping_add(1));
         }
         if self.active_node_id.get() != Some(node_id) {
             pdf::set_node_id(canvas, node_id);
@@ -1258,15 +1321,25 @@ fn paint_box(
         return;
     }
 
-    if b.style.visibility_hidden || b.style.opacity <= 0.001 {
-        return;
-    }
-
     let eff_id = if is_repeat_header {
         pdf::node_id::PAGINATION_HEADER_ARTIFACT
     } else {
         b.struct_node_id.unwrap_or(inherited_node_id)
     };
+
+    // Skia leaves out structure elements without content, and a table whose rows lose a cell
+    // breaks PDF/UA, so a cell that draws nothing gets a space.
+    let empty_cell_check = ctx
+        .ua
+        .filter(|_| eff_id > 0 && !is_repeat_header && matches!(b.tag, "td" | "th"))
+        .map(|ua| ua.tagged_draws.get());
+
+    if b.style.visibility_hidden || b.style.opacity <= 0.001 {
+        if empty_cell_check.is_some() {
+            paint_empty_cell(canvas, b, ctx, eff_id);
+        }
+        return;
+    }
 
     let need_layer = b.style.opacity < 0.999;
     let need_transform = b.style.transform.is_some();
@@ -1432,7 +1505,7 @@ fn paint_box(
 
         // 4. Block-level `<a href="...">` annotation.
         if let Some(href) = &b.href {
-            if b.tag == "a" && b.width > 0.0 && b.height > 0.0 {
+            if b.tag == "a" && b.width > 0.0 && b.height > 0.0 && !(ctx.pdfua && eff_id <= 0) {
                 ctx.ensure_node_id(canvas, eff_id);
                 emit_link_annotation(canvas, rect, href);
             }
@@ -1638,6 +1711,23 @@ fn paint_box(
     if need_layer || need_transform || need_clip {
         canvas.restore();
     }
+
+    if let (Some(ua), Some(draws)) = (ctx.ua, empty_cell_check) {
+        if self_visible && ua.tagged_draws.get() == draws {
+            paint_empty_cell(canvas, b, ctx, eff_id);
+        }
+    }
+}
+
+#[inline(never)]
+fn paint_empty_cell(canvas: &Canvas, b: &LaidOutBox, ctx: &PaintContext<'_>, node_id: i32) {
+    ctx.ensure_node_id(canvas, node_id);
+    let size = b.style.font_size.max(1.0);
+    let text = ctx.fonts.plain_text(" ", &b.style.font_family, size, 400, false);
+    let mut paint = Paint::default();
+    paint.set_color(b.style.color);
+    let at = Point::new(b.content_x, b.content_y + size);
+    text.draw(canvas, ctx.fonts, &b.style.font_family, at, &paint);
 }
 
 /// Kept out of `paint_box` so its locals do not grow that function's recursive stack frame.
@@ -1900,13 +1990,16 @@ fn paint_inline_run(
     }
 
     // Hyperlink PDF annotations (`<a href="https://...">` and `<a href="#id">`).
-    if let Some(href) = &run.href {
+    if let Some(href) = run.href.as_ref().filter(|_| !(ctx.pdfua && run_node_id <= 0)) {
         let link_rect = Rect::from_xywh(
             rx,
             baseline_y - run.ascent,
             run.width,
             (run.ascent + run.descent).max(line_height * 0.8),
         );
+        if let Some(&link) = ctx.ua.and_then(|ua| ua.link_of.get(&run_node_id)) {
+            ctx.ensure_node_id(canvas, link);
+        }
         emit_link_annotation(canvas, link_rect, href);
     }
 }
@@ -2984,6 +3077,7 @@ fn prepare_margin_template(
     print_background: bool,
     multi_page: bool,
     max_image_dpi: Option<f32>,
+    pdfua: bool,
 ) -> PreparedMarginTemplate {
     let mut parsed = parse_html(template_html);
     let (has_page_num, has_total_pages) = inject_static_template_vars(&mut parsed.body, vars);
@@ -3038,6 +3132,8 @@ fn prepare_margin_template(
                 max_image_dpi,
                 render_scale: 1.0,
                 active_node_id: Cell::new(None),
+                ua: None,
+                pdfua,
             };
             paint_box(
                 rec_canvas,
@@ -3070,6 +3166,7 @@ fn paint_prepared_margin_template(
     image_cache: &mut ImageCache,
     print_background: bool,
     max_image_dpi: Option<f32>,
+    pdfua: bool,
 ) {
     canvas.save();
     canvas.clip_rect(Rect::from_xywh(x, y, width, height), ClipOp::Intersect, false);
@@ -3090,6 +3187,8 @@ fn paint_prepared_margin_template(
                 max_image_dpi,
                 render_scale: 1.0,
                 active_node_id: Cell::new(None),
+                ua: None,
+                pdfua,
             };
             let v_offset = ((height - *total_height) * 0.5).max(0.0);
             canvas.translate((x, y + v_offset));
@@ -3106,6 +3205,8 @@ fn paint_prepared_margin_template(
                 max_image_dpi,
                 render_scale: 1.0,
                 active_node_id: Cell::new(None),
+                ua: None,
+                pdfua,
             };
             update_page_number_in_styled(styled_root, page_num);
             let mut layout_out = compute_layout_with_cache(
